@@ -41,17 +41,30 @@ def test_three_configs_exist():
         assert (CFG_DIR / n).is_file(), f"缺配置：{n}"
 
 
-def test_intervention_side_diff_is_exactly_one_key():
-    """干预侧相对第 9 投基线的 env_cfg 差异面必须恰好 1 键，且就是尺度键。"""
+def test_intervention_side_diff_is_exactly_two_keys():
+    """干预侧相对第 9 投基线的 env_cfg 差异面必须恰好 2 键 = 两段式。
+
+    ⚠️ 2026-11-21 更新：owner 决定「两段都做完再开一个窗口」⇒ 差异面由 1 键变 2 键
+    （第一段 `gap_eff_scale_m` + 第二段 `gap_spread_w`）。
+    ⚠️ **两段合到一个窗口的代价必须写明**：若窗口失败，**无法区分是哪一段导致**；
+    归因只能靠训练期奖励分量落盘（`train_reward_terms_*.csv` 里的 `gap_eff` /
+    `gap_spread` 两列）判断各段是否在起作用 ⇒ **落盘通道必须在位**（见
+    `tests/test_adr085_w12_precondition.py::test_spread_term_is_logged`）。
+    """
     d = _diff(_load(BASE)["env_cfg"], _load(INTERVENTION)["env_cfg"])
-    assert set(d) == {"gap_eff_scale_m"}, (
-        f"干预侧差异面必须恰好是 {{gap_eff_scale_m}}，实际={d}"
-        "（多改键 ⇒ A/B 差值无法归因到这一个机制）"
+    assert set(d) == {"gap_eff_scale_m", "gap_spread_w"}, (
+        f"干预侧差异面必须恰好是 {{gap_eff_scale_m, gap_spread_w}}，实际={d}"
+        "（多改键 ⇒ A/B 差值无法归因到这两段机制）"
     )
     assert float(d["gap_eff_scale_m"][1]) == 600.0, (
-        f"干预侧尺度应为 600.0（§19.68 标定值），实际={d['gap_eff_scale_m'][1]}"
+        f"第一段尺度应为 600.0（§19.68 标定值），实际={d['gap_eff_scale_m'][1]}"
     )
-    assert d["gap_eff_scale_m"][0] is None, "基线不应显式写该键（须走默认值）"
+    assert float(d["gap_spread_w"][1]) == 0.5, (
+        f"第二段权重应为 0.5（两段式标定：可选 [0.1,0.3,0.5]，取不喧宾夺主上限内最大者），"
+        f"实际={d['gap_spread_w'][1]}"
+    )
+    assert d["gap_eff_scale_m"][0] is None and d["gap_spread_w"][0] is None, (
+        "基线不应显式写这两个键（须走默认值）")
 
 
 def test_control_side_is_zero_diff_from_baseline():

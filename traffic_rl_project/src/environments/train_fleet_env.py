@@ -128,6 +128,28 @@ GAP_DANGER_W = 60.0           # 危险项权重（每对）；跌破 d_safe **�
 # 替代其作危险项分母，避免 over 退化成"穿透米数"后 over² 爆炸（见 _calculate_reward_decomposed）。
 GAP_DANGER_REF_M = 100.0
 
+# ── 【ADR-085 §19.70】第二段：严重散开的**无上界惩罚**（新增奖励项，默认关 = 零回归）──
+# 为什么需要它：第 12 投第一段（有界归一、尺度 s）**在间距 > d_eff + s 处再次归零**
+#   ⇒ s=600 时「散开到极致」的样本（间距 >741 m，占工作区间 15.4%）**重新失去梯度**
+#   ⇒ 只做第一段，奖励面仍看不见最严重的散开（§19.68 的两段式设计）。
+# 形状设计（与 `gap_danger` 同向互补，但**刻意用线性而非平方**）：
+#   - `gap_danger`：间距**跌破** d_safe ⇒ 罚 (超出量/d_safe)² · W_danger（不封顶）
+#   - `gap_spread`：间距**超出** 阈值 ⇒ 罚 (超出量/阈值) · W_spread（**不封顶**）
+#   ⇒ 「越散开罚得越多、且不封顶」；用**相对超出量**（无量纲）而非绝对米数，
+#     避免量纲随工况漂移（与 `gap_danger` 2026-10-04 修复同一考虑）。
+# ⚠️ **为什么用线性而不是平方**（标定实测，同源 48 条读数，第二段覆盖区 16 条）：
+#   平方形状在极端样本上爆炸——间距 7154 m（真实出现过的最坏值）时
+#   相对超出量 = 8.66，平方 ⇒ 单对罚 **74.9**（W=1）⇒ 远超其它项的单步量级
+#   （speed_band ≈ −3.47/步、coupler_peak ≈ −1.75/步）⇒ **喧宾夺主**。
+#   线性形状同点罚 8.66、区平均 4.15 ⇒ 量级合适，**且仍然不封顶、越散开罚得越多**。
+#   ⇒ 与 `gap_danger` 用平方并不矛盾：危险项罚的是「穿透」（罕见、须重罚），
+#     本项罚的是「散开」（连续量、应平滑）⇒ 形状按被罚量的性质选，不按对称性选。
+# ⚠️ 默认权重 0.0 ⇒ **不设本键时逐位零回归**（新增项恒为 0）。
+# ⚠️ 阈值语义：间距超过 `gap_spread_threshold_m` 即开始罚；**建议取第一段的覆盖边界**
+#   （= d_eff + gap_eff_scale_m），使两段**无缝衔接**、不重叠也不留空档。
+GAP_SPREAD_W_DEFAULT = 0.0          # 权重（每对）；0 = 关（默认 = 零回归）
+GAP_SPREAD_THRESHOLD_M_DEFAULT = 0.0  # 阈值（m）；0 = 自动取 d_eff + gap_eff_scale_m
+
 
 class TrainFleetEnv:
     # 【A1-final 双向列距维持，2026-09-09】leader 最多比尾部列快这么多（m/s），
@@ -366,6 +388,12 @@ class TrainFleetEnv:
         # 【2026-11-21 §19.66】效率项衰减尺度**可配**（默认 = 常量 150 ⇒ 零回归）。
         # 量纲依据见模块常量处注释；窗口配置显式设值才会改变行为。
         self.gap_eff_scale_m = float(config.get('gap_eff_scale_m', GAP_EFF_SCALE_M))
+        # 【2026-11-21 §19.70】第二段（严重散开的无上界惩罚）——默认关 = 零回归。
+        # ⚠️ 阈值 = 0 时**自动**取 d_eff + gap_eff_scale_m（第一段的覆盖边界）
+        #    ⇒ 两段无缝衔接；显式给值则覆盖自动值（便于做敏感性对照）。
+        self.gap_spread_w = float(config.get('gap_spread_w', GAP_SPREAD_W_DEFAULT))
+        self.gap_spread_threshold_m = float(
+            config.get('gap_spread_threshold_m', GAP_SPREAD_THRESHOLD_M_DEFAULT))
         # 【速度带改形 2026-11-08，默认 'flat' = 零回归】领航列速度项形态：
         #   'flat' = v6 旧行为（带内平顶 +SPEED_BAND_W，无速度梯度）
         #   'ramp' = 带内随接近上限收益递增（凸梯度），越线速重罚
@@ -2177,6 +2205,12 @@ class TrainFleetEnv:
         # 也在危险区没有梯度（gap≤70m 后恒为 -200），实测最小列距掉到 19m。
         gap_eff_reward = 0.0
         gap_danger_penalty = 0.0
+        # 【ADR-085 §19.70】第二段：严重散开的无上界惩罚（默认 w=0 ⇒ 恒 0 = 零回归）
+        gap_spread_penalty = 0.0
+        # 阈值：显式配置优先；否则自动取「第一段覆盖边界」= d_eff + gap_eff_scale_m
+        #   ⇒ 两段无缝衔接（第一段管 [d_eff, 边界]，第二段管 (边界, ∞)）。
+        #   ⚠️ 边界依赖 d_safe（逐列 ATP 同源），故在列循环内取每列的 d_eff。
+        _spread_thr_override = float(self.gap_spread_threshold_m)
         if self.num_trains > 1:
             for i in range(1, self.num_trains):
                 lead_tail = float(self.trains[i - 1].dynamics.pos[-1])
@@ -2199,6 +2233,21 @@ class TrainFleetEnv:
                     denom = d_safe if d_safe > 1.0 else GAP_DANGER_REF_M
                     over_gap = (d_safe - actual_gap) / denom
                     gap_danger_penalty -= GAP_DANGER_W * over_gap * over_gap
+                # ── 【ADR-085 §19.70】第二段：间距**超出**阈值 ⇒ 无上界惩罚 ──────
+                # 与 `gap_danger` 对称（方向相反）：越散开罚得越多、且**不封顶**。
+                # 归一化用「相对超出量」（超出量/阈值，无量纲）⇒ 量纲不随工况漂移
+                # （与 gap_danger 2026-10-04 修复同一考虑：不能用绝对米数做分母，
+                #   否则平方后会爆炸）。
+                # ⚠️ 权重为 0（默认）⇒ 本分支恒不生效 ⇒ 逐位零回归。
+                if self.gap_spread_w > 0.0:
+                    if _spread_thr_override > 0.0:
+                        _thr = _spread_thr_override
+                    else:
+                        _thr = d_eff + float(self.gap_eff_scale_m)
+                    if _thr > 1.0 and actual_gap > _thr:
+                        _over = (actual_gap - _thr) / _thr
+                        # ⚠️ **线性**（非平方）：理由见模块常量处的标定实测。
+                        gap_spread_penalty -= self.gap_spread_w * _over
                 # 【ADR-043 删】追尾硬罚（-10, gap<5m）与趋势罚（-0.4·shrink）已删除：
                 # 危险项 -60·õ² 已不封顶、量级远大于二者；文献对碰撞的普遍处理 = 大罚 + 终止。
 
@@ -2266,6 +2315,7 @@ class TrainFleetEnv:
             + force_penalty            # speed_over（超线速硬罚，只出现在 force_penalty 里）
             + gap_eff_reward
             + gap_danger_penalty
+            + gap_spread_penalty
             + coupler_peak_term
             + coupler_over_term
             + pressure_gradient_penalty
@@ -2288,6 +2338,7 @@ class TrainFleetEnv:
                 'speed_over': force_penalty,
                 'gap_eff': gap_eff_reward,
                 'gap_danger': gap_danger_penalty,
+                'gap_spread': gap_spread_penalty,
                 'coupler_peak': coupler_peak_term,
                 'coupler_over': coupler_over_term,
                 'pressure_gradient': pressure_gradient_penalty,

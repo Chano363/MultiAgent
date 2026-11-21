@@ -91,3 +91,112 @@ def test_second_stage_is_not_silently_assumed():
 
 if __name__ == "__main__":
     sys.exit(0)
+
+
+def test_spread_term_is_logged():
+    """第二段的奖励分量必须落进 `reward_term_log`（否则窗口失败时无法归因）。
+
+    ⚠️ 两段合到一个窗口的已知代价 = **失败时分不清是哪一段导致**；
+    ⇒ 归因只能靠训练期分量落盘（`train_reward_terms_*.csv` 的 `gap_eff` / `gap_spread`
+    两列）判断各段是否在起作用 ⇒ **落盘通道必须在位**。
+    """
+    env_src = (ROOT / "src/environments/train_fleet_env.py").read_text(encoding="utf-8")
+    assert "'gap_spread': gap_spread_penalty," in env_src, (
+        "第二段分量未进 reward_term_log ⇒ 两段合窗后失败时无法归因是哪一段的问题")
+    assert "gap_spread_penalty" in env_src, "第二段必须参与总 reward 计算"
+    assert "+ gap_spread_penalty" in env_src, "第二段未计入总 reward"
+
+
+def test_spread_penalty_is_linear_and_unbounded():
+    """第二段必须是**线性、不封顶**的（平方在极端样本上爆炸）。
+
+    标定实测（同源 48 条，第二段覆盖区 16 条）：间距 7154 m（真实出现过的最坏值）时
+    相对超出量 8.66 ⇒ 平方 ⇒ 单对罚 74.9（W=1）⇒ 远超其它项单步量级
+    （speed_band 3.47、coupler_peak 1.75）⇒ **喧宾夺主**；
+    线性 ⇒ 同点 8.66×W ⇒ 量级合适，**且仍然不封顶**。
+    """
+    env_src = (ROOT / "src/environments/train_fleet_env.py").read_text(encoding="utf-8")
+    assert "gap_spread_penalty -= self.gap_spread_w * _over" in env_src, (
+        "第二段必须是线性（`-w·_over`），不得改成平方（`_over * _over`）")
+    assert "_over * _over" not in env_src.split("gap_spread_penalty")[1][:400], (
+        "第二段出现平方项 ⇒ 极端样本会爆炸")
+
+
+def test_spread_default_is_off_zero_regression():
+    """第二段默认权重必须为 0.0 ⇒ 不设本键时**逐位零回归**。"""
+    env_src = (ROOT / "src/environments/train_fleet_env.py").read_text(encoding="utf-8")
+    assert "GAP_SPREAD_W_DEFAULT = 0.0" in env_src, "第二段默认权重必须是 0.0"
+    assert "config.get('gap_spread_w', GAP_SPREAD_W_DEFAULT)" in env_src, (
+        "env 必须支持 gap_spread_w 配置键且默认取 0")
+
+
+def test_two_stage_calibration_artifact_is_consistent():
+    """两段式标定产物须存在，且推荐权重落在「不喧宾夺主」上限内。"""
+    p = (ROOT / "outputs/logs/adr083_gap_primary_metric_sweep"
+         / "w12_two_stage_calibration.json")
+    if not p.exists():
+        return
+    d = json.loads(p.read_text(encoding="utf-8"))
+    assert d["recommended_w"] is not None, "标定未给出推荐权重"
+    assert d["recommended_max_abs_per_pair"] <= d["no_dominance_cap"], (
+        "推荐权重的单对最大罚超过「不喧宾夺主」上限")
+    for r in d["rows"]:
+        assert r["good_band_mean_abs_stage2"] == 0.0, (
+            "第二段不得影响已达标样本（间距 < d_eff）")
+
+
+def test_spread_term_is_runtime_effective_not_dead_code():
+    """第二段必须在**真实 env 运行中**触发（不是只在离线公式里对）。
+
+    ⚠️ ADR-077 纪律：配置声明 ≠ 运行时生效 ⇒ 新增奖励项必须有运行时证据。
+    做法：把阈值调到本段短窗内**真实可达**的量级（180 m —— 实测 1200 步内列距
+    到过 247.7 m）⇒ 应当触发；并同时验证**默认阈值（742 m）下不触发**，
+    因为整程前段还没散开到那个量级 —— 这两件事都必须成立，否则说明阈值语义搞错了。
+    """
+    import sys
+
+    sys.path.insert(0, str(ROOT))
+    import numpy as np
+    import yaml
+
+    from src.environments.train_fleet_env import TrainFleetEnv
+
+    cfg_path = (ROOT / "configs/experiments"
+                / "formation_ed_ab_3train_1plus108_nincrgatecaprel.yaml")
+    base = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    ec = dict(base.get("env_cfg") or {})
+
+    def run(extra, n=1200):
+        e = TrainFleetEnv(dict(ec, **extra))
+        e.reset(options={"speed": 60.0 / 3.6})
+        hits = 0
+        rs = []
+        for _ in range(n):
+            _o, r, term, trunc, _i = e.step(
+                np.zeros((e.num_trains, e.act_dim), dtype=np.float32))
+            rs.append(float(r))
+            t = getattr(e, "_last_reward_terms", None) or {}
+            gs = t.get("gap_spread")
+            if gs is not None and gs < 0:
+                hits += 1
+            if term or trunc:
+                break
+        return rs, hits
+
+    # ① 默认阈值下：短窗不散开到 742 m ⇒ 第二段不应触发（阈值语义正确）
+    _r0, hits_default = run({"gap_spread_w": 0.5})
+    assert hits_default == 0, (
+        f"默认阈值（自动 = d_eff+scale ≈ 742 m）下短窗竟触发 {hits_default} 次"
+        "⇒ 阈值语义或 d_eff 取值不对")
+
+    # ② 低阈值下：必须触发（证明非死代码、链路通）
+    _r1, hits_low = run({"gap_spread_w": 0.5, "gap_spread_threshold_m": 180.0})
+    assert hits_low > 0, (
+        "低阈值下第二段一次都没触发 ⇒ 新增项是死代码（ADR-077 形态）")
+
+    # ③ 零回归：默认路径与显式关闭逐位相同
+    r_default, _ = run({})
+    r_off, _ = run({"gap_spread_w": 0.0})
+    assert len(r_default) == len(r_off)
+    for a, b in zip(r_default, r_off):
+        assert a == b, "默认路径与显式关闭不逐位相同 ⇒ 零回归被破坏"
