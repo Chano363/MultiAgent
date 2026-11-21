@@ -39,7 +39,13 @@ hr; echo "上云预检 payload 级 | root=$ROOT"; hr
 echo "1) 代码快照"
 if git rev-parse --git-dir > /dev/null 2>&1; then
   COMMIT=$(git rev-parse --short HEAD 2>/dev/null || echo NA)
-  DIRTY=$(git status --porcelain 2>/dev/null | wc -l)
+  # ⚠️ 【2026-11-21 修正，性能】原写法 `git status --porcelain | wc -l` 在本仓会
+  #   **扫完整个 outputs/（19 GB，其中 sim_validation 15 GB 是"部分入库"的证据目录）**
+  #   ⇒ 单次约 2.5 分钟、IO 状态 D ⇒ 开窗前的预检被拖慢，且与预检目的无关。
+  #   ⇒ 改为**只看会被上云的代码路径**（src / configs / scripts / run_training.py /
+  #     tests / 根级脚本与文档）的改动；未跟踪的 outputs 证据**不计入 dirty**
+  #     （它们本来就不参与构建，见 AGENTS.md「工具侧/第三方资产不参与研究构建」）。
+  DIRTY=$(git status --porcelain -- src configs scripts tests run_training.py              pyproject.toml README.md AGENTS.md 2>/dev/null | wc -l)
   SNAP=$(find src configs run_training.py scripts -type f \
            \( -name '*.py' -o -name '*.yaml' -o -name '*.sh' \) -print0 \
          | sort -z | xargs -0 sha256sum 2>/dev/null | sha256sum | cut -c1-16)
