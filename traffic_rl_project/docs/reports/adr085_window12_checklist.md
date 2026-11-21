@@ -91,7 +91,9 @@
 1. ✅ **本地前置全部完成**（零机时零费用）：两份配置生成 + 差异面守卫 7 项 + 前提验证探针（`PRECONDITION_HOLDS`）+ 死配置守卫（45/44 项全生效）+ 上云预检（PASS，FAIL=0）；
 2. ⬜ **红线 1 四件套批复**（规格/单价/预估总价/墙钟）——本票据第五节即报价；
 3. ⬜ **注册 closer 双活 + billing_guard**（**与开机是同一动作序列**）⇒ 回查 `Triggers.Count ≥ 1` ⇒ 属性读回 ⇒ `verify_closer_settings.ps1` 全过；
-4. ⬜ **开机**（`instance_state_aliyun_ecs.py --start`）⇒ SSH 连通性确认 ⇒ 上传代码（`rsync`，排除 outputs/history/docs/papers 等不参与构建的目录）；
+   ⚠️ **【2026-11-21 §19.73 新增，强制】开机前必须先注销上一个窗口的 closer 双活与 guard** —— 旧 closer 的 `--marker` 指向**上一个窗口**的 `exit_code.txt`，而该文件**在云端磁盘上依然存在** ⇒ 旧 closer 会在新窗口开机瞬间**误停机**（本轮实测：窗口 A 的 closer 把窗口 B 刚开机的实例停了；第 11 投也踩过同类坑）；
+   ⚠️ **【2026-11-21 §19.73 新增】closer 必须带快评完成判据**（`quick_eval_dir` / `quick_eval_log` 已接线）—— 否则训练一结束 closer 就会停机，**杀掉正在跑的整程快评**（本轮实测：干预侧 ep4 快评因此永久丢失；与第 11 投窗口 B 丢对照读数**同根因**，上轮只修了看护脚本、没修 closer）；
+4. ⬜ **开机**（`instance_state_aliyun_ecs.py --start`）⇒ **等 SSH 恢复（实测需 30–120 s）** ⇒ 上传代码（`rsync`，排除 outputs/history/docs/papers 等不参与构建的目录）；
 5. ⬜ **上传同源校验**：`.preflight_ok` 的 commit 与本地一致 + 参考速度表 md5 一致（`ref_table_md5=OK`）；
 6. ⬜ **启动干预侧窗口**（4 集 + 逐 2 集快评 + 列距护栏）⇒ 记录 boot_at / train_pid / 快评看护 pid；
 7. ⬜ **收账**：closer 检测到训练结束或破线 ⇒ 产物回传校验 ⇒ API 停机复核 `Status=Stopped / StoppedMode=StopCharging`（贴回执）；
@@ -112,5 +114,7 @@
 - [x] 上云预检 PASS（FAIL=0）
 - [x] 守卫全集绿（相关 pytest 165 项 + 三个守卫脚本）
 - [x] **红线 1 四件套批复**（owner 2026-11-21 20:25「继续」⇒ 规格/单价/总价/墙钟见 ADR 留痕）
-- [ ] **closer 双活 + billing_guard 已注册并属性读回通过**
+- [x] **closer 双活 + billing_guard 已注册并属性读回通过**（对照侧：`w6gapB_closer_primary/backup` + `billing_guard_w6gapscale600_ctrl_20261121`，`Triggers=1`）
+- [x] **旧窗口 closer 已注销**（窗口 A 的 `w6gapA_closer_*` + 其 guard 已注销 —— 否则会误停新窗口）
+- [x] **closer 带快评完成判据**（`quick_eval_dir` / `quick_eval_log` 已接线并回读确认）
 - [x] **§0.8.2 六问逐条留痕完成**（本票据第二节即留痕；第 6 问待开窗当刻补 closer 注册与属性读回）
