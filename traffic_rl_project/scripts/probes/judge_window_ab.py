@@ -128,9 +128,36 @@ def main() -> int:
     viol_ok = a_viol is not None and a_viol <= VIOL_CAP
     distinguishable = rel_gap is not None and abs(rel_gap) > GAP_NOISE_TOL
 
+    # 【2026-11-21 §19.74 补记】**逐集方向稳定性检查**：
+    #   中位数会把"各集方向不一致"的情况压成一个看似确定的结论 ⇒ 必须先看稳定性。
+    #   （依据：§19.74 补记实测到 ep2 训练态差 −14.6%、ep3 +14.8% ⇒ 差异常在集间反号；
+    #     同理，评估态的逐集方向若不一致，中位判决就不可用。）
+    per_ep_rel = []
+    for r in rows:
+        ga, gb = r["A"]["gap_mean"], r["B"]["gap_mean"]
+        if ga is not None and gb:
+            per_ep_rel.append((r.get("ep"), (ga - gb) / gb))
+    n_ep = len(per_ep_rel)
+    signs = {1 if v > 0 else (-1 if v < 0 else 0) for _e, v in per_ep_rel}
+    signs.discard(0)
+    direction_stable = (len(signs) <= 1)
+    if n_ep >= 2 and not direction_stable:
+        unstable_note = (
+            f"⚠️ **逐集方向不一致**（各集相对差："
+            + "、".join(f"ep{e}:{v*100:+.1f}%" for e, v in per_ep_rel)
+            + "）⇒ 中位数判决**不可用**（会把反号的情形压成一个确定结论）")
+    else:
+        unstable_note = (f"逐集方向一致（{n_ep} 对）："
+                         + "、".join(f"ep{e}:{v*100:+.1f}%" for e, v in per_ep_rel))
+
     # ⚠️ 分支顺序：**先判反向**（最严重、最需立刻停），再判成功/部分成功，最后判证伪。
     #    ⚠️ rel_gap > 0 表示 **A 的列距更大 = 更差**（列距是误差量，不是收益量）。
-    if distinguishable and rel_gap > 0:
+    if n_ep >= 2 and not direction_stable:
+        code = "UNSTABLE_DIRECTION"
+        text = ("方向不稳定：" + unstable_note
+                + " ⇒ 结论只能是『干预面③ 在本工况下读数不稳定』，"
+                  "**不得**据中位数下'成立/证伪'的定论；须加集数或换判据。")
+    elif distinguishable and rel_gap > 0:
         code = "REVERSED"
         text = ("反向：开闸后列距比对照**更差**（相对差 > 5% 噪声门槛）⇒ 立即停止该路线，"
                 "并复核『领航承担减速 ⇒ 几何收敛』这一根因链在本工况是否成立。")
@@ -165,6 +192,9 @@ def main() -> int:
         "rows": rows,
         "median": {
             "A_gap_mean": a_gap, "B_gap_mean": b_gap, "rel_gap_mean": rel_gap,
+            "per_ep_rel_gap": [{"ep": e, "rel": v} for e, v in per_ep_rel],
+            "direction_stable": direction_stable,
+            "n_paired_episodes": n_ep,
             "A_peak_kN": a_peak, "B_peak_kN": b_peak, "rel_peak": rel_peak,
             "A_viol": a_viol, "B_viol": b_viol,
         },
@@ -181,6 +211,7 @@ def main() -> int:
               f"viol={r['A']['viol']:.0f} | B gap={r['B']['gap_mean']:.1f}m peak={r['B']['peak_kN']:.1f} "
               f"viol={r['B']['viol']:.0f} | Δgap={r['A_minus_B_gap_mean_m']:+.1f}m "
               f"({(r['rel_gap_mean'] or 0)*100:+.1f}%)")
+    print(f"[judge-AB] {unstable_note}")
     print(f"[judge-AB] 中位: A gap={a_gap:.1f} B gap={b_gap:.1f} (Δ{(rel_gap or 0)*100:+.1f}%) | "
           f"A peak={a_peak:.1f} B peak={b_peak:.1f} (Δ{(rel_peak or 0)*100:+.1f}%) | "
           f"A viol={a_viol:.0f} B viol={b_viol:.0f}")

@@ -73,3 +73,60 @@ def test_ticket_and_diag_reference_the_thresholds():
     assert "5143" in brief, "票据须写明超限步上限"
     assert "5%" in brief, "票据须写明可区分差异门槛"
     assert "judge_window_ab.py" in diag or "A/B" in diag
+
+
+# ------------------------------------------------------------------
+# 【2026-11-21 §19.74 补记】逐集方向稳定性检查
+# ------------------------------------------------------------------
+
+
+def _mk_pair(d, ep, a_gap, b_gap, a_peak=1165.0, b_peak=1179.0,
+             a_viol=1849, b_viol=2260):
+    import json
+    for tag, gap, peak, viol in (
+            ("w6gapscale600_20261121", a_gap, a_peak, a_viol),
+            ("w6gapscale600_ctrl_20261121", b_gap, b_peak, b_viol)):
+        p = pathlib.Path(d) / f"eval_decompose_decompose_m1_ms31500_{tag}_det_ep{ep}.json"
+        p.write_text(json.dumps({"results": {"decompose_M1_rl": {
+            "peak_coupler_kN": peak, "viol": viol, "band_rate": 0.906,
+            "gap_err_mean_abs_m": gap, "gap_err_peak_abs_m": gap * 2,
+            "gap_min_m": 127.0, "rear_end_steps": 0}}}), encoding="utf-8")
+
+
+def _run_judge(d):
+    r = subprocess.run(
+        [sys.executable, str(ROOT / "scripts/probes/judge_window_ab.py"),
+         "--a-glob", f"{d}/*_w6gapscale600_20261121_det_ep*.json",
+         "--b-glob", f"{d}/*_w6gapscale600_ctrl_20261121_det_ep*.json"],
+        capture_output=True, text=True, cwd=str(ROOT))
+    for ln in (r.stdout or "").splitlines():
+        if "VERDICT" in ln:
+            return ln.split("=")[-1].strip()
+    return "NONE"
+
+
+def test_direction_inconsistency_gives_unstable_not_a_verdict(tmp_path):
+    """两集方向相反 ⇒ 必须判 `UNSTABLE_DIRECTION`，**不得**给中位数定论。
+
+    ⚠️ 依据（§19.74 补记实测）：训练态差异常在集间反号（ep2 −14.6% / ep3 +14.8%）
+    ⇒ 中位数判决会把"方向不一致"压成一个看似确定的结论。
+    """
+    d = tmp_path
+    _mk_pair(d, 2, 789.7, 633.0)     # ep2：A 更差
+    _mk_pair(d, 4, 600.0, 700.0)     # ep4：A 更好 ⇒ 方向相反
+    assert _run_judge(str(d)) == "UNSTABLE_DIRECTION"
+
+
+def test_consistent_direction_still_gives_normal_verdict(tmp_path):
+    """两集方向一致（都更差）⇒ 仍判 `REVERSED`（稳定性检查不吞掉正常判决）。"""
+    d = tmp_path
+    _mk_pair(d, 2, 789.7, 633.0)
+    _mk_pair(d, 4, 900.0, 700.0)
+    assert _run_judge(str(d)) == "REVERSED"
+
+
+def test_single_episode_keeps_original_behavior(tmp_path):
+    """单集时不触发稳定性检查（避免把既有行为改掉）。"""
+    d = tmp_path
+    _mk_pair(d, 2, 789.7, 633.0)
+    assert _run_judge(str(d)) == "REVERSED"
