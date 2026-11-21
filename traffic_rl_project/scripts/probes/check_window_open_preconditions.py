@@ -105,7 +105,10 @@ def main() -> int:
     cfg_path = CLOSER_CFG_DIR / f"closer_{tag}.json"
     if cfg_path.exists():
         try:
-            d = json.loads(cfg_path.read_text(encoding="utf-8"))
+            # ⚠️ 用 utf-8-sig 兼容带 BOM 的配置文件
+            #   （实测踩到：某些编辑器/工具写出的 UTF-8 BOM 会让 json.loads 直接抛错
+            #     ⇒ closer 读配置失败 ⇒ 收账链断掉）
+            d = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
         except Exception as e:
             bad("检查② closer 配置无法解析", f"{cfg_path}: {e}")
         else:
