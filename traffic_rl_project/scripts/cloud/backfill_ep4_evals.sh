@@ -41,27 +41,45 @@ run_one() {
   mkdir -p "$bf"
   if [ "$rc" -eq 0 ]; then
     grep -qx 4 "$res/.quick_eval_done" 2>/dev/null || echo 4 >> "$res/.quick_eval_done"
-    echo "backfill_ep4_ok $tag at $(date -Is)" > "$bf/EP4_BACKFILL_DONE.txt"
-    # closer 的 --marker 指向这个文件 ⇒ 命中后自动回传 + 停机（无需人工）
-    echo 0 > "$bf/exit_code.txt"
+    echo "backfill_ep4_ok $tag at $(date -Is)" > "$bf/EP4_BACKFILL_OK_${tag}.txt"
   else
     echo "backfill_ep4_FAILED $tag rc=$rc at $(date -Is)" > "$bf/EP4_BACKFILL_FAILED.txt"
-    echo 1 > "$bf/exit_code.txt"
+    FAILED=1
   fi
   echo "[backfill] === END $tag rc=$rc at $(date -Is) ===" | tee -a "$LOG"
   return $rc
 }
 
+# 只跑指定的一侧（其余视为已完成）——用于"上次跑了一半被停机"的续跑场景。
+ONLY="${ONLY:-}"
+
 # 1) 对照侧先跑（基线侧，先拿到才能配对）
+if [ -z "$ONLY" ] || [ "$ONLY" = "ctrl" ]; then
 run_one "w6gapscale600_ctrl_20261121" \
   "configs/experiments/formation_ed_ab_3train_1plus108_nincrgatecaprel_gapscale600_ctrl.yaml" \
   "$CKPT_ROOT/w6gapscale600_ctrl_20261121/mappo_fleet_last_ep4_dec_ad1_cp_seed0_seed0.pt" \
   "$RES_ROOT/w6gapscale600_ctrl_20261121"
+fi
 
 # 2) 干预侧
+if [ -z "$ONLY" ] || [ "$ONLY" = "inter" ]; then
 run_one "w6gapscale600_20261121" \
   "configs/experiments/formation_ed_ab_3train_1plus108_nincrgatecaprel_gapscale600.yaml" \
   "$CKPT_ROOT/w6gapscale600_20261121/mappo_fleet_last_ep4_dec_ad1_cp_seed0_seed0.pt" \
   "$RES_ROOT/w6gapscale600_20261121"
+fi
+
+# ⚠️【2026-11-22 00:1x 修正】marker **只在全部跑完后**写。
+#   初版在**每一次** run_one 成功后都写 ⇒ 对照侧一成功 closer 就命中 ⇒ 停机
+#   ⇒ 干预侧还没跑就被停掉（实测）。⇒ 收账 marker 必须代表"整体完成"。
+BF="$RES_ROOT/w12_ep4_backfill"
+mkdir -p "$BF"
+if [ "${FAILED:-0}" -eq 0 ]; then
+  echo "backfill_all_ok at $(date -Is)" > "$BF/EP4_BACKFILL_DONE.txt"
+  echo 0 > "$BF/exit_code.txt"
+else
+  echo "backfill_all_FAILED at $(date -Is)" > "$BF/EP4_BACKFILL_FAILED.txt"
+  echo 1 > "$BF/exit_code.txt"
+fi
 
 echo "[backfill] ALL DONE at $(date -Is)" | tee -a "$LOG"
