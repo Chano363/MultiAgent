@@ -91,8 +91,9 @@ echo "train_pid=$PID log=$LOG" | tee -a "$LEDGER"
 
 # 3) 看护：心跳超时 / 进程消失（无 exit_code）→ 写 DEAD 标记并关机
 nohup bash scripts/cloud/instance_watchdog.sh \
-  --results-dir "$RES" --train-pid "$PID" \
-  --stale-s "$STALE_S" --grace-s "$GRACE_S" --ledger "$LEDGER" \
+  --results-dir "$RES" --train-pid "$PID" --run-tag "$RUN_ID" \
+  --stale-s "$STALE_S" --grace-s "$GRACE_S" \
+  --quick-eval-wait-s "${QUICK_EVAL_WAIT_S:-3600}" --ledger "$LEDGER" \
   > "$LOG_DIR/watchdog_$RUN_ID.log" 2>&1 &
 WPID=$!
 echo "watchdog_pid=$WPID" | tee -a "$LEDGER"

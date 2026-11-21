@@ -102,3 +102,45 @@ def test_parameters_are_wired_through_registration():
     assert "quick_eval_log" in reg, "注册脚本未生成 quick_eval_log（读 EVERY 必需）"
     assert "--quick-eval-dir" in wrap, "wrapper 未传 --quick-eval-dir"
     assert "--quick-eval-log" in wrap, "wrapper 未传 --quick-eval-log"
+
+
+# ------------------------------------------------------------------
+# 【2026-11-21 §19.75】第三个停机入口：实例侧 watchdog 的 GRACE 超时
+# ------------------------------------------------------------------
+
+
+def test_watchdog_has_quick_eval_guard():
+    """实例侧 watchdog 必须在停机前确认"整程快评已跑完"。
+
+    ⚠️ **同一个坑的三个入口**（只修一处不够）：
+      ① 看护脚本退出太早（§19.64 已修）
+      ② 本地 closer 停机判据与快评无关（§19.73 已修）
+      ③ **实例侧 watchdog 的 GRACE 超时**（本条，实测：训练结束 15 min 后
+         GRACE_S=900s 到期 ⇒ 停机 ⇒ 而整程快评需 20–24 min ⇒ 末集快评被杀）
+    """
+    src = (ROOT / "scripts/cloud/instance_watchdog.sh").read_text(encoding="utf-8")
+    assert "quick_eval_pending" in src, (
+        "watchdog 缺快评完成判据 ⇒ 训练一结束 GRACE 超时就会停机、杀掉正在跑的整程快评")
+    assert "--run-tag" in src, (
+        "watchdog 缺 --run-tag ⇒ 无法定位快评看护日志（读不到 every=N）")
+    assert "QUICK_EVAL_WAIT_S" in src, (
+        "watchdog 缺整程快评等待上限 ⇒ 默认 900s < 单次整程快评墙钟(20–24min)")
+    assert "WAIT_CAP" in src, (
+        "watchdog 的等待上限必须随'快评未完成'动态放宽")
+
+
+def test_bootstrap_passes_run_tag_to_watchdog():
+    """bootstrap 必须把 `--run-tag` 传给 watchdog（否则判据形同虚设）。"""
+    src = (ROOT / "scripts/cloud/instance_bootstrap.sh").read_text(encoding="utf-8")
+    assert "--run-tag" in src, "bootstrap 未向 watchdog 传 --run-tag"
+    assert "--quick-eval-wait-s" in src, "bootstrap 未向 watchdog 传 --quick-eval-wait-s"
+
+
+def test_all_three_shutdown_entrypoints_are_guarded():
+    """三处停机入口必须**都**有快评完成判据（防止再漏一处）。"""
+    watch = (ROOT / "scripts/cloud/cover_quick_eval_watch.sh").read_text(encoding="utf-8")
+    closer = (ROOT / "scripts/cloud/closer_aliyun_ecs.py").read_text(encoding="utf-8")
+    wdog = (ROOT / "scripts/cloud/instance_watchdog.sh").read_text(encoding="utf-8")
+    assert "train_finished" in watch, "入口① 看护脚本丢失 train_finished 判据"
+    assert "quick_eval_pending" in closer, "入口② closer 丢失快评判据"
+    assert "quick_eval_pending" in wdog, "入口③ watchdog 丢失快评判据"
