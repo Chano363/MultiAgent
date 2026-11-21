@@ -246,3 +246,38 @@ def test_terms_csv_total_column_is_not_double_counted():
         t = float(r["total_sum"])
         assert abs(t / s - 1.0) < 0.05, (
             f"ep{r['episode']} 的 total_sum/Σ分量 = {t / s:.3f}（应 ≈1；若 ≈2 则奖励被算两遍）")
+
+
+def test_every_env_reward_term_is_in_terms_csv_columns():
+    """env 产出的每个奖励分量都必须能在落盘 CSV 的列里找到（防止"加了项但忘记加进落盘"）。
+
+    ⚠️ **实测踩到过这个缺口**：第 12 投首次运行时 `gap_spread`（干预面③ 第二段）
+    在 env 里被算出来了，但 `logger.py` 的 `TERM_KEYS` 元组里没有它 ⇒
+    CSV 里**没有这一列** ⇒ ADR-086 承诺的"两段同窗失败时靠分量落盘判断是哪一段"
+    **落空**（当时只能靠推理补，第二段全程为 0 是事后从别的数据推出来的）。
+
+    ⇒ 本守卫把 env 的 `terms` 字典键与 `TERM_KEYS` 做**双向**核对：
+       env 有而落盘没有 ⇒ FAIL；落盘有而 env 没有 ⇒ 也 FAIL（多半是拼错）。
+    """
+    import re
+
+    env_src = (ROOT / "src/environments/train_fleet_env.py").read_text(encoding="utf-8")
+    # env 的 terms 字典（reward_term_log 分支）
+    m = re.search(r"if self\.reward_term_log:\s*\n\s*terms = \{(.*?)\n\s*\}",
+                   env_src, re.S)
+    assert m, "找不到 env 的 reward_term_log terms 字典"
+    env_keys = set(re.findall(r"'([a-z_]+)':", m.group(1)))
+    env_keys.discard("total")          # total 由 total_sum 列表达，不是独立分量
+
+    logger_src = (ROOT / "src/trainer/logger.py").read_text(encoding="utf-8")
+    m2 = re.search(r"TERM_KEYS\s*=\s*\((.*?)\)", logger_src, re.S)
+    assert m2, "找不到 logger 的 TERM_KEYS"
+    term_keys = set(re.findall(r"'([a-z_]+)'", m2.group(1)))
+
+    missing = env_keys - term_keys
+    extra = term_keys - env_keys
+    assert not missing, (
+        f"env 产出但落盘缺列的奖励分量：{sorted(missing)}"
+        " ⇒ 该分量的贡献在训练期完全不可见（ADR-086 的归因保障会落空）")
+    assert not extra, (
+        f"落盘有列但 env 不产出的奖励分量：{sorted(extra)}（多半是拼错或已删除）")

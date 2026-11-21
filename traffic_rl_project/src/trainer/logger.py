@@ -32,7 +32,15 @@ logger = logging.getLogger('TrainingLogger')
 #   续训时旧行缺该列 ⇒ DictReader 给 None ⇒ 读取方需用 `.get(col, 0)` 兜底。
 TERM_KEYS = ('speed_band', 'rel_anchor', 'speed_over', 'gap_eff', 'gap_danger',
              'gap_spread',
-             'coupler_peak', 'coupler_over', 'ab_cost', 'ed_cost')
+             'coupler_peak', 'coupler_over', 'ab_cost', 'ed_cost',
+             # ⚠️【2026-11-21】补齐两个**一直缺列**的分量（守卫
+             #   `test_every_env_reward_term_is_in_terms_csv_columns` 查出）：
+             #   `notch_smooth`（切换幅度罚）——第 9 投配置里 `notch_smooth_w: 5.0`
+             #   **是开的** ⇒ 训练期有实际贡献却**从未落盘** ⇒ 分量分析时
+             #   "各分量之和"与 `total_sum` 有缺口（实测比值 0.993–1.010，非 1）。
+             #   `pressure_gradient`（制动缸压梯度罚）——默认 0（恒零），但一旦有
+             #   配置打开就同样会"算得出、看不见" ⇒ 一并补上。
+             'notch_smooth', 'pressure_gradient')
 
 
 class TrainingLogger:
@@ -126,7 +134,33 @@ class TrainingLogger:
                     'grad_norm', 'value_norm_mean', 'value_norm_std', 'total_loss'])
 
     def _init_terms_csv(self):
-        """奖励分量 CSV（2026-11-10）。续训保留旧行；首次训练覆写。"""
+        """奖励分量 CSV（2026-11-10）。续训保留旧行；首次训练覆写。
+
+        ⚠️【2026-11-21】**续训时的列兼容**：本文件曾多次增列（ADR-085 加 `gap_spread`、
+        本次加 `notch_smooth` / `pressure_gradient`）。若续训时沿用旧表头（9 个分量），
+        而写行时按新 `TERM_KEYS`（11 个分量）拼 ⇒ **旧行的 `total_sum` 会被错位读成
+        某个分量**（按列名读的解析器也会取到错的值）⇒ 续训前后的 CSV 不可混读。
+        ⇒ 修法：**沿用旧表头并按旧表头的列名组装行**（新分量在旧表头里没有 ⇒ 不写）
+        ⇒ 旧行与新行都能按各自表头正确解析；代价是**续训期间新分量不落盘**
+        （首次训练才是完整列集）。
+        """
+        self._terms_cols = None
+        if self.resume and Path(self._terms_csv_path).exists():
+            try:
+                with open(self._terms_csv_path, 'r', encoding='utf-8-sig') as f:
+                    head = next(csv.reader(f), None)
+                if head:
+                    self._terms_cols = [h.strip() for h in head]
+            except Exception:
+                self._terms_cols = None
+        if not self.resume or not Path(self._terms_csv_path).exists():
+            with open(self._terms_csv_path, 'w', newline='', encoding='utf-8') as f:
+                csv.writer(f).writerow(['episode', 'n_steps']
+                                       + [f'{k}_sum' for k in TERM_KEYS]
+                                       + ['total_sum'])
+            self._terms_cols = (['episode', 'n_steps']
+                                + [f'{k}_sum' for k in TERM_KEYS]
+                                + ['total_sum'])
         if not self.resume or not Path(self._terms_csv_path).exists():
             with open(self._terms_csv_path, 'w', newline='', encoding='utf-8') as f:
                 csv.writer(f).writerow(['episode', 'n_steps']
@@ -270,10 +304,20 @@ class TrainingLogger:
         各项绝对值占比即可按 20 集窗口统计"车钩峰值项占比是否下降"。
         只写文件，不影响控制/学习路径。
         """
+        cols = getattr(self, '_terms_cols', None) or (
+            ['episode', 'n_steps'] + [f'{k}_sum' for k in TERM_KEYS] + ['total_sum'])
         with open(self._terms_csv_path, 'a', newline='', encoding='utf-8') as f:
-            row = [int(ep), int(steps)]
-            row += [f"{float(terms.get(k, 0.0)):.6g}" for k in TERM_KEYS]
-            row.append(f"{float(sum(terms.values())):.6g}")
+            row = []
+            for c in cols:
+                if c == 'episode':
+                    row.append(int(ep))
+                elif c == 'n_steps':
+                    row.append(int(steps))
+                elif c == 'total_sum':
+                    row.append(f"{float(sum(terms.values())):.6g}")
+                else:
+                    k = c[:-4] if c.endswith('_sum') else c
+                    row.append(f"{float(terms.get(k, 0.0)):.6g}")
             csv.writer(f).writerow(row)
 
     # ------------------------------------------------------------------ #
