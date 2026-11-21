@@ -200,3 +200,49 @@ def test_spread_term_is_runtime_effective_not_dead_code():
     assert len(r_default) == len(r_off)
     for a, b in zip(r_default, r_off):
         assert a == b, "默认路径与显式关闭不逐位相同 ⇒ 零回归被破坏"
+
+
+def test_spread_term_is_in_terms_csv_columns():
+    """`gap_spread` 必须出现在奖励分量 CSV 的列里（ADR-086 的"归因保障"承诺）。
+
+    ⚠️ **实测踩到过这个缺口**：第 12 投首次运行的 `train_reward_terms_*.csv` 里
+    有 `gap_eff_sum`（70 万量级）**却没有 `gap_spread` 列** ⇒ 第二段的贡献完全不可见
+    ⇒ ADR-086 承诺的"两段同窗失败时靠分量落盘判断是哪一段"**落空**。
+    根因：CSV 的列由 `src/trainer/logger.py` 的 `TERM_KEYS` 元组决定，
+    新增奖励项时**必须同步加进这个元组**。
+    """
+    logger_src = (ROOT / "src/trainer/logger.py").read_text(encoding="utf-8")
+    assert "'gap_spread'" in logger_src, (
+        "TERM_KEYS 里没有 gap_spread ⇒ 第二段分量不落盘 ⇒ ADR-086 的归因保障落空")
+
+    # trainer 侧必须是**黑名单**过滤（只排 'total'）⇒ 新增分量自动被带上
+    runner_src = (ROOT / "src/trainer/train_runner.py").read_text(encoding="utf-8")
+    assert "if k != 'total'" in runner_src, (
+        "trainer 侧过滤逻辑变了 ⇒ 须确认新分量仍会被传给 logger")
+
+
+def test_terms_csv_total_column_is_not_double_counted():
+    """`total_sum` 列必须等于**各分量之和**（不得把 reward 本身算两遍）。
+
+    ⚠️ 曾经的怀疑：logger 用 `sum(terms.values())`，而 env 的 terms 字典里
+    含 `'total': reward` ⇒ 若 trainer 不过滤就会算两遍。
+    ⇒ **实测否证**：trainer 侧 `train_runner.py:444` 已用黑名单过滤掉 `'total'`
+    ⇒ 第 9 投历史 CSV 的 `total_sum / Σ分量` 比值 = 0.993–1.010（≈1，非 2）
+    ⇒ 口径正确，**本守卫锁住这个事实**，防止后人误改。
+    """
+    import csv
+    import io
+
+    p = (ROOT / "outputs/results/formation_10kt_1plus108"
+         / "w4nincrgatecaprel_w4full_20261120_cloud"
+         / "train_reward_terms_dec_ad1_cp_seed0.csv")
+    if not p.exists():
+        return
+    rows = list(csv.DictReader(io.open(p, encoding="utf-8")))
+    keys = [k for k in rows[0] if k.endswith("_sum") and k != "total_sum"]
+    assert keys, "历史 CSV 无分量列"
+    for r in rows:
+        s = sum(float(r[k]) for k in keys)
+        t = float(r["total_sum"])
+        assert abs(t / s - 1.0) < 0.05, (
+            f"ep{r['episode']} 的 total_sum/Σ分量 = {t / s:.3f}（应 ≈1；若 ≈2 则奖励被算两遍）")

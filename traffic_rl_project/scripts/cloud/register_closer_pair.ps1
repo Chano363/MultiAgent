@@ -40,6 +40,11 @@ $cfg = [ordered]@{
   ip             = $Ip
   deadline_min   = $DeadlineMin
   marker         = "$remoteRoot/results/formation_10kt_1plus108/$tag/exit_code.txt"
+  # 【2026-11-21 §19.73】快评完成判据目录：训练结束但整程快评还在跑时，closer **不停机**
+  #   （实测事故：第 12 投干预侧训练 21:28:37 结束 ⇒ closer 21:31:43 停机 ⇒ ep4 快评从未开始）
+  quick_eval_dir = "$remoteRoot/results/formation_10kt_1plus108/$tag"
+  # 快评看护日志（读 `watch_start … every=N`，用于算出应评估的集号集合）
+  quick_eval_log = "$remoteRoot/logs/cloud/quick_eval_$tag.log"
   log            = "$remoteRoot/logs/cloud/lifecycle_${tag}.txt"
   start_marker   = $StartMarker
   exit_pattern   = 'train_rc='

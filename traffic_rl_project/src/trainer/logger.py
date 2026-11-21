@@ -23,7 +23,15 @@ logger = logging.getLogger('TrainingLogger')
 
 # 奖励分量固定列序（与 TrainFleetEnv._calculate_reward 的 reward_term 键一致；
 # 固定列序而非动态表头，保证续训 append 与跨 run 合并可比）。
+# 【2026-11-21 §19.70】新增 `gap_spread`（干预面③ 第二段）——
+# ⚠️ **为什么必须在这里加**：ADR-086 承诺"两段同窗失败时靠训练期分量落盘判断
+#   是哪一段在起作用"，而该落盘的列就是由本元组决定的 ⇒ 漏加 ⇒ **承诺落空**
+#   （实测已发生：第 12 投首次运行的 CSV 里 `gap_eff_sum` 有 70 万量级、
+#   却没有 `gap_spread` 列 ⇒ 第二段的贡献完全不可见）。
+# ⚠️ 兼容性：读取端一律按**列名**索引（`csv.DictReader`）⇒ 加列不影响旧解析；
+#   续训时旧行缺该列 ⇒ DictReader 给 None ⇒ 读取方需用 `.get(col, 0)` 兜底。
 TERM_KEYS = ('speed_band', 'rel_anchor', 'speed_over', 'gap_eff', 'gap_danger',
+             'gap_spread',
              'coupler_peak', 'coupler_over', 'ab_cost', 'ed_cost')
 
 

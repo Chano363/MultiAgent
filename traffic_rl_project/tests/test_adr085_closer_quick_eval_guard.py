@@ -1,0 +1,104 @@
+"""守卫：closer 必须在**快评全部跑完**后才停机（§19.73 缺陷修复）。
+
+⚠️ **实测事故（第 12 投干预侧，2026-11-21）**：
+  训练 21:28:37 正常结束（4 集全跑完）⇒ bootstrap 写 `exit_code.txt`
+  ⇒ closer 判据命中（marker 出现）⇒ **21:31:43 立刻回传 + 停机**
+  ⇒ 而 ep4 的整程快评（需 20–24 min）**还没开始** ⇒ 该集读数**永久丢失**。
+
+根因：closer 的完成判据只有"marker 出现 / 退出码行凑满"，**都与快评是否跑完无关**。
+（第 11 投窗口 B 丢对照读数是同一个根因的另一面：当时修的是**看护脚本**，
+  没修 **closer 的停机判据** ⇒ 同一个坑踩了两次。）
+
+⇒ 本守卫锁三件事：
+  ① closer 有 `--quick-eval-dir` / `--quick-eval-log` 参数且**逐集核对**；
+  ② 判据逻辑：应评估集号 = {EVERY, 2·EVERY, …} ∩ [1, 最终集数]，
+     **缺任一集 ⇒ 不停机**（只判"标记非空"是不够的 —— 事故现场标记里已有 ep2）；
+  ③ 注册脚本与 wrapper **确实把参数传下去**（否则改了也不生效）。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CLOSER = ROOT / "scripts/cloud/closer_aliyun_ecs.py"
+REGISTER = ROOT / "scripts/cloud/register_closer_pair.ps1"
+WRAPPER = ROOT / "scripts/cloud/closer_wrapper_resilient.ps1"
+
+
+def _judge(every_s: str, last_s: str, done_s: str) -> list[int]:
+    """closer 判据的等价实现（逐集核对）。返回缺失的集号列表。"""
+    if not every_s or not last_s:
+        return []
+    try:
+        every, last = int(every_s), int(last_s)
+    except ValueError:
+        return []
+    if every <= 0 or last <= 0:
+        return []
+    done = {x.strip() for x in done_s.split(",") if x.strip()}
+    expected = list(range(every, last + 1, every))
+    return [e for e in expected if str(e) not in done]
+
+
+def test_closer_has_quick_eval_parameters():
+    src = CLOSER.read_text(encoding="utf-8")
+    assert "--quick-eval-dir" in src, "closer 缺 --quick-eval-dir 参数"
+    assert "--quick-eval-log" in src, "closer 缺 --quick-eval-log 参数（读 EVERY 必需）"
+    assert "def quick_eval_pending" in src, "closer 缺 quick_eval_pending 判据函数"
+
+
+def test_judgement_is_per_episode_not_just_nonempty():
+    """核心：必须**逐集核对**，不能只判"标记文件非空"。
+
+    事故现场：`.quick_eval_done` 里**已有 ep2**，但 ep4 没评估 ⇒
+    若只判非空 ⇒ 会误认为"快评已完成"⇒ 仍然丢 ep4 读数。
+    """
+    # 事故现场：EVERY=2、最终集 4、只完成 ep2 ⇒ 必须判"缺 ep4"
+    assert _judge("2", "4", "2,") == [4], "事故现场必须判出缺 ep4"
+    # 全部完成 ⇒ 不缺
+    assert _judge("2", "4", "2,4,") == []
+    # 只跑到 ep2 就结束（最终集=2）⇒ 不缺
+    assert _judge("2", "2", "2,") == []
+    # 训练刚开始、读不到 EVERY/LAST ⇒ 不阻塞（不误卡）
+    assert _judge("", "", "") == []
+    # 漏 ep2 只做了 ep4 ⇒ 必须判出缺 ep2
+    assert _judge("2", "4", "4,") == [2]
+
+
+def test_closer_waits_instead_of_stopping_when_pending():
+    """命中停机判据但快评未完成 ⇒ **必须跳过停机、继续轮询**。"""
+    src = CLOSER.read_text(encoding="utf-8")
+    assert "pending = quick_eval_pending(args)" in src, "closer 未调用快评完成判据"
+    # 命中后必须走"continue"分支（继续轮询）而不是停机
+    m = re.search(r"pending\s*=\s*quick_eval_pending\(args\)(.{0,600})", src, re.S)
+    assert m, "未找到 pending 判定分支"
+    branch = m.group(1)
+    assert "continue" in branch, (
+        "快评未完成时必须 continue（继续轮询等待），不得继续走停机分支")
+    assert branch.index("continue") < branch.find("触发停机") if "触发停机" in branch else True, (
+        "continue 必须发生在停机动作之前")
+
+
+def test_break_line_abort_still_stops_immediately():
+    """破线（`--abort-glob`）时**不得**被快评判据阻塞（破线要立刻停机省钱）。"""
+    src = CLOSER.read_text(encoding="utf-8")
+    assert "ABORT:" in src, "破线标记解析丢失"
+    # 破线是 trigger_met 里的**第一个**返回分支 ⇒ 早于 marker / exit 行
+    i_abort = src.index('return True, f"失败/破线标记出现')
+    i_done = src.index('return True, "done marker 出现"')
+    assert i_abort < i_done, "破线必须优先于 done marker 判定"
+    # 且快评判据只在 trigger_met **命中之后**才检查（不阻塞破线路径）
+    assert "hit, why = trigger_met(args)" in src
+    assert src.index("hit, why = trigger_met(args)") < src.index("pending = quick_eval_pending")
+
+
+def test_parameters_are_wired_through_registration():
+    """注册脚本与 wrapper 必须把参数传下去（否则改了也不生效）。"""
+    reg = REGISTER.read_text(encoding="utf-8")
+    wrap = WRAPPER.read_text(encoding="utf-8")
+    assert "quick_eval_dir" in reg, "注册脚本未生成 quick_eval_dir"
+    assert "quick_eval_log" in reg, "注册脚本未生成 quick_eval_log（读 EVERY 必需）"
+    assert "--quick-eval-dir" in wrap, "wrapper 未传 --quick-eval-dir"
+    assert "--quick-eval-log" in wrap, "wrapper 未传 --quick-eval-log"

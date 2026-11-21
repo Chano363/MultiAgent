@@ -137,6 +137,71 @@ def trigger_met(args):
     return False, ""
 
 
+def quick_eval_pending(args) -> str:
+    """返回"快评尚未完成"的说明；已完成则返回空串。
+
+    ⚠️ 【2026-11-21 §19.73 缺陷修复】实测事故：第 12 投干预侧训练 21:28:37 正常结束
+    ⇒ bootstrap 写 `exit_code.txt` ⇒ closer 判据命中（marker 出现）⇒ **21:31:43 立刻
+    回传 + 停机** ⇒ 而 ep4 的整程快评（需 20–24 min）**还没开始** ⇒ 该集读数**永久丢失**。
+
+    根因：closer 的完成判据只有"marker 出现 / 退出码行凑满"，**都与快评是否跑完无关**。
+    ⇒ 修法：停机前核对"**应评估的集号是否都已评估完**"：
+        应评估集号 = {EVERY, 2·EVERY, …} ∩ [1, 最终集数]
+      其中 EVERY 从快评看护日志的 `watch_start … every=N` 读，
+      最终集数从训练历史 CSV 的最后一行 episode 读，
+      已评估集号从 `.quick_eval_done` 读。
+      **未全部覆盖 ⇒ 继续轮询等待**（日志说明在等哪一集）。
+
+    ⚠️ 为什么不能只看"标记文件非空"：第 12 投事故里 `.quick_eval_done` 里**已有 ep2**，
+    若只判非空 ⇒ ep4 未评估也会被当成"已完成"⇒ **同样丢读数**（必须逐集核对）。
+
+    ⚠️ **不引入无限等待**：等待有硬 deadline 兜底（`--deadline-min`），
+    且破线标记（`--abort-glob`）仍然**立即**停机（破线时不需要等快评）。
+    """
+    if not args.quick_eval_dir:
+        return ""
+    cmd = (
+        "every=$(grep -oE 'every=[0-9]+' " + args.quick_eval_log
+        + " 2>/dev/null | tail -1 | cut -d= -f2); "
+        "last=$(tail -1 " + args.quick_eval_dir
+        + "/train_history_*_seed0.csv 2>/dev/null | cut -d, -f1); "
+        "done_list=$(cat " + args.quick_eval_dir
+        + "/.quick_eval_done 2>/dev/null | tr -d '\n' | sed 's/$/,/'); "
+        "echo EVERY=$every; echo LAST=$last; echo DONE=$done_list"
+    )
+    rc, out = ssh(args.ip, cmd, timeout=40)
+    if rc != 0:
+        return ""          # ssh 不可达 ⇒ 交给主循环的 unreachable 逻辑，不误判
+    kv = {}
+    for ln in (out or "").splitlines():
+        ln = ln.strip()
+        if "=" in ln:
+            k, _, v = ln.partition("=")
+            kv[k.strip()] = v.strip()
+    every_s = kv.get("EVERY", "")
+    last_s = kv.get("LAST", "")
+    done_s = kv.get("DONE", "")
+    if not every_s or not last_s:
+        # 读不到（训练还没开始 / 看护还没启动 / 训练历史还没落盘）⇒ 不阻塞
+        # （此刻训练本身还没结束，closer 本来也不会触发；避免误卡）
+        return ""
+    try:
+        every = int(every_s)
+        last = int(last_s)
+    except ValueError:
+        return ""
+    if every <= 0 or last <= 0:
+        return ""
+    done = {x.strip() for x in done_s.split(",") if x.strip()}
+    expected = [e for e in range(every, last + 1, every)]
+    missing = [e for e in expected if str(e) not in done]
+    if missing:
+        return (f"快评尚未完成：应评估集 {expected}（EVERY={every}、最终集={last}），"
+                f"已完成 {sorted(done)}，**缺 {missing}**"
+                f"⇒ 继续等待（防止训练一结束就杀掉正在跑的整程快评，§19.73）")
+    return ""
+
+
 def pull_artifacts(args):
     globs = list(args.pull_glob or [])
     if not globs or not args.pull_dir:
@@ -233,6 +298,12 @@ def main():
     ap.add_argument("--exit-pattern", required=True)
     ap.add_argument("--exit-min-count", type=int, default=1,
                     help="触发所需退出码行数下限；多阶段任务 = 阶段数（防第一条 EXIT 行即误判完成）")
+    ap.add_argument("--quick-eval-log", default="",
+                    help="【2026-11-21 §19.73】快评看护日志路径（读 `watch_start … every=N`）。")
+    ap.add_argument("--quick-eval-dir", default="",
+                    help="【2026-11-21 §19.73】快评结果目录（含 .quick_eval_done 标记）。"
+                         "指定后：**在快评看护尚未写完 done 标记前，closer 不触发停机**"
+                         "（避免训练一结束就把还在跑的整程快评杀掉）。")
     ap.add_argument("--pull-glob", action="append", default=[],
                     help="产物回传 glob；可重复传（多个路径各回传到 --pull-dir）")
     ap.add_argument("--pull-dir", default="")
@@ -260,6 +331,14 @@ def main():
     while datetime.now() < deadline:
         hit, why = trigger_met(args)
         if hit:
+            pending = quick_eval_pending(args)
+            if pending:
+                # ⚠️ 快评还没跑完 ⇒ **不停机**（训练已结束但评估还在跑）
+                log(f"触发信号命中（{why}），但{pending}")
+                rc, _ = ssh(args.ip, "true", timeout=30)
+                unreachable = unreachable + 1 if rc != 0 else 0
+                time.sleep(args.poll_s)
+                continue
             log(f"触发停机：{why}")
             pull_artifacts(args)
             if args.dry_run:
