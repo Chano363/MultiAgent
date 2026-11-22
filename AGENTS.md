@@ -82,6 +82,7 @@ cd /mnt/d/Code/MultiAgent/traffic_rl_project
 | 环境与执行层 | `src/environments/train_fleet_env.py`（顶层）· `src/environments/train_env.py`（单列子环境）· `src/safety_layer.py` · `src/controllers/` | 在役；控制器 = 规则基线（**不是 MPC**），1000 kN 钳制在安全层 |
 | 训练与策略 | `run_training.py` · `src/trainer/` · `src/algorithms/` · `src/networks/__init__.py` | 在役；trainer 只有一条主链（runner → fleet / cyclic → specs），网络类写在 init |
 | 评估与诊断 | `src/evaluation/` | 155 个脚本多为一次性诊断，在役清单未裁（→ PIPELINE §0.6 C2） |
+| 判据与判决 | `scripts/probes/judge_window_multiset.py`（**多集过门**，ADR-088）· `scripts/probes/judge_window_ab.py`（A/B 配对差，诊断用）· `scripts/probes/analyze_signal_noise_budget.py`（三量对比：信号幅度 / 集间波动带 / 浮点带） | **过门一律走多集判决器**；单集读数不得过门（规则第 12 条）。三个噪声基准分别记、分别判，不互相冒充 |
 | 实验配置 | `configs/experiments/formation_ed_ab_3train_1plus108.yaml`（主配置）· `configs/experiments/` | 以 _pilot / _probe / _debug 开头的是探针，不是论文配置 |
 | 立论与决策 | `docs/RESEARCH_POSITIONING.md` · `docs/logs/decisions/DECISIONS.md` · `docs/CLAIM_LEDGER.yaml` | 立论唯一真源；claim 台账有机器守卫 |
 | 知识库（改码前必读） | `docs/knowledge/`（动力学 / 环境安全 / 训练评估 / MPC 基线） | 在役；MPC 那本：NMPC 部分已随代码删除降为历史参考，**Tube MPC 现状 = §10** |

@@ -40,10 +40,13 @@ $cfg = [ordered]@{
   ip             = $Ip
   deadline_min   = $DeadlineMin
   marker         = "$remoteRoot/results/formation_10kt_1plus108/$tag/exit_code.txt"
-  # 【2026-11-21 §19.73】快评完成判据目录：训练结束但整程快评还在跑时，closer **不停机**
-  #   （实测事故：第 12 投干预侧训练 21:28:37 结束 ⇒ closer 21:31:43 停机 ⇒ ep4 快评从未开始）
+  # [2026-11-21 ADR-085 s19.73] quick-eval completion gate: when training has
+  #   finished but the full-route quick eval is still running, closer must NOT stop.
+  #   (Observed incident: window 12 intervention side training ended 21:28:37 =>
+  #    closer stopped the instance 21:31:43 => the ep4 quick eval never started.)
   quick_eval_dir = "$remoteRoot/results/formation_10kt_1plus108/$tag"
-  # 快评看护日志（读 `watch_start … every=N`，用于算出应评估的集号集合）
+  # quick-eval watcher log (read `watch_start ... every=N` to compute the set of
+  #   episode numbers that are expected to be evaluated)
   quick_eval_log = "$remoteRoot/logs/cloud/quick_eval_$tag.log"
   log            = "$remoteRoot/logs/cloud/lifecycle_${tag}.txt"
   start_marker   = $StartMarker

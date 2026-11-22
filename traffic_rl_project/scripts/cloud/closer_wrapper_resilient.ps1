@@ -74,7 +74,8 @@ while ($true) {
   )
   # NOTE (2026-11-19): pull_glob is an array in the config (training products +
   # quick-eval results in results/decompose/). Pass one --pull-glob per entry.
-  # 【2026-11-21 §19.73】快评完成判据：非空才传（空串 ⇒ closer 不启用该判据）
+  # [2026-11-21 ADR-085 s19.73] quick-eval completion gate: pass only when
+  #   non-empty (an empty string means closer does not enable that gate)
   if ($cfg.quick_eval_dir) { $a += @('--quick-eval-dir', $cfg.quick_eval_dir) }
   if ($cfg.quick_eval_log) { $a += @('--quick-eval-log', $cfg.quick_eval_log) }
   foreach ($g in $cfg.pull_glob) { $a += @('--pull-glob', $g) }

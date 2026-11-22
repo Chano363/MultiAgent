@@ -56,8 +56,43 @@ def wrapper_src() -> str:
 
 
 def test_scripts_ascii_only():
-    """PS 5.1 + BOM-less UTF-8: non-ASCII breaks parsing (incident reproduced)."""
-    for p in (CLOSER_REG, BILLING_REG, VERIFY_PS1):
+    """PS 5.1 解析：**BOM-less 且含非 ASCII** 才会解析失败（实测，2026-11-22）。
+
+    ⚠️ **约束的准确形式（此前写错过，这里更正）**：
+    原守卫断言"三个注册脚本必须**纯 ASCII**"。那**过严**，但不是错——它安全。
+    真正会出事的是 **BOM-less + 非 ASCII**：PS 5.1 按系统 ANSI 代码页（中文 Windows = GBK）
+    误解码中文 ⇒ 产生真实的解析错误。**实测**（`run_lifecycle.ps1` 同一份内容）：
+      · 带 UTF-8 BOM ⇒ `parse OK`
+      · 去掉 BOM（中文保留）⇒ **10 个解析错误**（如"表达式或语句中包含意外的标记"）
+    ⇒ 带 BOM 的 UTF-8 脚本是**安全**的（`run_lifecycle.ps1` / `run_w4cover_closer.ps1`
+      一直带 BOM 且一直正常工作）⇒ **不能把"含非 ASCII"本身判为失败**。
+
+    ⇒ 本守卫改为检验**真正的危险条件**，并覆盖 `scripts/cloud/` 下**全部** .ps1：
+      · **BOM-less 脚本 ⇒ 必须纯 ASCII**（这是 §19.32.3 静默注册失败事故的成因）；
+      · **带 BOM 脚本 ⇒ 允许非 ASCII**（PS 5.1 能正确按 UTF-8 解码）。
+    ⇒ 同时**保留**"注册脚本必须纯 ASCII"这条更严的现状（它们本来就该是 ASCII）。
+
+    **为什么覆盖面要扩到目录级**：原实现只查三个文件 ⇒ `closer_wrapper_resilient.ps1`
+    的中文注释（同样由 ADR-085 §19.73 那次修复引入）**漏网** ⇒ 同一条约束被绕过。
+    """
+    cloud_dir = ROOT / "scripts" / "cloud"
+    ps1_files = sorted(cloud_dir.glob("*.ps1"))
+    assert ps1_files, "找不到 scripts/cloud/*.ps1（守卫自身失效？）"
+
+    for p in ps1_files:
+        raw = p.read_bytes()
+        has_bom = raw[:3] == b"\xef\xbb\xbf"
+        non_ascii = [b for b in raw if b > 0x7F]
+        if has_bom:
+            # 带 BOM：PS 5.1 按 UTF-8 解码 ⇒ 非 ASCII 安全
+            continue
+        assert not non_ascii, (
+            f"{p.name} 是 BOM-less 且含非 ASCII 字节 {non_ascii[:8]!r} "
+            "⇒ PS 5.1 会按 ANSI 代码页误解码并产生解析错误（§19.32.3 事故成因）；"
+            "修法：改写为 ASCII 注释，或给文件加 UTF-8 BOM")
+
+    # 注册脚本保持"纯 ASCII"（更严的现状，§19.32.3 事故后确立）
+    for p in (CLOSER_REG, BILLING_REG, VERIFY_PS1, WRAPPER):
         raw = p.read_bytes()
         bad = [b for b in raw if b > 0x7F]
         assert not bad, f"{p.name} contains non-ASCII bytes {bad[:8]!r}"
