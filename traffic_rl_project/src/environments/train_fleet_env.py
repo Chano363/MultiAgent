@@ -317,6 +317,17 @@ class TrainFleetEnv:
         # 陡坡（含低速）保持 AB、进缓坡才释放。默认 False = 零回归。
         self.ab_release_by_local_grade = bool(
             config.get('ab_release_by_local_grade', False))
+        # 【2026-11-22 ADR-091：追距通道（chase）幅度/死区可配】
+        # 追距 = follower 落后超死区时把缓解线抬到"仅比 lead 快一点"，持续缩距。
+        # 第13投实弹（§19.80）：ed_ab 路线列距 25 m 稳固，但超限全在**中尾列**
+        # （头列恒 0），逐列证据指向"后列追距过强 ⇒ 压缩波擦车钩线"。
+        # 把 chase 的两个硬编码常量提升为可配键，**默认逐位等于原常量 ⇒ 零回归**；
+        # 供零机时整程探针扫描 chase 强弱对 (列距, viol) 的交换曲线，
+        # 不再只靠"改奖励权重"（超限罚已顶格饱和，见 §18）。
+        self.lean_chase_delta_mps = float(
+            config.get('lean_chase_delta_mps', self.LEAN_CHASE_DELTA_MPS))
+        self.lean_chase_deadband_m = float(
+            config.get('lean_chase_deadband_m', self.LEAN_CHASE_DEADBAND_M))
         # 【ADR-080 待验证 2026-11-20：AB 释放迟滞带（诊断 §19.29.3）】
         # 已施加态下，若物理不足判据在最近 N 秒内曾成立 ⇒ 继续保持 AB
         # ⇒ 避免「物理需求一消失即释放」造成的反复施加-释放（相位差来源）。
@@ -1857,9 +1868,9 @@ class TrainFleetEnv:
                 # follower 仍明显落后（gap_err>死区）时，把缓解线(v_min)抬高到
                 # "仅比 lead 快一个小量"的目标速度，使 follower 在带内常态获得正向加速度，
                 # 持续缩距直到 gap_err 落入死区（进入死区后撤销 chase，防追过头压迫前列）。
-                if gap_err > self.LEAN_CHASE_DEADBAND_M:
+                if gap_err > self.lean_chase_deadband_m:
                     chase_v = float(np.clip(
-                        lead_speed + self.LEAN_CHASE_DELTA_MPS, self.v_min, self.v_max))
+                        lead_speed + self.lean_chase_delta_mps, self.v_min, self.v_max))
                     v_bound_min = max(v_bound_min, chase_v - self.v_min)
             # Refresh the same target used by the safety layer before the
             # rule controller decides; never anticipate from last-step data.
