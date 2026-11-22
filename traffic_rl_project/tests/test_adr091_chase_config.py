@@ -49,3 +49,12 @@ def test_env_cfg_guard_not_dead_config(tmp_path):
         capture_output=True, text=True, cwd=str(ROOT))
     assert r.returncode == 0, "配置守卫失败 ⇒ 新键可能被报成死配置"
     assert "所有被检查配置均无死配置" in (r.stdout + r.stderr)
+
+
+def test_coupler_over_weight_is_configurable_zero_regression():
+    """ADR-092：coupler_over_w 可配，默认=原常量 60（零回归），使用点读实例属性。"""
+    src = ENV.read_text(encoding="utf-8")
+    assert "config.get('coupler_over_w', COUPLER_OVER_W)" in src
+    assert "COUPLER_OVER_W = 60.0" in src
+    assert "-self.coupler_over_w * min(over, COUPLER_OVER_CAP)" in src
+    assert "-COUPLER_OVER_W * min(over" not in src

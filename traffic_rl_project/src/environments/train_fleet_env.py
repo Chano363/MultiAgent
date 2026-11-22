@@ -455,6 +455,13 @@ class TrainFleetEnv:
         # 权重通道对 peak/ATP 判据的弹性。只动系数不动形态（有界饱和 1−exp(−p̂) 不变），
         # 不新增奖励项——与 pressgrad（新项引导塌缩，ADR-070）性质不同。
         self.coupler_peak_w = float(config.get('coupler_peak_w', COUPLER_PEAK_W))
+        # 【2026-11-22 ADR-092：车钩超限罚权重可配】
+        # §19.83 实测：ep2 策略的 coupler_over 整程累计只有 gap_eff 的 10.4%，
+        # 且被 decision_interval=10 稀释 10 倍 ⇒ 奖励面用 ~10:1 鼓励"贴紧擦线"。
+        # 提为可配键，默认逐位等于原常量 COUPLER_OVER_W=60（零回归）；
+        # 下次从头训可把它提到与 gap_eff 同档（一阶量级 N>9.6），
+        # 让策略学到"适度贴紧 + 少擦线"，而不是训完再调控制参数（§19.81/82 已封死）。
+        self.coupler_over_w = float(config.get('coupler_over_w', COUPLER_OVER_W))
         # 【参考速度跟踪 2026-11-08】'ref' 形态参数（缺省 = 标定值；YAML 只写表路径即可）
         self.speed_ref_band_mps = float(
             config.get('speed_ref_band_kmh', SPEED_REF_BAND_KMH)) / 3.6
@@ -2204,7 +2211,7 @@ class TrainFleetEnv:
         # -80·ov² 量级（回滚原因：value 目标震荡 / KL 频繁早停）。
         # peak_n_norm < 1（未破线）时该式恒为 0（over=0）。ADR-043 起均值项已删，只保留峰值口径。
         over = max(0.0, peak_n_norm - 1.0)
-        coupler_over_term = -COUPLER_OVER_W * min(over, COUPLER_OVER_CAP)
+        coupler_over_term = -self.coupler_over_w * min(over, COUPLER_OVER_CAP)
 
         # 【ADR-043 删】原 a² 舒适项已删除：文献一致用 jerk²（Song2026/Hu2026/Guo2025），
         # 且 Song2026 明写 jerk 是车钩力变化率代理——本项目直接量测断面力车钩力，无须代理。
