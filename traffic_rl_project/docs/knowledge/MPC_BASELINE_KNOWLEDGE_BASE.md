@@ -290,3 +290,18 @@ python -m pytest tests/test_metric_accounting.py -q          # 指标记账回�
 1. **主表 MPC 行的 ATP 列**：要么在 `evaluate_mpc_tube.py` 接入 ATP，要么主表对 MPC 行明确不设该列（现为显式拒绝 + `null`）。
 2. **r2 的 789 步列间穿透如何在主表脚注披露**，未定稿（TrainDynamics 无碰撞模型）。
 3. **4 个 MPC 文件的未提交工作树改动**与 2026-11-14 定稿的差异未经复核，也未 commit。
+
+### 10.10 从 `MPC_HANDOFF_2026-11-21.md` 迁入的仍生效事实（2026-11-22，迁后删旧文档）
+
+> 该 HANDOFF 是临时交接件（阅后即删、仓内最多一份）。以下事实在旧文中是**唯一副本**，迁入本正式知识库后旧文即可删除。
+
+1. **版本口径**：一切以 `origin/develop` 的最新代码为准（75 口径已合入，develop 与 ckb-dev 一致）；旧 11-14 HANDOFF 的 `D_DES=1434.5`、MPC 入口 298 行均已过时，**现行 `D_DES=1424.7`**（ADR-068）、入口 382 行。
+2. **参考速度表（最容易出错的一环）**：`evaluate_mpc_tube.py:153` 硬编码从仓库相对路径 `outputs/sim_validation/phys_validation/refspeed_baseline_20261113_095953/ref_speed_table.npz` 加载；该 npz 被 `.gitignore` 排除、**不在 git**，pull 后为空，必须自行放到该路径并改名。现行 75 口径指纹（**放前必核 sha256**）：
+   - sha256 = `7c4763382dd02c93c8cecf5081fc3ca89de7fdc6e4c22b6e3e7fe14d69337165`
+   - 417622 bytes / `n_points=26070` / `v_mps` 首点 16.41539、最大 **20.83333（75.00 km/h）**、均值 17.37387 / `s_m` 末点 49601.041；
+   - 作废的 80 口径表：sha256 `39bdfb5221eb61f29453459e9a73094f238427b33ee35bbd848d7fc55b5c9899` / 421430 bytes / 26308 点 / v_max 21.05422（75.80 km/h）——口头都说"75"，**只有哈希能区分**；对不上哈希不要用。
+   - 表内 `v_mps` 已是 m/s，**不得再乘 3.6**（v1 曾误乘致参考线 59→212 km/h，整次作废 `tube_v1_20261114/`）。
+3. **npz 不进 git**：`.gitignore` 第 67 行 `outputs/**/*.npz` 已覆盖，不要 `git add -f`；跑出的 `trajectory.npz` 同样不 commit。
+4. **验收**：完成判据以 `result.json` 为准 + `summary.full_route == true`；MPC 入口只产 `result.json` + `trajectory.npz` 两件、**不产 `intervals.json`**（与通用长跑"三件齐"口径不同，不要因缺第三件判中断）。
+5. **路径纪律**：`--out_dir` 用新 run_tag 不复用历史目录；禁止往 `outputs/` 根级落盘；所有路径相对仓库根，禁写盘符绝对路径。
+6. **轨迹行结构（2026-11-22 新增核查）**：`trajectory.npz` 的 `t`/`s_head`/`v_head` 各 7401 行 = **每步 3 行、按列 0/1/2 交错**（`gap_lead` 列0 为 nan）；`s_head` 是三列各自头位置、`v_head` 是三列各自速度 ⇒ **三列逐时刻位置/速度已具备**，H1 动态口径重算无需重跑 MPC。
