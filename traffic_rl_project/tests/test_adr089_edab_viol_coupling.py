@@ -113,19 +113,25 @@ def test_boundary_is_declared(data):
     assert "红线 5" in b
 
 
-def test_window13_criteria_requires_owner_approval():
-    """判据设计器必须明确'待 owner 拍板'，且不得自行开机（红线 1 / D 类闸）。"""
+def test_window13_criteria_decided_and_spend_still_gated():
+    """判据已定案 R3-fixed（owner 下放该类决策）；但云实例花费仍须单独批复（红线 1）。"""
     p = (ROOT / "outputs" / "logs" / "adr089_window13_criteria"
          / "window13_criteria.json")
     assert p.exists(), "先跑 scripts/probes/design_window13_criteria.py"
     d = json.loads(p.read_text(encoding="utf-8-sig"))
-    assert "待 owner" in d["status"]
-    assert "开机许可" in d["status"]
-    # 三个方案齐备，且恰有一个推荐
+    assert "已定案" in d["status"]
+    assert "不构成开机许可" in d["status"]
+    assert "红线 1" in d["status"]
+    assert d["decided_option"] == "R3_fixed_route_internal"
+    # 三个方案齐备，恰有一个定案
     assert len(d["options"]) == 3
-    assert sum(1 for o in d["options"] if o["recommended"]) == 1
-    rec = next(o for o in d["options"] if o["recommended"])
-    assert rec["id"] == "R3_relative_paired"
+    assert sum(1 for o in d["options"] if o.get("decided")) == 1
+    rec = next(o for o in d["options"] if o.get("decided"))
+    assert rec["id"] == "R3_fixed_route_internal"
+    # 初版 R3 的"不劣于对照侧"自相矛盾必须留痕，防止后人改回去
+    assert "self_correction" in rec
+    assert "不劣于对照侧" in rec["self_correction"]
+    assert "结构性判死" in rec["self_correction"]
 
 
 def test_peak_hard_line_is_1500_not_1180():
@@ -137,3 +143,6 @@ def test_peak_hard_line_is_1500_not_1180():
     assert "大秦" in d["constants"]["PEAK_HARD_LINE_KN"]["source"]
     assert d["constants"]["OLD_VIOL_CAP"]["value"] == 5143.0
     assert "不可搬运" in d["constants"]["OLD_VIOL_CAP"]["source"]
+    # R3-fixed 的路线内锚必须是历史最好 19384，不是跨 schema 的 5143
+    assert d["constants"]["VIOL_CAP_ROUTE_INTERNAL"]["value"] == 19384.0
+    assert "历史最好" in d["constants"]["VIOL_CAP_ROUTE_INTERNAL"]["source"]

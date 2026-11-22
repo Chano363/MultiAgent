@@ -176,3 +176,69 @@ def test_pipeline_and_rules_record_multiset_gate():
     rules = (ROOT / "docs/rules/EXECUTION_RULES.md").read_text(encoding="utf-8")
     assert "judge_window_multiset.py" in pipe, "管线须指向多集判决器"
     assert "多集" in rules, "执行规则须写明多集过门"
+
+
+def test_viol_cap_override_for_route_internal_anchor(tmp_path, monkeypatch):
+    """ADR-089 R3-fixed：--viol-cap 可把 5143 覆盖为路线内锚 19384，且默认零回归。
+
+    场景：A 侧 viol=10000（>5143 但 <19384），3 对集全过其它判据。
+      用默认 5143 ⇒ FAIL_MULTI；用 --viol-cap 19384 ⇒ PASS_MULTI。
+    """
+    for ep in (2, 4, 6):
+        _mk(tmp_path, "wA", ep, 60.0, 1100.0, 10000.0)
+        _mk(tmp_path, "wB", ep, 900.0, 1150.0, 2000.0)
+
+    cmd_base = [sys.executable, str(SCRIPT),
+                "--a-glob", f"{tmp_path}/*_wA_det_ep*.json",
+                "--b-glob", f"{tmp_path}/*_wB_det_ep*.json"]
+
+    out_default = tmp_path / "default.json"
+    r1 = subprocess.run(cmd_base + ["--out", str(out_default)],
+                        capture_output=True, text=True, cwd=str(ROOT))
+    assert r1.returncode == 0
+    j1 = json.loads(out_default.read_text(encoding="utf-8"))
+    assert j1["thresholds"]["viol_cap"] == 5143.0
+    assert "前置写死" in j1["thresholds"]["viol_cap_source"]
+    assert j1["verdict"]["code"] == "FAIL_MULTI"
+
+    out_override = tmp_path / "override.json"
+    r2 = subprocess.run(cmd_base + ["--viol-cap", "19384", "--out", str(out_override)],
+                        capture_output=True, text=True, cwd=str(ROOT))
+    assert r2.returncode == 0
+    j2 = json.loads(out_override.read_text(encoding="utf-8"))
+    assert j2["thresholds"]["viol_cap"] == 19384.0
+    assert "R3-fixed" in j2["thresholds"]["viol_cap_source"]
+    assert j2["verdict"]["code"] == "PASS_MULTI"
+
+
+def test_viol_cap_override_for_route_internal_anchor(tmp_path, monkeypatch):
+    """ADR-089 R3-fixed：--viol-cap 可把 5143 覆盖为路线内锚 19384，且默认零回归。
+
+    场景：A 侧 viol=10000（>5143 但 <19384），3 对集全过其它判据。
+      用默认 5143 ⇒ FAIL_MULTI；用 --viol-cap 19384 ⇒ PASS_MULTI。
+    """
+    for ep in (2, 4, 6):
+        _mk(tmp_path, "wA", ep, 60.0, 1100.0, 10000.0)
+        _mk(tmp_path, "wB", ep, 900.0, 1150.0, 2000.0)
+
+    cmd_base = [sys.executable, str(SCRIPT),
+                "--a-glob", f"{tmp_path}/*_wA_det_ep*.json",
+                "--b-glob", f"{tmp_path}/*_wB_det_ep*.json"]
+
+    out_default = tmp_path / "default.json"
+    r1 = subprocess.run(cmd_base + ["--out", str(out_default)],
+                        capture_output=True, text=True, cwd=str(ROOT))
+    assert r1.returncode == 0
+    j1 = json.loads(out_default.read_text(encoding="utf-8"))
+    assert j1["thresholds"]["viol_cap"] == 5143.0
+    assert "前置写死" in j1["thresholds"]["viol_cap_source"]
+    assert j1["verdict"]["code"] == "FAIL_MULTI"
+
+    out_override = tmp_path / "override.json"
+    r2 = subprocess.run(cmd_base + ["--viol-cap", "19384", "--out", str(out_override)],
+                        capture_output=True, text=True, cwd=str(ROOT))
+    assert r2.returncode == 0
+    j2 = json.loads(out_override.read_text(encoding="utf-8"))
+    assert j2["thresholds"]["viol_cap"] == 19384.0
+    assert "R3-fixed" in j2["thresholds"]["viol_cap_source"]
+    assert j2["verdict"]["code"] == "PASS_MULTI"

@@ -97,9 +97,14 @@ def main() -> int:
     ap.add_argument("--out", default=None)
     ap.add_argument("--min-pairs", type=int, default=None,
                     help="覆盖最小配对集数（默认用前置写死的 MIN_PAIRED_EPS；仅供回归测试）")
+    ap.add_argument("--viol-cap", type=float, default=None,
+                    help=("覆盖超限步上限（默认用前置写死的 VIOL_CAP=5143，第9投 nincr 量级）。"
+                          "第 13 投定案 R3-fixed 用路线内锚 19384（ed_ab 族低列距子集历史最好，"
+                          "ADR-089 / 诊断 §19.79）——跨 schema 搬 5143 会结构性判死。"))
     args = ap.parse_args()
 
     min_pairs = args.min_pairs if args.min_pairs is not None else MIN_PAIRED_EPS
+    viol_cap = args.viol_cap if args.viol_cap is not None else VIOL_CAP
 
     A, B = _collect(args.a_glob), _collect(args.b_glob)
     if not A or not B:
@@ -121,7 +126,7 @@ def main() -> int:
         ep_pass = (
             ga is not None and ga <= GAP_TARGET_MAX
             and rel_peak is not None and rel_peak <= PEAK_NOT_WORSE_TOL
-            and va is not None and va <= VIOL_CAP
+            and va is not None and va <= viol_cap
         )
         rows.append({
             "ep": ep,
@@ -130,7 +135,7 @@ def main() -> int:
             "rel_peak": rel_peak,
             "A_gap_target_met": ga is not None and ga <= GAP_TARGET_MAX,
             "A_peak_not_worse": rel_peak is not None and rel_peak <= PEAK_NOT_WORSE_TOL,
-            "A_viol_within_cap": va is not None and va <= VIOL_CAP,
+            "A_viol_within_cap": va is not None and va <= viol_cap,
             "episode_pass": ep_pass,
         })
 
@@ -200,14 +205,17 @@ def main() -> int:
         text = (f"通过：{n} 个配对集方向一致、效应量中位 {med_rel*100:+.1f}%（超过测量地板 "
                 f"{GAP_NOISE_TOL*100:.0f}%）、其中 {n_pass}/{n} 集同时满足三条绝对判据"
                 f"（列距 ≤{GAP_TARGET_MAX:.0f} m、峰值不劣 >-{PEAK_NOT_WORSE_TOL*100:.0f}%、"
-                f"超限步 ≤{VIOL_CAP:.0f}）⇒ **窗口过门**")
+                f"超限步 ≤{viol_cap:.0f}）⇒ **窗口过门**")
 
     result = {
         "thresholds": {
             "min_paired_eps": min_pairs,
             "gap_target_max_m": GAP_TARGET_MAX,
             "peak_not_worse_tol": PEAK_NOT_WORSE_TOL,
-            "viol_cap": VIOL_CAP,
+            "viol_cap": viol_cap,
+            "viol_cap_source": ("命令行 --viol-cap（第 13 投 R3-fixed 路线内锚 19384）"
+                                if args.viol_cap is not None
+                                else "前置写死 VIOL_CAP=5143（第 9 投 nincr 量级）"),
             "gap_noise_tol": GAP_NOISE_TOL,
             "pass_episode_fraction": PASS_EPISODE_FRACTION,
         },
