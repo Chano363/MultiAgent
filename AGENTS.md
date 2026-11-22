@@ -54,6 +54,7 @@ cd /mnt/d/Code/MultiAgent/traffic_rl_project
 | 立论 / 论文措辞 / 对比基线 | `docs/RESEARCH_POSITIONING.md` §1.2 / §1.5 / §1.6 · `docs/knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md` | 写出已被 ADR 废止的主张（把"分层架构"当卖点）；把已删的 NMPC 当基线；或引用 MPC 数字前没读 `MPC_BASELINE_KNOWLEDGE_BASE.md` §10（正式对照行 + 作废产物清单 + `viol`/`rear_end_steps` 语义分家都在那里） |
 | 引用数值 / 文献 | `docs/REFERENCE_INDEX.md` · `docs/VALIDATION_BASELINE.md` | 二手当一手、已决当待定 |
 | **要拍板 / 判断"该不该请示"** | `traffic_rl_project/docs/rules/EXECUTION_RULES.md` §决策权限 | 过度请示（把判断成本推回 Owner）或擅自改方向（ADR-066 立案诱因） |
+| **git 提交 / 历史整理** | `traffic_rl_project/docs/rules/GIT_COMMIT_RULES.md` | 把对话节奏当提交节奏（碎提交、错误态进历史）；历史整理未授权或 tree 未逐位验证 |
 
 ## 真源优先级（冲突时按此顺序，不是"看哪份"）
 

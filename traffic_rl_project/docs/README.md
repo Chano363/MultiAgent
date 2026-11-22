@@ -88,6 +88,7 @@
 | `rules/TEMPLATE_EXPERIENCE.md` | 沉淀可复用经验模板                       |
 | `rules/CHECKLIST_NEW_DOC.md`   | 新建/修改文档清单                       |
 | `rules/EXECUTION_RULES.md`     | 执行规范（原 PIPELINE 七）              |
+| `rules/GIT_COMMIT_RULES.md`    | Git 提交规范（时机 / 粒度 / 提交前检查 / 历史整理须授权） |
 | `rules/SERVER_OPS.md`          | **云服务器操作手册**（本机环境清单 / 资源台账 / 逐命令流程 / 凭据 / 计费模型 / 三种收尾与彻底清理 / 已知坑） |
 | `logs/decisions/DECISIONS.md`  | 决策记录（ADR）                       |
 | `logs/diagnostics/DIAGNOSTICS_2026-08.md` / `DIAGNOSTICS_2026-09.md` / `DIAGNOSTICS_2026-09B.md` / `DIAGNOSTICS_2026-10.md` / `DIAGNOSTICS_2026-11.md` | 实验/诊断数据（按月 / 体积拆分） |
