@@ -144,3 +144,30 @@ def test_all_three_shutdown_entrypoints_are_guarded():
     assert "train_finished" in watch, "入口① 看护脚本丢失 train_finished 判据"
     assert "quick_eval_pending" in closer, "入口② closer 丢失快评判据"
     assert "quick_eval_pending" in wdog, "入口③ watchdog 丢失快评判据"
+
+
+def test_done_marks_newlines_are_converted_to_commas():
+    """§19.80：.quick_eval_done 是**每行一个集号**，closer 读时必须换行转逗号。
+
+    第13投实弹暴露：`tr -d '\n'` 把 "2\n4\n" 变成 "24" ⇒ closer 读到 ['24']
+    ⇒ 与应评估集 [2,4] 永不匹配 ⇒ 破线后无限等待、实例空转计费
+    ⇒ 最后手动停机止损。此守卫锁死正确分隔符。
+    """
+    src = (ROOT / "scripts/cloud/closer_aliyun_ecs.py").read_text(encoding="utf-8")
+    assert r"tr '\n' ','" in src, "closer 必须用 tr 换行转逗号 保留集边界"
+    # 只检查实际读取命令（done_list 赋值行）不得用 tr -d；注释里说明旧 bug 是允许的
+    assert "done_list=$(cat " in src
+    done_line = next(ln for ln in src.splitlines() if "done_list=$(cat " in ln)
+    assert r"tr -d '\n'" not in done_line, "读取命令不得用 tr -d 删除换行"
+
+
+def test_done_marks_real_format_parses_correctly():
+    """看护写 "2\n4\n"，经 tr '\n' ',' 后 closer 应解析出 {2,4}，无缺集。"""
+    watch = (ROOT / "scripts/cloud/cover_quick_eval_watch.sh").read_text(encoding="utf-8")
+    assert 'echo "$ep" >> "$done_marks"' in watch, "看护写 done 格式变了，守卫需同步"
+    raw_done = "2\n4\n"
+    # closer 的读法：tr '\n' ',' → "2,4," → split(",") → {'2','4'}
+    done = {x.strip() for x in raw_done.replace("\n", ",").split(",") if x.strip()}
+    expected = [e for e in range(2, 6, 2)]  # EVERY=2, last=5 → [2,4]
+    missing = [e for e in expected if str(e) not in done]
+    assert missing == [], f"真实 done 格式解析出错，缺 {missing}"

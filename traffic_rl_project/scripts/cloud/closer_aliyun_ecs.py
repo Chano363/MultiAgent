@@ -165,8 +165,13 @@ def quick_eval_pending(args) -> str:
         + " 2>/dev/null | tail -1 | cut -d= -f2); "
         "last=$(tail -1 " + args.quick_eval_dir
         + "/train_history_*_seed0.csv 2>/dev/null | cut -d, -f1); "
+        # 【2026-11-22 §19.80 修复】看护 `cover_quick_eval_watch.sh` 用 `echo $ep >>`
+        # 写 .quick_eval_done ⇒ **每行一个集号**（"2\n4\n"）。原写法 `tr -d '\n'`
+        # 把换行删掉 ⇒ "24" ⇒ closer 解析成 ['24']，与应评估集 [2,4] 永不匹配
+        # ⇒ 破线后 closer 无限等待、实例空转计费（第13投实弹暴露，手动停机止损）。
+        # 正确：把换行**转成逗号**（"2,4,"），保留集边界。
         "done_list=$(cat " + args.quick_eval_dir
-        + "/.quick_eval_done 2>/dev/null | tr -d '\n' | sed 's/$/,/'); "
+        + "/.quick_eval_done 2>/dev/null | tr '\n' ','); "
         "echo EVERY=$every; echo LAST=$last; echo DONE=$done_list"
     )
     rc, out = ssh(args.ip, cmd, timeout=40)
