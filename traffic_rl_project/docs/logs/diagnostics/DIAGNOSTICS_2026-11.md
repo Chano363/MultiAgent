@@ -8028,7 +8028,7 @@ ed_ab 族"列距好"子集（gap ≤150 m）n=9，**viol 中位 34940、最小 1
 
 **安全措施**：操作前建回退分支 `backup/ckb-dev-pre-history-cleanup-20261122`（指向原 HEAD `2ae9235`）、记录基点 `2fddcdb` 与原 tree `67716d48df18390c83eeb3d0f95cb560013b214d`；用 `git reset --soft` 回基点后清空暂存区，按组 `git checkout <原commit> -- <file>` 精确恢复各时刻文件状态再提交。
 
-**验证**：每组提交后 tree hash 与原历史对应提交**逐位一致**（组1 `711bcb4…`、组2 `f75e82f…`、组3 `344c73f…`、组4 `6bcdd43…`、组5 `2d3c09d…`）；最终 tree `67716d48…` == 原 HEAD tree ⇒ **文件一个字节未变**。守卫 `check_agents_links`（ADR 91 项）与相关 pytest 17 项全绿，工作区无未提交 tracked 改动。回退引用暂留至规范落地后删除。
+**验证**：每组提交后 tree hash 与原历史对应提交**逐位一致**（组1 `711bcb4…`、组2 `f75e82f…`、组3 `344c73f…`、组4 `6bcdd43…`、组5 `2d3c09d…`）；最终 tree `67716d48…` == 原 HEAD tree ⇒ **文件一个字节未变**。守卫 `check_agents_links`（ADR 91 项）与相关 pytest 17 项全绿，工作区无未提交 tracked 改动。回退引用在规范落地、守卫全绿后已删除（临时分支已完成使命）。
 
 **结论与固化**：本次教训已写成 `docs/rules/GIT_COMMIT_RULES.md`（提交时机四条 / 不该提交六条 / 提交前五查 / 粒度与 message / 历史整理须授权），并在 `AGENTS.md` 登记指针。核心规则：提交是"完整可复现单元"的快照，不是工作日志；同一件事迭代到稳定后一次提交；已知错误在工作区内修正后才提交；历史整理须授权且 tree 逐位验证。
 
