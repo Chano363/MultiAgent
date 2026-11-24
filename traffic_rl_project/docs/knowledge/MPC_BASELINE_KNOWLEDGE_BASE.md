@@ -291,6 +291,21 @@ python -m pytest tests/test_metric_accounting.py -q          # 指标记账回�
 2. **r2 的 789 步列间穿透如何在主表脚注披露**，未定稿（TrainDynamics 无碰撞模型）。
 3. **4 个 MPC 文件的未提交工作树改动**与 2026-11-14 定稿的差异未经复核，也未 commit。
 
+### 10.9.1 MPC 线派活清单（2026-11-22 从 `MPC_HANDOFF_2026-11-22.md` 迁入；全部由 MPC 线 owner 产出，主仓不算）
+
+> 原交接文档按"仓内最多一份 HANDOFF"规则删除，此处保留全部 6 项任务的**产出物 + 验收判据**，接手人照此执行不中断。
+
+| # | 任务 | 产出物 | 完成判据 |
+|---|---|---|---|
+| 1 | 正式行可复现验证（新 run_tag，seed 0，全程 31500 步） | `outputs/results/mpc_baseline/<新run_tag>/result.json` + `trajectory.npz` | 与 `tube_v3_mt2_20261114_r2` 的 peak/band/gap_err_mean/rear_end_steps 四字段逐位一致（1e-6） |
+| 2 | H1 列距统一动态 d_eff 口径 | `outputs/results/mpc_baseline/<run_tag>/h1_gap_table.md` | 四项齐（固定口径/动态口径或不可算原因/差异/参照说明）；固定口径须复现 140.073/359.033 |
+| 3 | H2 列间速度差收敛 | `.../h2_speeddiff_table.md` | 三统计量（均值/峰值/末值）+ 收敛判读 + 脚本路径 |
+| 4 | 5 seed 口径定稿 | 本节知识库 §10 新增段 | grep 命中"确定性求解"/"单次即充分"/"5 seed.*RL" |
+| 5 | 789 步穿透主表脚注定稿 | 知识库 §10.9 | grep 命中 1384.6/96.31/789/物理穿透/超限，且区分 viol 与 rear_end_steps、说明 1.0 s vs 0.1 s 步换算 |
+| 6 | ATP 列口径 | DECISIONS.md 新增 ADR + 对应产物 | owner 决定留痕 + 代码改动或说明文字；不擅自改入口 |
+
+⚠️ MPC 是确定性 SLSQP，`--seed` 只写 metadata、不影响求解 ⇒ **不要跑 5 个 seed**（任务 4 只定稿口径）；MPC 入口不支持跨线 35 km（`S_END=49600` 硬编码）；只产 `result.json` + `trajectory.npz` 两件，缺 `intervals.json` 不是中断。
+
 ### 10.10 从 `MPC_HANDOFF_2026-11-21.md` 迁入的仍生效事实（2026-11-22，迁后删旧文档）
 
 > 该 HANDOFF 是临时交接件（阅后即删、仓内最多一份）。以下事实在旧文中是**唯一副本**，迁入本正式知识库后旧文即可删除。
