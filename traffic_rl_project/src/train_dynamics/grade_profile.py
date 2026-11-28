@@ -479,6 +479,121 @@ def profile_shuozhou_ningwuxi_beidaniu_49km_slice16k() -> GradeProfile:
     return _slice_profile(profile_shuozhou_ningwuxi_beidaniu_49km(), 20794.7, 36755.93)
 
 
+# ---------------------------------------------------------------------------
+# 【P0 留出段 §0.8.4】shuozhou_k149_k199：朔黄线 K149.16657–K199.10251（表4 长大下坡
+# 区段 #3 南湾-滴流磴 + #4 猴刎-小觉 及其中间区段），重基到 0，总长 49935.94 m。
+# 来源 = 同一 统一线路表（表3表4补充版.xlsx）0.1km 行，坡度段合并规则与 49km 剖面一致
+# （连续同坡度行合并，41 段）；重基点取表4 #3 起点公里标，首行前 33.4 m 无网格行，
+# 按 _slice_profile 同款规则沿用该处实际坡度（-9.0‰）前移补齐。曲线表 36 处
+# （R=450~4000 m），越界两条裁剪到剖面内。限速 = 源表该区段实为恒 75 km/h
+# （逐行核验），与 §0.8.4 P0 规格一致。坡度全程负值（下坡），-1.5‰~-12.0‰ 变坡。
+# 用途：P1 零微调泛化评估（训 49.6km → 测 49.94km 同线留出段）。
+# ⚠️ 纪律：本剖面**只作零微调评估工况**，不得用于训练（§0.8.4「不做」清单：真跨线/
+# 第二留出段均不做）。
+SHUOZHOU_K149_K199_LIMIT_SEGMENTS = [
+    SpeedLimitSegment(0.0, 75.0),        # 源表该区段逐行 75 km/h（恒 75，逐行核验）
+]
+
+SHUOZHOU_K149_K199_CURVE_SEGMENTS = [
+    CurveSegment(0.0, 223.4, 1000.0),        # 源起点 K149.0，裁剪到剖面内
+    CurveSegment(833.4, 1333.4, 500.0),
+    CurveSegment(7833.4, 8651.4, 500.0),
+    CurveSegment(9433.4, 10330.4, 800.0),
+    CurveSegment(10333.4, 11407.4, 650.0),
+    CurveSegment(12933.4, 13401.4, 1200.0),
+    CurveSegment(13533.4, 13916.4, 1500.0),
+    CurveSegment(14833.4, 15399.4, 450.0),
+    CurveSegment(15733.4, 15984.4, 4000.0),
+    CurveSegment(17033.4, 18085.4, 500.0),
+    CurveSegment(18833.4, 19825.4, 500.0),
+    CurveSegment(20233.4, 20705.4, 600.0),
+    CurveSegment(20833.4, 21616.4, 800.0),
+    CurveSegment(22833.4, 23422.4, 2000.0),
+    CurveSegment(23833.4, 24429.4, 4000.0),
+    CurveSegment(25233.4, 25688.4, 4000.0),
+    CurveSegment(26833.4, 27125.4, 1000.0),
+    CurveSegment(27833.4, 28296.4, 1500.0),
+    CurveSegment(28833.4, 29317.4, 600.0),
+    CurveSegment(29533.4, 30245.4, 600.0),
+    CurveSegment(30833.4, 31471.4, 800.0),
+    CurveSegment(32033.4, 32347.4, 1000.0),
+    CurveSegment(32833.4, 34019.4, 2300.0),
+    CurveSegment(35033.4, 35596.4, 500.0),
+    CurveSegment(35833.4, 36395.4, 600.0),
+    CurveSegment(37033.4, 37543.4, 600.0),
+    CurveSegment(37833.4, 38146.4, 600.0),
+    CurveSegment(38833.4, 39069.4, 1200.0),
+    CurveSegment(39833.4, 40586.4, 800.0),
+    CurveSegment(40833.4, 41416.4, 500.0),
+    CurveSegment(41833.4, 42352.4, 500.0),
+    CurveSegment(42833.4, 43298.4, 600.0),
+    CurveSegment(43833.4, 44129.4, 1000.0),
+    CurveSegment(44433.4, 44720.4, 2000.0),
+    CurveSegment(47433.4, 48193.4, 1000.0),
+    CurveSegment(49633.4, 49935.9, 500.0),   # 源终点越界 37.5 m，裁剪到剖面内
+]
+
+
+def profile_shuozhou_k149_k199() -> GradeProfile:
+    """朔黄线 K149.17–K199.10 留出段纵断面（49.94 km，**真实线路数据**，P0 §0.8.4）。
+
+    【来源 = 真实线路数据，非设计/合成】取自
+    `reference/simulation/data_line/朔黄铁路_完整线路信息表_表3表4补充版.xlsx`
+    （`统一线路表` sheet，0.1km 粒度；表4_长大下坡道 #3 南湾-滴流磴
+    K149.16657–163.93477 + #4 猴刎-小觉 K186.27028–199.10251 及中间区段），
+    重基到 0，总长 49935.94 m（≈49.94 km，与训练剖面 49.60 km 同量级）。
+    坡度 -1.5‰~-12.0‰ 全程下坡连续变坡（41 段），含表4 #3/#4 两条长大下坡区段；
+    限速源表逐行核验恒 75 km/h。用途与纪律见上方块注释。
+    """
+    return GradeProfile(
+        segments=[
+            GradeSegment(0.0, -9.0),
+            GradeSegment(733.4, -9.5),
+            GradeSegment(7233.4, -10.8),
+            GradeSegment(7933.4, -11.6),
+            GradeSegment(8633.4, -10.7),
+            GradeSegment(9533.4, -10.9),
+            GradeSegment(10633.4, -12.0),
+            GradeSegment(11233.4, -10.8),
+            GradeSegment(12333.4, -10.6),
+            GradeSegment(12833.4, -11.5),
+            GradeSegment(13833.4, -10.0),
+            GradeSegment(14333.4, -9.5),
+            GradeSegment(14833.4, -1.5),
+            GradeSegment(16533.4, -2.5),
+            GradeSegment(17033.4, -10.1),
+            GradeSegment(17633.4, -10.7),
+            GradeSegment(18733.4, -10.1),
+            GradeSegment(19733.4, -11.4),
+            GradeSegment(20533.4, -11.2),
+            GradeSegment(21233.4, -12.0),
+            GradeSegment(21833.4, -11.4),
+            GradeSegment(22833.4, -11.7),
+            GradeSegment(23833.4, -9.8),
+            GradeSegment(24333.4, -4.0),
+            GradeSegment(27133.4, -3.0),
+            GradeSegment(28133.4, -6.0),
+            GradeSegment(29233.4, -10.0),
+            GradeSegment(30133.4, -6.0),
+            GradeSegment(31533.4, -7.0),
+            GradeSegment(32033.4, -11.0),
+            GradeSegment(33433.4, -9.4),
+            GradeSegment(34933.4, -1.5),
+            GradeSegment(36633.4, -3.0),
+            GradeSegment(37133.4, -6.0),
+            GradeSegment(38233.4, -10.0),
+            GradeSegment(39233.4, -6.0),
+            GradeSegment(42433.4, -10.0),
+            GradeSegment(43233.4, -12.0),
+            GradeSegment(44033.4, -9.0),
+            GradeSegment(44733.4, -11.0),
+            GradeSegment(45333.4, -7.0),
+        ],
+        limit_segments=SHUOZHOU_K149_K199_LIMIT_SEGMENTS,
+        curve_segments=SHUOZHOU_K149_K199_CURVE_SEGMENTS,
+    )
+
+
 PROFILES = {
     'long_downhill': profile_long_downhill,
     'gradual_to_steep': profile_gradual_to_steep,
@@ -489,4 +604,5 @@ PROFILES = {
     'long_downhill_50km': profile_long_downhill_50km,  # 第四长下坡剖面（50km，synthetic，剧变点/边界）
     'shuozhou_ningwuxi_beidaniu_49km': profile_shuozhou_ningwuxi_beidaniu_49km,  # 朔黄线宁武西→北大牛真实纵断面 49.6km（统一线路表）
     'shuozhou_ningwuxi_beidaniu_49km_slice16k': profile_shuozhou_ningwuxi_beidaniu_49km_slice16k,  # ⚠️ 仅训练方法调试沙盒，不进正文/主表
+    'shuozhou_k149_k199': profile_shuozhou_k149_k199,  # P0 留出段 K149.17–199.10（表4 #3+#4），仅零微调评估
 }

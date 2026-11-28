@@ -367,3 +367,99 @@ def test_adr060_env_linkage_active_on_shuozhou():
     obs, _ = env.reset()
     obs, r, t, tr, info = env.step(np.zeros(4))
     assert info.get('speed') is not None
+
+
+# 7. 【P0 留出段 §0.8.4】profile_shuozhou_k149_k199 与 xlsx 重新读取比对
+_K0_HOLDOUT_KM = 149.16657  # 表4 #3 起点公里标（重基点）
+
+
+def _read_holdout_grade_rows():
+    """读「统一线路表」K149.16657–199.10251 段行（0.1km 粒度）。"""
+    wb = openpyxl.load_workbook(str(_XLSX_PATH), data_only=True, read_only=True)
+    ws = wb['统一线路表']
+    hdr = [c.value for c in ws[2]]
+    idx = {}
+    for name in ('公里标', '坡度', '限速'):
+        matches = [h for h in hdr if h is not None and str(h).startswith(name)]
+        assert len(matches) == 1, f'{name}: {matches}'
+        idx[name] = hdr.index(matches[0])
+    rows = []
+    for r in ws.iter_rows(min_row=3, values_only=True):
+        km = r[idx['公里标']]
+        if km is None or not (_K0_HOLDOUT_KM - 1e-9 <= float(km) <= 199.10251 + 1e-9):
+            continue
+        rows.append((float(km), r[idx['坡度']], r[idx['限速']]))
+    wb.close()
+    return rows
+
+
+@pytest.mark.skipif(not _XLSX_AVAILABLE, reason='openpyxl 或线路 xlsx 源数据不可用')
+def test_p0_holdout_registered():
+    """PROFILES 注册与基本量：总长 ≈ 49.94 km、41 个坡段、全程下坡。"""
+    from src.train_dynamics.grade_profile import PROFILES
+    assert 'shuozhou_k149_k199' in PROFILES
+    profile = PROFILES['shuozhou_k149_k199']()
+    assert len(profile.segments) == 41
+    span_m = (199.10251 - _K0_HOLDOUT_KM) * 1000.0
+    assert span_m == pytest.approx(49935.94, abs=0.01)
+    # 全程下坡（坡度全为负）
+    assert all(seg.grade_permille < 0 for seg in profile.segments)
+    # 与训练剖面同量级：49.94 km ≈ 49.60 km（P0 判据）
+    assert abs(span_m - 49600.0) < 500.0
+
+
+@pytest.mark.skipif(not _XLSX_AVAILABLE, reason='openpyxl 或线路 xlsx 源数据不可用')
+def test_p0_holdout_grade_matches_xlsx():
+    """内置坡度段与 xlsx 0.1km 行全量比对（grade_at 重基口径）。"""
+    from src.train_dynamics.grade_profile import PROFILES
+    profile = PROFILES['shuozhou_k149_k199']()
+    rows = _read_holdout_grade_rows()
+    assert len(rows) == 500
+    for km, grade, _lim in rows:
+        rel_m = (km - _K0_HOLDOUT_KM) * 1000.0
+        # grade_at 返回小数（1.0 单位），xlsx 为‰——×1000 后比对
+        assert profile.grade_at(rel_m) * 1000.0 == pytest.approx(float(grade)), \
+            f'K{km} 坡度不符: xlsx={grade}, grade_at={profile.grade_at(rel_m) * 1000.0}'
+
+
+@pytest.mark.skipif(not _XLSX_AVAILABLE, reason='openpyxl 或线路 xlsx 源数据不可用')
+def test_p0_holdout_limit_constant_75():
+    """限速恒 75：与源表逐行一致（§0.8.4 P0 规格）。"""
+    from src.train_dynamics.grade_profile import PROFILES
+    profile = PROFILES['shuozhou_k149_k199']()
+    rows = _read_holdout_grade_rows()
+    assert len(rows) == 500
+    for km, _grade, lim in rows:
+        rel_m = (km - _K0_HOLDOUT_KM) * 1000.0
+        assert profile.limit_at(rel_m) == pytest.approx(75.0), \
+            f'K{km} 限速不符: xlsx={lim}, limit_at={profile.limit_at(rel_m)}'
+
+
+@pytest.mark.skipif(not _XLSX_AVAILABLE, reason='openpyxl 或线路 xlsx 源数据不可用')
+def test_p0_holdout_contains_table4_rows_3_and_4():
+    """表4 #3（南湾-滴流磴）与 #4（猴刎-小觉）两区段均落在留出段里程范围内。"""
+    wb = openpyxl.load_workbook(str(_XLSX_PATH), data_only=True, read_only=True)
+    ws = wb['表4_长大下坡道']
+    hdr = [c.value for c in ws[2]]
+    i_seq = hdr.index('序号')
+    i_start = hdr.index([h for h in hdr if h is not None and str(h).startswith('起始')][0])
+    i_end = hdr.index([h for h in hdr if h is not None and str(h).startswith('终止')][0])
+    spans = {}
+    for r in ws.iter_rows(min_row=3, values_only=True):
+        if r[i_seq] is None or r[i_start] is None or r[i_end] is None:
+            continue  # 末尾"判定规则"说明行 / 空行
+        try:
+            spans[int(r[i_seq])] = (float(r[i_start]), float(r[i_end]))
+        except (TypeError, ValueError):
+            continue
+    wb.close()
+    assert 3 in spans and 4 in spans, f'表4 缺 #3/#4: {sorted(spans)}'
+    k0, k1 = 149.16657, 199.10251
+    # #3 起点即重基点；#4 终点即剖面末端
+    assert spans[3][0] == pytest.approx(k0, abs=1e-4)
+    assert spans[4][1] == pytest.approx(k1, abs=1e-4)
+    # 两条区段全部落在 [0, 总长] 内
+    total = (k1 - k0) * 1000.0
+    for seq in (3, 4):
+        s, e = spans[seq]
+        assert (s - k0) * 1000.0 >= -1e-6 and (e - k0) * 1000.0 <= total + 1e-6
