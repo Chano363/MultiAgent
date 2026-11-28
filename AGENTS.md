@@ -5,14 +5,17 @@
 > 职责边界由 `docs/rules/README.md` §六 定义：本文件只持有**导航元数据**与**不可外包的行为约束**，其余一律给指针。
 > 下文 `docs/…` `src/…` `scripts/…` 路径均相对 `traffic_rl_project/`。
 
+> **owner 硬约束（原话）**："不要做口头承诺，需要加入相关机制或者固化进文档。"
+>
+> **判定细则（防把承诺句当交付）**：下列句式一律＝口头承诺，说完不算数——"我会记住 / 我记着 / 不再…… / 下次注意 / 以后不会 / 保证 / 我承诺"。**唯一合规形式**：说"已加机制 X"或"已写入文件 Y 第 Z 行"，且该改动**当场已经落地**（工作区可见）。回复中出现承诺句式却拿不出当场落地的文件/机制改动，即为违反本条。承诺"我会把规则写进文档"不算，写进去了才算。
+
 ## 临时交接文档（HANDOFF）生命周期
 
 - `HANDOFF_*.md`（含 `MPC_HANDOFF_*`）= **临时性文档，阅后即删**；**仓内最多同时存在一份**。
 - 接手后先把仍生效的结论与待办迁入正式归宿（计划 → `docs/PROJECT_PIPELINE.md` §〇 / §0.4；决策 → `docs/logs/decisions/DECISIONS.md`；归因 → `docs/logs/diagnostics/`），迁移完成即删，**不留档、不追加**（git 历史可追溯，无需保留工作区文件）。
 
-## 产出纪律（2026-11-18 自 HANDOFF 固化）
 
-- 论文/文档类产出**仅在 owner 明确要求时写**（owner 多次纠偏：“我没让你写论文”“别写文档里”）；检索/调查结论默认只在对话给出，不新建 md、不未经要求塞进正式文档。
+- 论文/文档类新建**仅在 owner 明确要求时写**；检索/调查结论默认只在对话给出，不新建 md、不未经要求塞进正式文档。
 
 ## 仓库布局
 
@@ -23,11 +26,6 @@
 ## 环境
 
 WSL2 Ubuntu 24.04 + Conda + Python 3.10 + NVIDIA GPU。**已装，不要重装。**
-
-```sh
-source ~/miniconda3/etc/profile.d/conda.sh && conda activate traffic_rl
-cd /mnt/d/Code/MultiAgent/traffic_rl_project
-```
 
 - 联网/下载用 **Windows PowerShell**（不是 WSL）；MCP 等原生调用用 `D:\Anaconda\python.exe`。风格 PEP 8；`pyproject.toml` 有 `[tool.ruff]`（`line-length=100`，但只 select `E9/F63/F7/F82/F401`，**未启用 E501**）⇒ "ruff 没报错"不等于合规。
 
@@ -44,7 +42,13 @@ cd /mnt/d/Code/MultiAgent/traffic_rl_project
 
 `.aliyun_ak.txt` 在 **Windows 用户目录**：第 1 行 AK ID、第 2 行 Secret，无字段名。Windows 用 `$env:USERPROFILE`；WSL 经 `/mnt/<盘>/Users/<用户名>/` 读——**`~` 是 Linux home，不是 Windows 用户目录**。明文禁止进回复 / 日志 / 诊断 / commit；脚本只读、不复制。细则 → `docs/rules/SERVER_OPS.md` §四。
 
+在云服务器运行任务时或者给出类似建议时，需要明确回答用户：1. 这次运行可以产生什么收益 2. 这次运行的依据 
+
+
+
 ## 开工前必读（改什么 → 读什么）
+
+> **通用纪律（覆盖本表全部指针）**：凡本表列出的必读项，动手前**必须打开指针指向的正文读完对应章节**——只看到指针、以为"懂了"就算读过 = 违规。指针是路牌不是正文；每一行的"不读的后果"是真实会发生的事，不是背景说明。
 
 | 要改的东西 | 先读 | 不读的后果 |
 | :--- | :--- | :--- |
@@ -74,6 +78,8 @@ cd /mnt/d/Code/MultiAgent/traffic_rl_project
 ## 校验能力边界（勿当万灵药）
 
 `scripts/check_agents_links.py` 只保证**引用卫生**（ADR 编号存在 / 路径非断链 / 个别数值内联警示），**不保证**内容正确、不误导、不循环论证。三者分别靠：① 内容规范 = ADR review + 人审；② 防误导 = 写前自问"这是流水还是立论、推测是否写成结论"；③ 防循环论证 = 引用必须锚定外部独立权威（原始论文 / DOI），**禁止用"本项目自己的历史"当外部标准**。
+
+**收尾门禁（每次改完文档/配置、任一投终止时必跑）**：`bash scripts/check_all.sh`（一次跑完 4 个无参守卫：引用一致性 / claim 台账 / 产物布局 / §〇 状态，任一 FAIL 即整体不通过；门禁清单与守卫有效性由 `tests/test_gate_integrity.py` 锁死）。这是 R7「规则必须可机器判定」的执行机制——规则写在文档里靠执行者记得＝没有；违反时没有机器 FAIL 的纪律不是纪律。有参/有已知 WARN 的**专项检查**（`check_env_cfg_effectiveness.py`、`check_start_conditions.py`）不入门禁，需时单独跑——否则门禁必 FAIL 会被绕过。其中 `check_pipeline_status.py` 专查 §0.1/0.2/0.3 体量超标与完成态流水滞留，是"投终止即迁流水到 PROGRESS、§〇 压成指针"的执行机制。历史教训：§0.3 曾堆到 71 KB 才被发现（2026-11-25）。**行为层执法**：`.git/hooks/pre-commit` 在提交时强制跑该门禁（本地 hook、不进版本库、可被 `--no-verify` 绕过、无 CI 兜底；绕过本身即提交痕迹）。但**授权闸仍只有文档规则、无机器拦截**——不得把"pre-commit 会拦门禁 FAIL"误当成"会拦未授权提交"。边界：守卫只查"没跟着改/引用断/体量超/守卫漏注册/提交时门禁是否过"，查不出"改错了/是否真读正文/是否真获授权"，后者仍靠 ADR review + 人审。
 
 ## 领域地图（doc-init；**维护 2026-11-12**；只作导航，勿当现状引用）
 

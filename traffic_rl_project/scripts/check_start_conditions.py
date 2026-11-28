@@ -1,10 +1,17 @@
 """起点口径一致性校验（ADR-067 决策一 / ADR-068 验收项①）。
 
-只读配置与参考表，**零仿真**。把 `起点口径链` 写成断言，防止六个耦合量被单独改动：
+只读配置与参考表，**零仿真**。两段断言：
 
-    v_max → target_speed=(v_min+v_max)/2 → d_safe=target²/3+2·target
-          → d_eff=1.1·d_safe=初始净空（reset 时 gaps 直接取 _formation_ref_gap）
-          → init_speed 必须满足 d_safe(init) ≤ d_eff
+1. `起点口径链`——防止六个耦合量被单独改动：
+       v_max → target_speed=(v_min+v_max)/2 → d_safe=target²/3+2·target
+             → d_eff=1.1·d_safe=初始净空（reset 时 gaps 直接取 _formation_ref_gap）
+             → init_speed 必须满足 d_safe(init) ≤ d_eff
+
+2. `产物三目录预检`（硬红线第 4 条的机器判定，2026-11-25 增）——防止覆写历史产物：
+       checkpoint_dir / results_dir / figures_dir 三键齐备；
+       results_dir 与 figures_dir 必须位于 checkpoint_dir 之下（三目录同树=一起换）；
+       checkpoint_dir 必须是 outputs/checkpoints/ 下 ≥2 层的相对路径（禁根级/浅层落盘）；
+       三目录互不相同。
 
 用法：
     python scripts/check_start_conditions.py \
@@ -30,6 +37,48 @@ def d_safe(speed_mps: float) -> float:
     """简化制动安全距离（与 _fallback_d_safe 同源）。"""
     v = max(float(speed_mps), 1.0)
     return v * v / (2.0 * A_REF_MPS2) + v * T_REACT_S
+
+
+def check_output_dirs(cfg: dict) -> list:
+    """硬红线第 4 条（三目录一起换、禁覆写历史）的机器判定。返回 [FAIL] 文案列表。
+
+    口径刻意从宽（守卫过严会被绕过）：不强制目录含日期戳——历史合法配置
+    （如 fullprof_v7_refspeed）不带日期，日期前缀由 EXECUTION_RULES 开跑流程人查。
+    """
+    fails = []
+    dirs = cfg.get('dirs') or {}
+    raw_ckpt = dirs.get('checkpoint_dir')
+    raw_res = dirs.get('results_dir')
+    raw_fig = dirs.get('figures_dir')
+    if not (raw_ckpt and raw_res and raw_fig):
+        fails.append('dirs 缺 checkpoint_dir / results_dir / figures_dir 之一'
+                     '（硬红线第 4 条：三目录必须一起换）')
+        return fails
+
+    ckpt = Path(raw_ckpt).as_posix().rstrip('/')
+    res = Path(raw_res).as_posix().rstrip('/')
+    fig = Path(raw_fig).as_posix().rstrip('/')
+
+    if Path(ckpt).is_absolute() or Path(res).is_absolute() or Path(fig).is_absolute():
+        fails.append(f'产物目录必须是相对仓库根的路径：ckpt={ckpt} res={res} fig={fig}')
+
+    # ① 三目录同树 = "一起换"的可执行定义
+    if res != ckpt + '/results' and not res.startswith(ckpt + '/'):
+        fails.append(f'results_dir={res} 不位于 checkpoint_dir={ckpt} 之下 ⇒ 三目录未同树（覆写风险）')
+    if fig != ckpt + '/figures' and not fig.startswith(ckpt + '/'):
+        fails.append(f'figures_dir={fig} 不位于 checkpoint_dir={ckpt} 之下 ⇒ 三目录未同树（覆写风险）')
+    if len({ckpt, res, fig}) != 3:
+        fails.append('三目录存在重复指向：' + ', '.join(sorted({ckpt, res, fig})))
+
+    # ② 禁根级/浅层落盘：至少 outputs/checkpoints/<工程>/<目录> 两层
+    parts = ckpt.split('/')
+    if len(parts) < 2 or parts[0] != 'outputs' or parts[1] != 'checkpoints':
+        fails.append(f'checkpoint_dir={ckpt} 未落在 outputs/checkpoints/ 下（产物布局守卫会拒绝）')
+    elif len(parts) < 4:
+        fails.append(f'checkpoint_dir={ckpt} 距 outputs/ 仅 {len(parts) - 2} 层（<2），'
+                     f'浅层目录易被多轮投次覆写 ⇒ 换新 run_tag 目录')
+
+    return fails
 
 
 def main() -> int:
@@ -67,6 +116,9 @@ def main() -> int:
     print(f'  d_safe(init)  ={ds_init:.1f} m  →  起步裕量 {margin_m:+.1f} m ({margin_pct:+.1f}%)')
 
     fails = []
+
+    # 产物三目录预检（硬红线第 4 条）——先于起点口径，开跑前第一道闸
+    fails.extend(check_output_dirs(cfg))
 
     if margin_m < 0:
         fails.append(f'起步欠裕量：initial 速度需要 {ds_init:.1f} m 制动距离，'

@@ -60,17 +60,26 @@ supersedes: 无（新建；起因见诊断 §19.85 与 2026-11-22 会话历史�
 - 操作后：**必须验证最终 tree hash == 原 HEAD tree hash**（文件一个字节不变），再跑 §四全守卫；通过后删除临时回退引用。
 - **历史里不留错误态**：已知错误的提交在整理时与纠正态合并，只留最终正确叙述；错误教训写进诊断/LEARNINGS，不靠 git 历史里的错误 commit 记录。
 
-## 七、本次会话教训（2026-11-22，固化为规则的原因）
-
-| 实际发生 | 违反的规则 | 后果 |
-|---|---|---|
-| 12 个提交中 4 个是同一份 HANDOFF 的迭代 | §三.1 迭代中间态 | 历史碎，定稿版难定位 |
-| 提交"备份可回滚"，再提交"删除备份" | §三.2 已知错误态 | 错误进历史 |
-| 用户纠正一次就提交一次 | §三.4 未稳定即提交 | 提交被对话节奏驱动 |
-| 整理后 12 → 6 个提交，tree hash 逐位一致 | §六 合规做法 | 历史干净、文件零改动 |
-
 ## 八、相关
 
 - `EXECUTION_RULES.md` §五（长训代码冻结与 commit 溯源）、§六（提交前两守卫）
 - `docs/README.md`（导航）、`rules/README.md`（规范体系与纪律）
-- 诊断 §19.85（本次会话历史整理的记录）
+- 诊断 §19.85（2026-11-22 git 历史整理的记录）
+
+## 九、远端同步（`git fetch`）经代理的可用配置（2026-11-24 实测）
+
+> 场景：本机仓库含 2 GB packfile，经代理默认 schannel 后端会在最后几 KB 断（`curl 56 schannel / early EOF`）。本节记唯一实测可用的配置组合，供 §六「确认分支与远程状态」一步直接取用。
+
+可用配置 = **openssl 后端 + socks5 代理 + HTTP/1.1 + 禁压缩 + `--no-tags`**：
+
+```sh
+git -c http.sslBackend=openssl -c http.proxy=socks5://127.0.0.1:7897 \
+    -c http.version=HTTP/1.1 -c core.compression=0 fetch --no-tags origin develop
+```
+
+- 代理端口 `7897` 仅当用户开梯子时可用；未开梯子时去掉 `http.proxy` 一项。
+- 单分支逐个 fetch 比一次多分支稳。
+- 失败会留 `.git/shallow.lock` stale 锁，删掉再重试。
+- fetch 前先确认当前分支（曾误切到 `xmc-dev`）；fetch 后用 `git merge-base --is-ancestor origin/develop HEAD` 复核同步状态（2026-11-24 实测 `origin/develop=34d5ec4` 已在 `ckb-dev` 祖先链，无需再 merge）。
+
+来源：`HANDOFF_2026-11-24.md` §5（阅后即删，迁入本节）。
