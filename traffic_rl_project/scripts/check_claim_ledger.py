@@ -89,6 +89,26 @@ FORBIDDEN = [
         "claim": "C-GAP-01",
         "why": "该三元组非空白（Song2026 Tube-MPC / Wang2026 / CCDC2025）",
     },
+    {
+        "pattern": r"相对传统基线（D-Rule / Tube MPC）",
+        "claim": "ADR-096",
+        "why": "claim 靶子已出清：规则层是本文方法内部组件，只对 Tube MPC + 达标口径",
+    },
+    {
+        "pattern": r"主对比三行",
+        "claim": "ADR-096",
+        "why": "ADR-096 后主表 = Tube MPC 行 + 本文方法行 + 达标口径列（不是三行）",
+    },
+    {
+        "pattern": r"D-Rule（规则层唯一基线）",
+        "claim": "ADR-096",
+        "why": "规则层不是唯一基线，已退出对照行（ADR-096）",
+    },
+    {
+        "pattern": r"vs 规则基线 D-Rule 与 Tube MPC",
+        "claim": "ADR-096",
+        "why": "H1/H2 预注册靶子已收敛为 Tube MPC（ADR-096）",
+    },
 ]
 
 errors: list[str] = []
