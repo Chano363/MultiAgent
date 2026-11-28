@@ -69,7 +69,26 @@ if [ -f "$ROOT/.upload_payload/MANIFEST.txt" ]; then
       UPLOAD_NOTE="$UPLOAD_NOTE; ref_table_md5=OK"
     fi
   else
-    UPLOAD_NOTE="$UPLOAD_NOTE; ref_table_CLOUD_MISSING($CLOUD_REF)"
+    # 【2026-11-27 ADR-095 窗口教训】配置指向的表在云上缺失时，从预检快照
+    # .upload_payload/ref/ 安放（npz + meta json 成对），安放后走同一 md5 校验；
+    # 仍缺则 fail-fast（exit 91），不再带病起训（首跑即 rc=1 白烧一次 closer 停机循环）。
+    if [ -f "$ROOT/.upload_payload/ref/ref_speed_table.npz" ]; then
+      mkdir -p "$(dirname "$CLOUD_REF")"
+      cp "$ROOT/.upload_payload/ref/ref_speed_table.npz" "$CLOUD_REF"
+      if [ -f "$ROOT/.upload_payload/ref/ref_speed_meta.json" ]; then
+        cp "$ROOT/.upload_payload/ref/ref_speed_meta.json" "$(dirname "$CLOUD_REF")/ref_speed_meta.json"
+      fi
+      UPLOAD_NOTE="$UPLOAD_NOTE; ref_table_STAGED_from_upload_payload"
+      CLOUD_MD5="$(md5sum "$CLOUD_REF" | awk '{print $1}')"
+      if [ -n "$LOCAL_MD5" ] && [ "$LOCAL_MD5" != "$CLOUD_MD5" ]; then
+        UPLOAD_NOTE="$UPLOAD_NOTE; ref_table_md5_MISMATCH local=$LOCAL_MD5 cloud=$CLOUD_MD5"
+      else
+        UPLOAD_NOTE="$UPLOAD_NOTE; ref_table_md5=OK"
+      fi
+    else
+      echo "FATAL: ref table missing on cloud and no .upload_payload/ref snapshot; refusing to train" | tee -a "$LEDGER"
+      exit 91
+    fi
   fi
 else
   UPLOAD_NOTE="$UPLOAD_NOTE; upload_manifest=MISSING"

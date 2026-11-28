@@ -467,6 +467,32 @@ class TrainFleetEnv:
             config.get('speed_ref_band_kmh', SPEED_REF_BAND_KMH)) / 3.6
         self.speed_ref_cap = float(config.get('speed_ref_cap', SPEED_REF_CAP))
         self.speed_ref_w = float(config.get('speed_ref_w', SPEED_BAND_W))
+        # 【2026-11-27 ADR-095：奖励组合方式可配（加性 → 乘性，RE+AL 型）】
+        # 动因：① 2026-11-26/27 多集判决 REVERSED——第 13 投策略列距配对差 4/5 集方向一致劣于
+        # D-Rule、中位效应 +18.4% > 5% 地板 ⇒ 加性标量化下"竞争目标相互补偿"的结构性缺陷
+        # （RE+AL/Mysore 2021, DOI 10.1145/3466618：加性组合下 agent 可牺牲一个目标换其他，
+        # 乘性/几何平均使任一目标塌了无法被补偿）被判据层坐实；② §19.83/ADR-092 的
+        # "贴紧擦线"诱导同属奖励面组合问题。默认 'add' = 现行加性逐位零回归。
+        # 文献对标物：Mysore et al. 2021《How to Train your Quadrotor》(RE+AL)。
+        self.reward_combine = str(config.get('reward_combine', 'add'))
+        if self.reward_combine not in ('add', 'mul'):
+            raise ValueError(
+                f"reward_combine 只支持 'add'/'mul'，得到 {self.reward_combine!r}")
+        self.reward_mul_floor = float(config.get('reward_mul_floor', 0.02))
+        if self.reward_combine == 'mul':
+            if self.speed_band_shape != 'ref':
+                raise ValueError(
+                    "reward_combine='mul' 目前仅支持 speed_band_shape='ref'"
+                    "（领航列达成度口径 1−min(x²,CAP)；flat/ramp 无归一达成度）")
+            if self.cover_enabled:
+                raise ValueError(
+                    "reward_combine='mul' 与 cover_enabled 互斥：乘性组合本身即抗交换"
+                    "机制，COVER 协方差提权与之叠加属双重复权、归因纠缠；新窗口应设"
+                    " cover_enabled: false")
+            if self.segment_reward_weights:
+                raise ValueError(
+                    "reward_combine='mul' 暂不支持 segment_reward_weights 分段调度"
+                    "（正交性未验证）")
         self._ref_s_m = None
         self._ref_v_mps = None
         self._ref_origin_m = 0.0
@@ -2145,6 +2171,14 @@ class TrainFleetEnv:
         # 避开 53km 多坡段"绝对同速物理不可达"（诊断-2026-09-10 发散短训 35ep 复现）。
         speed_band_reward = 0.0
         rel_anchor_reward = 0.0
+        # 【ADR-095】乘性组合（reward_combine='mul'）的达成度收集（仅 ref 形态，init 已闸）。
+        # 达成度口径与加性项的归一化内核完全同源，不另造第二口径：
+        #   band = 1−min(x²,CAP)（领航，可负 ⇒ 后续 clip 到 [floor,1]）
+        #   rel  = 1−rel²（逐跟随列）
+        #   gap  = 1−(gap−d_eff)/scale（逐跟随对，可 >1（贴得比目标更紧）⇒ clip 到 1）
+        _rew_mul_band = None
+        _rew_mul_rel = []
+        _rew_mul_gap = []
         # 【ADR-060 限速逐段联动】速度带/越线判定用领航列联动限速（无表 = self.v_max 零回归）。
         v_line0 = self._line_vmax_for(0)
         v_center = 0.5 * (self.v_min + v_line0)
@@ -2163,6 +2197,7 @@ class TrainFleetEnv:
                 x = (v - ref_v) / max(self.speed_ref_band_mps, 1e-6)
                 speed_band_reward += self.speed_ref_w * (
                     1.0 - min(x * x, self.speed_ref_cap))
+                _rew_mul_band = 1.0 - min(x * x, self.speed_ref_cap)
             elif ti == 0:
                 # 领航列：锚绝对带（编队节奏负责人）
                 norm_dev = abs(v - v_center) / max(band_half, 1e-6)
@@ -2185,6 +2220,7 @@ class TrainFleetEnv:
                 lead_v = float(self.trains[ti - 1].dynamics.vel[0])
                 rel_spd_norm = (v - lead_v) / self.REL_ANCHOR_SPD_SCALE
                 rel_anchor_reward += self.REL_ANCHOR_SPD_W * max(0.0, 1.0 - rel_spd_norm ** 2)
+                _rew_mul_rel.append(1.0 - rel_spd_norm ** 2)
             # 【超线速通道补齐 2026-11-08】领航与跟随列统一：v > v_max 一律按 speed_over_w 计罚。
             # 原先只有领航列进这条通道，跟随列挂的是 v_max*1.05 之上的轻权重软兜底
             # （3.0·Δ），结果第 2/3 列车越 80 只靠 ATP 兜底、奖励侧没有梯度。约束口径改为
@@ -2241,6 +2277,8 @@ class TrainFleetEnv:
                 if actual_gap >= d_eff:
                     gap_eff_reward += GAP_EFF_W * max(
                         0.0, 1.0 - (actual_gap - d_eff) / float(self.gap_eff_scale_m))
+                _rew_mul_gap.append(
+                    1.0 - (actual_gap - d_eff) / float(self.gap_eff_scale_m))
                 # 危险项：跌破 ATP 安全线 d_safe → 陡罚，不封顶（越线绝不被速度带收益抵消）。
                 # 【修复 2026-10-04】穿透时 _atp_safe_gap 恒返 0.0（lead_tail<=head），原
                 # max(d_safe,1.0)=1.0 使 over 退化成"穿透米数"（-53m→over=53）⇒ over² 爆炸
@@ -2327,20 +2365,55 @@ class TrainFleetEnv:
         rel_anchor_reward *= float(_cm.get('rel_anchor', 1.0))
         gap_eff_reward *= float(_cm.get('gap_eff', 1.0))
 
-        reward = (
-            + speed_band_reward
-            + rel_anchor_reward
-            + force_penalty            # speed_over（超线速硬罚，只出现在 force_penalty 里）
-            + gap_eff_reward
-            + gap_danger_penalty
-            + gap_spread_penalty
-            + coupler_peak_term
-            + coupler_over_term
-            + pressure_gradient_penalty
-            + notch_smooth_term
-            + ab_cost
-            + ed_cost
-        )
+        # 【ADR-095】乘性组合：r_perf = R_SCALE · Π_k clip(ŝ_k, floor, 1)
+        # RE+AL（Mysore 2021, DOI 10.1145/3466618）几何平均式：任一目标塌了无法被其他补偿
+        # ——加性下"牺牲速度精度换少超速 / 贴紧擦线"的补偿通道在乘性下被结构性封死。
+        # R_SCALE = 三正项加性满达成合计（5.0 + (n−1)·2.0 + (n−1)·3.0，3 列 = 15.0），
+        # 与加性模式满达成量级一致 ⇒ 梯度尺度可比；floor=0.02 防整积归零（RE+AL 同款下限）。
+        # 罚项通道（danger/spread/over/press/notch/ab/ed）保持加性不变：安全底线不走乘性。
+        reward_perf = None
+        if self.reward_combine == 'mul':
+            _fl = self.reward_mul_floor
+            _ach_b = min(max(_rew_mul_band if _rew_mul_band is not None else 0.0, _fl), 1.0)
+            _ach_r = 1.0
+            for _a in _rew_mul_rel:
+                _ach_r *= min(max(_a, _fl), 1.0)
+            _ach_g = 1.0
+            for _a in _rew_mul_gap:
+                _ach_g *= min(max(_a, _fl), 1.0)
+            _scale = (self.speed_ref_w
+                      + (self.num_trains - 1) * self.REL_ANCHOR_SPD_W
+                      + (self.num_trains - 1) * GAP_EFF_W)
+            reward_perf = _scale * _ach_b * _ach_r * _ach_g
+
+        if self.reward_combine == 'mul':
+            reward = (
+                + reward_perf              # 乘性性能项（替代下面三项加性正项）
+                + force_penalty            # speed_over（超线速硬罚，只出现在 force_penalty 里）
+                + gap_danger_penalty
+                + gap_spread_penalty
+                + coupler_peak_term
+                + coupler_over_term
+                + pressure_gradient_penalty
+                + notch_smooth_term
+                + ab_cost
+                + ed_cost
+            )
+        else:
+            reward = (
+                + speed_band_reward
+                + rel_anchor_reward
+                + force_penalty            # speed_over（超线速硬罚，只出现在 force_penalty 里）
+                + gap_eff_reward
+                + gap_danger_penalty
+                + gap_spread_penalty
+                + coupler_peak_term
+                + coupler_over_term
+                + pressure_gradient_penalty
+                + notch_smooth_term
+                + ab_cost
+                + ed_cost
+            )
         # 【COVER】per-step 正项记录：只记录不参与 reward 计算（reward 已在上式定稿）。
         # 关闭时（默认）完全跳过 ⇒ 数值与语义逐位零回归。
         if self.cover_enabled:
@@ -2365,6 +2438,10 @@ class TrainFleetEnv:
                 'ed_cost': ed_cost,
                 'total': reward,
             }
+            # 【ADR-095】mul 模式下 speed_band/rel_anchor/gap_eff 三键是**加性口径参考值**
+            # （不进 total）；实际性能项记在 reward_perf。
+            if self.reward_combine == 'mul':
+                terms['reward_perf'] = float(reward_perf)
             self._last_reward_terms = terms
             self._reward_term_steps = int(getattr(self, '_reward_term_steps', 0)) + 1
             for key, value in terms.items():
