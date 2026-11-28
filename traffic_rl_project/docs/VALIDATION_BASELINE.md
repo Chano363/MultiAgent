@@ -849,7 +849,7 @@ python tmp_diag_s1_crash.py          # 输出 outputs/tmp_diag_ep150.json / tmp_
 
 **任务**：按导师口径"不要留粗糙 MPC 当靶子"，用 casadi+IPOPT 实现多体 NMPC 成熟基线（`src/controllers/nmpc_controller.py`，lumped 4 块/列 + MT-2 车钩符号化 + 车钩力≤1000kN 硬约束 + 终端代价 + control blocking），与 D-RL 同档对冲（规则循环制动内层 + NMPC 调制，唯一差异=决策来源）。已接入 `evaluate_decompose.py --mpc_type nmpc`，求解耗时/失败率落评估 JSON。
 
-**坑1（本会话根因）：casadi 1D 参数 + reshape 是列主序填充，与 numpy 行主序 ravel 不匹配**
+**坑1（根因，2026-09-17 会话定位）：casadi 1D 参数 + reshape 是列主序填充，与 numpy 行主序 ravel 不匹配**
 - 期望：`opti.parameter(n*nL*2)` + `ca.reshape` 承载 `np.concatenate([pos0.ravel(), vel0.ravel()])`。
 - 实际：reshape 按**列主序**填充，块位置被打乱 → step1 初始相对伸长 ±1208m → 车钩力预测 5.6e10 N → 速度被 clip 到 2·v_max → IPOPT 不可行。
 - 解决：改两个 2D 参数 `opti.parameter(n,nL)`（pos0/vel0 分离），`set_value(2D numpy)` 保持逻辑布局；验证 0 点轨迹全程 max|rel|<0.09m。
@@ -863,7 +863,7 @@ python tmp_diag_s1_crash.py          # 输出 outputs/tmp_diag_ep150.json / tmp_
 1. 首步求解 `optimal` + 输出契约 `(num_trains,)` 有限且落在 [accel_lo, accel_hi]；
 2. 3 列 fleet 首步 optimal（坑2 回归）；
 3. NMPC 驱动 40 步 rollout：车钩力峰值 ≤1000kN、viol==0；
-4. 与 D-Rule（规则基线零调制）同剖面同时域：车钩力峰值在 2× 带内、ED 深度差 <0.6（同物理带内一致，非粗糙靶子）；
+4. 与 D-Rule（规则零调制，即方法内部规则层单独运行）同剖面同时域：车钩力峰值在 2× 带内、ED 深度差 <0.6（同物理带内一致，非粗糙靶子）；⚠️ 该比对的**身份仅为物理一致性冒烟**，不是 claim 对照（ADR-096：规则层是方法内部组件）；
 5. solve_times/solve_statuses 逐帧累积、reset() 清空。
 
 **短评估冒烟（60 步，shuozhou_real_53km 起点，3 列×1+1，init 80km/h）**：
@@ -874,7 +874,7 @@ python tmp_diag_s1_crash.py          # 输出 outputs/tmp_diag_ep150.json / tmp_
 **留痕/边界**：
 - 新文件：`src/controllers/nmpc_controller.py`、`tests/test_nmpc_controller.py`；`requirements.txt` 加 `casadi>=3.6.0`。
 - 临时脚本 `tmp_nmpc_smoke.py`/`tmp_nmpc_diag_status.py` 用后即删；结论已留本文档。
-- 待续（plan Step 2 全量）：53km 主对比 D-RL/D-Rule/NMPC 三行 + 跨线 20/35km 同协议，指标落 metadata JSON（车钩力峰值/ATP/列距/solve_times），时间戳归档不覆盖。
+- 待续（plan Step 2 全量）：53km 主对比（本文方法 / MPC 两行；ADR-096 后不含规则基线行）+ 跨线 20/35km 同协议，指标落 metadata JSON（车钩力峰值/ATP/列距/solve_times），时间戳归档不覆盖。
 - **【2026-10-01 ADR-022 后续】** NMPC 已**唯一化**为 MPC 对比基线（旧 `FairMPCController` / 简化 `MPCController` 删除，`--mpc_type` 收敛为单值 `nmpc`）；本节上半的 NMPC 冒烟结论仍有效，但其 `meanED 0.992` 等数值产生于**修复前**的桥接口径（绝对 ED 当调制）⇒ **数值作废、结论（求解成功/车钩力约束生效/solve_times 有值）仍成立**。桥接修复见 `DIAGNOSTICS_2026-10.md`「修复-2026-10-01d」。
 
 ## 附录 A：阶段二列车仿真设计速览（自根 `AGENTS.md` 迁入，2026-10-01）

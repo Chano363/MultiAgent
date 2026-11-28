@@ -185,16 +185,16 @@ python run_training.py --experiment configs/experiments/formation_ed_ab_3train_1
   - ⚠️ **并行 rollout 可用**（2026-10-07 新增）：`--override n_env_parallel=true` 把 n_env 条轨迹改走进程级并行（见 `src/trainer/parallel_rollout.py`），预期 ≈3× 提速；**并行与串行数值不逐位相同**，同一次 5-seed 对比必须统一走同一条路径。
 - ⚠️ 日志为 `>` 重定向 ⇒ **块缓冲**，分钟级延迟属正常；判活用 `pgrep -af run_training.py` + `ps -o etime,pcpu -p <pid>`。
 
-**评估（主对比三行 D-RL / D-Rule / MPC @49.6km）**：
+**评估（主对比两行：本文方法 / MPC @49.6km；达标口径另报。ADR-096 后不含规则基线行——规则层是方法内部组件）**：
 
 ```
 python src/evaluation/evaluate_decompose.py --mode all --checkpoint <best.pt 或 last_ep1400.pt 路径> \
   --mpc_type nmpc --n_seed 3
 ```
 
-- ⚠️ **2026-10-01 修复说明**：`--mode all` 此前因 `--enable_mpc` 默认 `store_true=False` 而**静默只出 2 行（缺 MPC）** —— 与本节"三行"口径不符，且三行 Δ 摘要（`len(results)>=3`）会同步静默跳过。现已归一为 `all/mpc ⇒ enable_mpc=True`（见 `LEARNINGS.md` LRN-20261001-011 / `DIAGNOSTICS_2026-10.md`「修复-2026-10-01b」）。
+- ⚠️ **2026-10-01 修复说明**：`--mode all` 此前因 `--enable_mpc` 默认 `store_true=False` 而**静默只出 2 行（缺 MPC）** —— 与本节当时"三行"口径不符（现行为**两行 + 达标口径**，ADR-096），且三行 Δ 摘要（`len(results)>=3`）会同步静默跳过。现已归一为 `all/mpc ⇒ enable_mpc=True`（见 `LEARNINGS.md` LRN-20261001-011 / `DIAGNOSTICS_2026-10.md`「修复-2026-10-01b」）。
 - ⚠️ **`--decision_interval` 已改为自动读取（2026-10-01）**：该参数此前默认写死 **1**，而训练用 **10** ⇒ 上面的命令（**未显式传参**）会让 D-RL 行以"每原始步重新决策"跑，与训练的半 MDP 失配。现默认 `None` = **自 ckpt 内嵌 metadata 读取**（读不到退回训练标准值 10 并打印提示）；显式传 `--decision_interval N` 行为不变。**上表命令无需再手动加该参数**（LRN-20261001-015）。
-- ⚠️ **成本提示（实测，NMPC=唯一基线）**：`NMPC(IPOPT)` 实测 **74 ms/步均值 / 1693 ms 峰值**（3 列 1+1，300 步窗口，峰值在首步符号构建）⇒ 49.6km（36000 步）**MPC 行 ≈0.74 h/seed**，`--n_seed 3` 时**仅 MPC 一行 ≈2.2 h**（比已删除的 fair/SLSQP 快约 9×）。D-RL/D-Rule 行各 ≈57 min（实测 400 步 ≈38 s 外推）。排期时请分开估算。
+- ⚠️ **成本提示（实测，NMPC=唯一基线）**：`NMPC(IPOPT)` 实测 **74 ms/步均值 / 1693 ms 峰值**（3 列 1+1，300 步窗口，峰值在首步符号构建）⇒ 49.6km（36000 步）**MPC 行 ≈0.74 h/seed**，`--n_seed 3` 时**仅 MPC 一行 ≈2.2 h**（比已删除的 fair/SLSQP 快约 9×）。D-RL 行 ≈57 min（实测 400 步 ≈38 s 外推；D-Rule 行仅作内部诊断时同量级，ADR-096 后不进主表）。排期时请分开估算。
 - MPC 的「求解失败次数」口径 = **求解器自身收敛标志**（NMPC：IPOPT 状态，非 `optimal` 记 `fail:<msg>`），见 LRN-20261001-013。
 - ✅ **MPC 基线唯一化为 NMPC（2026-10-01，ADR-022）**：`--mpc_type` 只留 `nmpc`（旧 `fair`=FairMPCController / `--mpc_simple` 及其控制器文件**已删除**；`--mpc_enforce_coupler` 随之移除）。主表命令**请显式带 `--mpc_type nmpc`**。`inner_rule_cyclic` 由硬编码改为显式 `--mpc_inner_rule_cyclic`（**默认 False = like-for-like**：decompose 通道里 env 本来就无条件施加规则基线，置 True 等于 MPC 叠两层护盾，仅复现历史 `mpc_rule` 用）。⚠️ **2026-10-13 ADR-034：主表角色修订**——NMPC 退出主表（转 related work 文本），主表 MPC 行 = Formation-MPC（Song2026 架构 + 关车钩约束；实现与评估命令待实验设计时另行登记）。
 - ✅ **MPC 行"动作桥接量纲错配"已修复（2026-10-01，甲方=反解加性关系，用户裁定）**：原 `mpc_act` 经 `get_action_accel` 产生**绝对 ED 深度 ∈[0,1]**（且永不为负），却喂给 decompose 的**加性 `ed_mod` 通道**（`final_ed = clip(baseline_ed + 0.5·ed_mod)`）⇒ ① 指令不被兑现（实测指令 0.75 → 实际 ED 打满 1.0，与 `meanED=1.000` 观测一致）；② **MPC 结构上不能减闸/施加牵引**；③ AB 通道恒 0（落在 ±0.15 死区）= 无 AB 权限。**现改为**：`mpc_act` 先复算规则基线（`_rule_baseline_edab`，保存/还原闩锁）再反解 `ed_mod = clip((desired_ed − baseline_ed)/0.5, ±1)`，并按 MPC 意图给 `ab_mod`（想停/加速→抑制；需求 `desired_ed ≥ 0.7` →预触发兜底）⇒ **MPC 与 D-RL 动作权限完全一致**，唯一差异 = 决策来源（ADR-016 不失公允）。
@@ -227,7 +227,7 @@ python src/evaluation/evaluate_decompose.py --mode all --checkpoint <best.pt 或
 **跨线评估（ADR-037 对比口径；2026-10-12 起 M2 储备）**：
 
 ```
-# D-RL / D-Rule 行（跨线零微调）
+# D-RL 行（跨线零微调；规则层为方法内部组件，不再作为独立行复现——ADR-096）
 python src/evaluation/evaluate_decompose.py --mode decompose_m1 --grade <20km或35km剖面> --checkpoint <last_ep1400.pt 路径>
 # MPC 行（坡度为固有输入，同一环境/坡度数据；无逐线重喂/标定协议）
 python src/evaluation/evaluate_decompose.py --mode mpc --mpc_type nmpc --grade <20km或35km剖面> --n_seed 1
@@ -235,7 +235,7 @@ python src/evaluation/evaluate_decompose.py --mode mpc --mpc_type nmpc --grade <
 
 > 注：`--mode` 的合法取值是 `all / decompose_m1 / decompose_m0 / mpc / single`（无 `decompose`；旧文档写 `--mode decompose` 属笔误，2026-10-01 更正）。
 
-- 跨线协议（ADR-037，2026-10-16；2026-10-19 ADR-042 起升格为正式实验组别）：D-RL 跨线**严格零微调**（公开声明 "no fine-tuning on target line"）；MPC 用该线坡度数据（固有输入），**不设逐线重喂 `grade_at`/标定 b0 协议**（ADR-037 废止 Regime A；ADR-016 已废止 Regime B），不作成本叙事。核心 claim（2026-10-19 ADR-042）= **相对传统基线的编队指标收益**（主对比 = MT-2 同物理 + **控制器侧**关闭车钩模型，ADR-042 附段 2026-11-14；无独立消融列）。
+- 跨线协议（ADR-037，2026-10-16；2026-10-19 ADR-042 起升格为正式实验组别）：D-RL 跨线**严格零微调**（公开声明 "no fine-tuning on target line"）；MPC 用该线坡度数据（固有输入），**不设逐线重喂 `grade_at`/标定 b0 协议**（ADR-037 废止 Regime A；ADR-016 已废止 Regime B），不作成本叙事。核心 claim（2026-10-19 ADR-042；靶子 2026-11-28 ADR-096 收敛）= **相对 Tube MPC 的编队指标收益 + 达标口径**（主对比 = MT-2 同物理 + **控制器侧**关闭车钩模型，ADR-042 附段 2026-11-14；无独立消融列；规则层为方法内部组件，不作基线与主表行）。
 
 **消融（杠杆隔离）**：`--mask_lever ed/ab`（ED-only / AB-only），留痕见 `docs/logs/diagnostics/`。
 

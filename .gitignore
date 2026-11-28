@@ -29,6 +29,8 @@ tmp_*.bat
 tmp_*.cmd
 tmp_*.vbs
 tmp_*.pt
+tmp_*.yaml
+tmp_*.yml
 # doc-init 扫描中间产物（2026-10-08）
 .doc-init-*.json
 
@@ -42,6 +44,7 @@ traffic_rl_project/.preflight_ok
 .trae/mcp.json
 
 # AI 工具产物（非项目代码，2026-09-06 治理）
+.opencode/
 Auto-claude-code-research-in-sleep/
 .trae/documents/
 .trae/memory/
