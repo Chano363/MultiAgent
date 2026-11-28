@@ -29,6 +29,7 @@ import numpy as np
 import torch
 
 from src.environments.train_fleet_env import TrainFleetEnv
+from src.train_dynamics.grade_profile import PROFILES
 from src.algorithms.mappo_agent import MAPPOAgent
 from src.physics_governance import official_entry_guard, official_world_config
 from src.physics_config import PhysicsConfig
@@ -208,13 +209,87 @@ def _report_start_conditions(cfg):
           "如需同源请传 --experiment <训练 YAML>")
 
 
-def run_consist(mode, args=None):
+# `--grade` 缺省回退值 = 主训练剖面（49.6 km）。仅在既无 `--grade` 又无 `--experiment`
+# 时才用它，用于历史复现；不是"随便挑的默认值"。
+GRADE_PROFILE_FALLBACK = 'shuozhou_ningwuxi_beidaniu_49km'
+
+
+def resolve_grade_profile(args):
+    """解析并固化坡度剖面口径（`--grade` > 实验 YAML `env_cfg.grade_profile` > 遗留默认）。
+
+    【2026-11-28 缺陷修复｜配置声明 ≠ 运行时生效（ADR-077 同族）】
+    `--grade` 原默认值恒为 `shuozhou_ningwuxi_beidaniu_49km`，而 `make_env` 无条件
+    `cfg['grade_profile'] = args.grade` ⇒ 即使 `--experiment` 的 YAML 明确写了别的剖面
+    （如留出段 `shuozhou_k149_k199`），实跑仍被**静默换回训练剖面**；且
+    `metadata.eval_args.grade` 记的正是 CLI 值，看上去自洽，掩盖了"留出段评估跑在训练段上"
+    （2026-11-28 P1 留出段 5 集事故：与 h2traj 训练段 5 集 peak 逐位相同，只多出末端 336 m
+    对应的越限步）。修法：`--grade` 缺省 None = 按"实验 YAML → 遗留默认"逐级取值，
+    并把**实际生效**值回写 `args.grade`，使 metadata 与实际 env 同源。
+    """
+    explicit = getattr(args, 'grade', None)
+    if explicit:
+        print(f"[剖面口径] {explicit}（来源：命令行 --grade）")
+        return
+    exp = getattr(args, 'experiment', None)
+    if exp:
+        from src.trainer.config_schema import parse_experiment_yaml
+        profile = parse_experiment_yaml(exp).env_cfg.get('grade_profile')
+        if profile:
+            args.grade = str(profile)
+            print(f"[剖面口径] {args.grade}（来源：实验 YAML {exp}）")
+            return
+    args.grade = GRADE_PROFILE_FALLBACK
+    reason = ('实验 YAML 未含 env_cfg.grade_profile' if exp else '未给 --experiment')
+    print(f"[剖面口径][WARN] {args.grade}（来源：遗留默认；{reason}）")
+
+
+def _report_effective_grade(cfg):
+    """打印本次 env **实际**加载的坡度剖面（ADR-077：机制生效须有运行时证据）。
+
+    只打印不判定：剖面覆盖长度没有统一字段（限速表/曲线表/坡段末段起点各自不同），
+    强行按某一表做越界断言会误报；因此路由终点 `route_end_m` 与剖面是否自洽，
+    由调用方按本次场景人工核对。
+    """
+    name = cfg.get('grade_profile')
+    factory = PROFILES.get(name)
+    if factory is None:
+        print(f"[剖面口径][生效] {name}（未在 PROFILES 注册，无法打印坡段信息）", flush=True)
+        return
+    profile = factory()
+    last = profile.segments[-1].start_m if profile.segments else float('nan')
+    print(f"[剖面口径][生效] {name} | 坡段 {len(profile.segments)} | 末段起点 {last:.1f} m | "
+          f"route_end_m={cfg.get('route_end_m')}", flush=True)
+
+
+def run_consist(mode, args=None, exp_yaml=None):
     """本次评估实际使用的编组预设（`make_env` 与 metadata 共用同一表达式）。
 
-    mode='decompose' → 3列×1+1（本脚本主对比，头/中部双机车 2 万吨，对齐朔黄线实际运营编组 ADR-035）；mode='single' → 旧架构 1+0。
+    优先级：CLI `--consist-preset` > `--experiment` YAML 的 `env_cfg.consist_preset` > 旧默认回退。
+    【2026-11-26 修复｜metadata 与实际 env 不同源（ADR-077 镜像案例）】原实现只看 CLI，
+    `--experiment` 路径下 make_env 用 YAML env_cfg 的编组构造 env，metadata 却落
+    硬编码回退 '20kt_1plus108_1plus108'（ADR-035 残留）⇒ 11-13 批 m0 规则行
+    （w3_untuned / w3_m0_vmax75 / cmp_m0_retry / v19 系）实际跑 10kt、metadata 误标 20kt，
+    导致 11-21/11-25 两处"编组不同源不得并排"排除是建立在错标签上。修法：metadata
+    与 make_env 同源——有 --experiment 就从同一 YAML 读编组。
+
+    mode='decompose' → 3列×1+1 主对比；mode='single' → 旧架构 1+0。
+    无 --experiment 且未显式指定时的 20kt 回退 = 无 --experiment 路径 env 的实际取值
+    （make_env else 分支共用本函数），两侧仍一致，但已非现行口径（ADR-039 为
+    10kt_1plus108）——触发时打印 WARN 提醒显式指定。
     """
     if mode == 'decompose' and args is not None and getattr(args, 'consist_preset', None):
         return args.consist_preset
+    if exp_yaml:
+        from src.trainer.config_schema import parse_experiment_yaml
+        _ec = parse_experiment_yaml(exp_yaml).env_cfg
+        if _ec.get('consist_preset'):
+            return _ec['consist_preset']
+        print(f"[run_consist][WARN] --experiment {exp_yaml} 的 env_cfg 未含 consist_preset，"
+              f"落到旧默认回退（与 make_env 无 --experiment 路径同源）")
+    else:
+        print("[run_consist][WARN] 未传 --consist-preset 也未传 --experiment：编组落到 "
+              "ADR-035 遗留默认（decompose=20kt_1plus108_1plus108），非现行口径"
+              "（ADR-039=10kt_1plus108）；请显式指定以保证 metadata 口径明确")
     return '20kt_1plus108_1plus108' if mode == 'decompose' else '10kt_1plus0'
 
 
@@ -282,10 +357,11 @@ def make_env(mode, args):
         cfg['hierarchical'] = True
         cfg['adj_coef'] = 0.3
     _report_start_conditions(cfg)
+    _report_effective_grade(cfg)
     return TrainFleetEnv(cfg)
 
 
-def rollout(env, act_fn, args, rng, act_interval=1):
+def rollout(env, act_fn, args, rng, act_interval=1, run_idx=0, traj_tag=None):
     if args.random_init_speed:
         init = float(rng.uniform(55.0, 75.0)) / 3.6
     else:
@@ -344,6 +420,14 @@ def rollout(env, act_fn, args, rng, act_interval=1):
     train_bp_rear = np.zeros(n_trains)
     train_bp_std = np.zeros(n_trains)
     train_bp_gradient = np.zeros(n_trains)
+    # 【H2 2026-11-27】逐时刻轨迹记录（--save-trajectory 开启时）：三列队首位置/速度 +
+    # 列间距（头对头 / 净空），供 H2 列间速度差指标离线复算（Hu2026 双层口径）与
+    # MPC 侧行结构对齐（键名同 compute_mpc_h1_h2.py 的 load_run）。只读采集，
+    # 不参与控制/奖励/判定；默认关闭 = 零回归。
+    traj_s_head: list = []
+    traj_v_head: list = []
+    traj_gap_head: list = []
+    traj_gap_air: list = []
     # 【2026-10-08 日志可见性】约每 5% 打一条进度心跳。单回合可达 36000 步、静默数十分钟，
     # 一旦进程被 kill，"中间无输出"就无从判断跑到哪、指标是否正常。心跳给可观测的运行轨迹。
     prog_every = max(1, args.max_steps // 20)
@@ -417,6 +501,17 @@ def rollout(env, act_fn, args, rng, act_interval=1):
             ab_steps += int(float(np.ravel(info['executed_actions'])[0]) < -0.3)
         vel = float(env.trains[0].dynamics.vel[0])
         band += int(env.v_min <= vel <= env.v_max)
+        if getattr(args, 'save_trajectory', False):
+            traj_s_head.append([float(tr.dynamics.pos[0]) for tr in env.trains])
+            traj_v_head.append([float(tr.dynamics.vel[0]) for tr in env.trains])
+            _gh, _ga = [], []
+            for _gi in range(n_pairs):
+                _lead = env.trains[_gi]
+                _foll = env.trains[_gi + 1]
+                _gh.append(float(_lead.dynamics.pos[0]) - float(_foll.dynamics.pos[0]))
+                _ga.append(float(_lead.dynamics.pos[-1]) - float(_foll.dynamics.pos[0]))
+            traj_gap_head.append(_gh)
+            traj_gap_air.append(_ga)
         if multi_train:
             # info 的 gap 指标见 TrainFleetEnv._gap_metrics / step：
             #   gap_err_mean = 各列"实际列距 - 动态目标间距"的均值（m，负=比目标更近）
@@ -449,6 +544,29 @@ def rollout(env, act_fn, args, rng, act_interval=1):
                   flush=True)
         if term or trunc:
             break
+    # 【H2 2026-11-27】轨迹落盘（--save-trajectory 开启时）：与 JSON 同名约定（前缀
+    # trajectory_，加 _r{run_idx} 区分 n_seed>1）。键名与 MPC 侧
+    # compute_mpc_h1_h2.py::load_run 对齐（s_head/v_head/gap_lead/gap_air_lead），
+    # 差异：t 为步号（dt 键另存），MPC 侧 t 为秒——H2 汇总脚本按各自 dt 折算。
+    if getattr(args, 'save_trajectory', False):
+        _dt = float(getattr(env, 'dt', 0.1))
+        _tag = traj_tag or args.mode
+        _traj_path = os.path.join(
+            RESULTS_DIR,
+            f"trajectory_{_tag}_ms{args.max_steps}"
+            f"{'_rand' if args.random_init_speed else ''}"
+            f"{args.out_suffix}_r{run_idx}.npz")
+        np.savez_compressed(
+            _traj_path,
+            step_idx=np.arange(len(traj_s_head), dtype=np.int64),
+            t_s=np.arange(len(traj_s_head), dtype=float) * _dt,
+            dt=np.float64(_dt),
+            s_head=np.asarray(traj_s_head, dtype=float),
+            v_head=np.asarray(traj_v_head, dtype=float),
+            gap_head=np.asarray(traj_gap_head, dtype=float),
+            gap_air=np.asarray(traj_gap_air, dtype=float))
+        print(f"[trajectory] 已保存: {_traj_path} "
+              f"({len(traj_s_head)} 步 × {n_trains} 列)", flush=True)
     final_v = float(env.trains[0].dynamics.vel[0])
     out = {
         'reward': ep_r,
@@ -531,10 +649,12 @@ def rollout(env, act_fn, args, rng, act_interval=1):
     return out
 
 
-def eval_method(name, mode, act_fn, args, act_interval=1):
+def eval_method(name, mode, act_fn, args, act_interval=1, traj_tag=None):
     rng = np.random.default_rng(args.eval_seed)
     env = make_env(mode, args)
-    rs = [rollout(env, act_fn, args, rng, act_interval=act_interval) for _ in range(args.n_seed)]
+    rs = [rollout(env, act_fn, args, rng, act_interval=act_interval,
+                  run_idx=idx, traj_tag=traj_tag)
+          for idx in range(args.n_seed)]
     env.close()
     agg = {}
     for k in rs[0]:
@@ -612,7 +732,10 @@ def main():
                    default=None, help='Use 14D relative-speed observations; defaults to checkpoint schema')
     p.add_argument('--consist-preset', default=None,
                    help='Explicit consist; RL evaluation defaults to checkpoint env_cfg')
-    p.add_argument('--grade', default='shuozhou_ningwuxi_beidaniu_49km')
+    p.add_argument('--grade', default=None,
+                   help='坡度剖面名（PROFILES 键）。默认 None = 自「实验 YAML env_cfg.grade_profile '
+                        '→ 遗留默认 shuozhou_ningwuxi_beidaniu_49km」取值；显式给值才覆盖'
+                        '（2026-11-28 修复原默认恒为训练剖面、静默覆盖 YAML 的留出段口径）')
     p.add_argument('--max_steps', type=int, default=36000,
                    help='评估时域（36000=完整 49.6km；15000=23.8km）')
     p.add_argument('--num_trains', type=int, default=3,
@@ -641,8 +764,14 @@ def main():
     p.add_argument('--allow-rear-end', action='store_true',
                    help='【D1 归因专用】出现物理穿透不拒收：记录 rear_end_steps 并继续评估。'
                         '默认关（保持 assert 守卫）；放行结果仅作归因，禁止进主表')
+    p.add_argument('--save-trajectory', action='store_true',
+                   help='【H2 2026-11-27】逐时刻轨迹落盘 trajectory_*.npz（三列队首位置/速度+'
+                        '列间距），供 H2 列间速度差指标离线复算；默认关 = 零回归')
     args = p.parse_args()
     resolve_policy_environment(args)
+    # 【2026-11-28】剖面口径必须与起点/间隔同款在 build_metadata 之前固化为实际值：
+    # 否则 metadata.eval_args.grade 记的是 CLI 默认，实际 env 用的是另一套剖面。
+    resolve_grade_profile(args)
     # 【2026-11-10】起点口径必须在 build_metadata 之前固化为实际值（同 decision_interval 纪律）：
     # 否则 metadata.eval_args 记 None、实跑却用另一套速度，同族缺陷见 LRN-20261001-011。
     resolve_start_conditions(args)
@@ -655,7 +784,11 @@ def main():
     official_entry_guard(__file__)
     _PROJECT_ROOT = os.path.join(os.path.dirname(__file__), '..', '..')
     # 运行派生（2026-09-30）：metadata 的 physics 块随本次评估的编组固化
-    _consist = run_consist('single' if args.mode == 'single' else 'decompose', args)
+    # 【2026-11-26 修复】传入 --experiment 使 metadata 编组与 make_env 实际 env 同源
+    # （原只读 CLI，--experiment 路径下误落 20kt 硬编码回退，见 run_consist docstring）
+    _exp_yaml = getattr(args, 'experiment', None)
+    _consist = run_consist('single' if args.mode == 'single' else 'decompose', args,
+                           exp_yaml=_exp_yaml)
     _meta = build_metadata(project_root=_PROJECT_ROOT, case='official',
                            world_cfg=official_world_config(
                                PhysicsConfig(), env_cfg={'consist_preset': _consist}),
@@ -693,7 +826,8 @@ def main():
                 return act
             return np.zeros((env.num_agents, 2))
         results['decompose_M0_rule'] = eval_method(
-            'decompose-M0 规则基线', 'decompose', _m0_actions, args)
+            'decompose-M0 规则基线', 'decompose', _m0_actions, args,
+            traj_tag='decompose_M0_rule')
 
     if args.mode in ('all', 'decompose_m1'):
         env0 = make_env('decompose', args)
@@ -716,19 +850,24 @@ def main():
 
         results['decompose_M1_rl'] = eval_method(
             f'decompose-M1 RL({os.path.basename(args.checkpoint)}, interval={args.decision_interval})',
-            'decompose', policy_act, args, act_interval=args.decision_interval)
+            'decompose', policy_act, args, act_interval=args.decision_interval,
+            traj_tag='decompose_M1_rl')
 
     # 单机单控(旧架构1+0)已从主对比中移除：它与 3列1+1 群组非同环境，无对比意义。
     # 仅 --mode single 时保留，供单独回测旧架构。
     if args.mode == 'single':
         results['single_loco_rule'] = eval_method(
             '单机单控(旧架构1+0, coor=0)', 'single',
-            lambda env: np.zeros(env.num_trains), args)
+            lambda env: np.zeros(env.num_trains), args,
+            traj_tag='single_loco_rule')
 
     m1, m0 = results.get('decompose_M1_rl'), results.get('decompose_M0_rule')
     if m1 is not None and m0 is not None:
         print('-' * 78)
-        print(f"Δ(D-RL - D-Rule): Δreward {m1['reward']-m0['reward']:+.0f} | "
+        # 【2026-11-28 ADR-096】D-Rule 已退出对照行（规则层是方法内部组件）⇒ 该 Δ 只是
+        # 内部诊断（RL 调制的边际效果），不是"vs 基线"的胜负读数。
+        print(f"Δ(本文方法 - 规则层单独运行；内部诊断，非对照基线（ADR-096）): "
+              f"Δreward {m1['reward']-m0['reward']:+.0f} | "
               f"ΔpeakCoupler {m1['peak_coupler_kN']-m0['peak_coupler_kN']:+.0f}kN | "
               f"ΔATP触发次数 {m1['safety_events']-m0['safety_events']:+.0f}"
               + _gap_delta_str(m1, m0))
