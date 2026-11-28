@@ -64,7 +64,12 @@ env_cfg:
   # 52.35–75.80 km/h，首点 ≈60 km/h 与 init_speed_kmh 自洽。
   # 旧表 refspeed_baseline_20261108_205652 派生自旧宽间距归档（队尾负里程、首点 69.2 km/h），
   # 已作废不得再用；再往前 refspeed_baseline_20261108_203904 为"归零"口径，同样作废。
-  speed_ref_table: outputs/sim_validation/phys_validation/refspeed_baseline_20261113_095953/ref_speed_table.npz   # 【2026-11-13 ADR-068】75 口径重生成（源：fleet3_baseline_vmax75_20261113）；旧表 refspeed_baseline_20261111_090221 为 80 口径，加载期会被口径校验拒绝
+  # 【2026-11-28 修复｜主配置本地不可构造】原指向 refspeed_baseline_20261113_095953，该目录
+  # 只有 ref_speed_table.npz、**缺 ref_speed_meta.json**（ADR-068 的加载期口径校验会直接抛
+  # FileNotFoundError，env 构造即失败）。11-25 重生成表与 11-13 表 s_m/v_mps **数组逐位相同**
+  # （maxdiff=0，md5 仅容器差异），且带口径元数据 ⇒ 改指 11-25 表，零行为变化。
+  # 同款修复见 ADR-095（w8mul 配置）与 SERVER_OPS §15。
+  speed_ref_table: outputs/sim_validation/phys_validation/refspeed_baseline_20261125_191448/ref_speed_table.npz   # 【2026-11-13 ADR-068】75 口径重生成（源：fleet3_baseline_vmax75_20261113）；旧表 refspeed_baseline_20261111_090221 为 80 口径，加载期会被口径校验拒绝
   speed_over_w: 10.0            # 显式写出（ref 形态默认即 10.0）：越线 1 km/h 罚 10 > 跟踪满分 5
   # ATP/ETCS 真 ATP 为永久启用的安全底线，无 enable_etcs 开关（恒启）。历史 false 开关已移除。
   hierarchical: false          # decompose 模式自带规则基线，不与阈值协同混用
