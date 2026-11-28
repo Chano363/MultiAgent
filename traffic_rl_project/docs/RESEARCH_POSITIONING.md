@@ -343,13 +343,13 @@
 **核心 claim（相对 Tube MPC 的编队指标收益 + 达标口径）【2026-10-19 ADR-042；靶子 2026-11-28 ADR-096】**
 
 - **主张（唯一必做）**：面向长大下坡多列重载列车群组，**formation-aware** 机车级 MARL 协同控制，相比 **Tube MPC**（following Song2026 管式预测控制架构；车钩力口径见 §1.2 C-LIT-01，本文件不复述），显著改善列距保持（spacing error）与列间速度差收敛（inter-train speed difference），并对**达标口径**（spacing ±5% / velocity ±2%，借 Hu2026）报达成；本文方法车钩力 ≤1000kN 由安全防护架构保证（硬底线），不作对比胜出主张。**【ADR-096 2026-11-28】规则层（循环制动规则 + 安全层）是本文方法的内部执行器与安全兜底，不构成外部对照方法 ⇒ 不作对照基线、不进主表。**
-- **实验矩阵（2026-10-19 最终版，ADR-042；同仿真器/同环境/同安全层）**：
+- **实验矩阵（2026-10-19 最终版，ADR-042；**同仿真器 / 同物理 / 同评估协议**——2026-11-28 更正：原写"同安全层"不成立，MPC 入口无 ATP/安全层，见下）**：
   - **主对比**：朔黄 49.6 km 宁武西→北大牛真实坡度剖面，**同一 MT-2 物理、MPC 控制器侧不建模/不约束车钩力**（原「物理关闭车钩力」口径已由 ADR-042 附段 2026-11-14 改述：零阻抗会把列车解体，判死依据见 MPC KB §10.3）——**Tube MPC**（车钩力口径见 §1.2）/ 本文方法两行，统一按**列距、列间速度差**评估，另报达标口径达成情况（ADR-096）；
   - **跨线泛化**：训 49.6 km → 测 35 km（域外真实剖面），本文方法严格零微调（原 M2 储备升格为正式组别）；
   - **无独立消融列**（ADR-042 废除 D-RL（独立）组；观测屏蔽代码能力保留，不进论文主实验）；被审稿人要求时的回应预案 = "真实运营无此运行模式，对比聚焦 Tube MPC 与达标口径"（结构性论证，revision 预案）；
   - **NMPC 退出主表** → related work 文本，措辞"方法与场景不匹配，忠实复现不成立"（ADR-034）；
   - **Tube MPC 公允三条件** = 同仿真器 + 同一环境与坡度数据（坡度为 MPC 固有输入，ADR-037）+ 同档调参力度；**写作红线：只主张编队指标胜出，绝不主张车钩指标胜出**；
-  - 防守句式（ADR-042 更新）："all baselines are evaluated on the same simulator, physical model, safety layer and evaluation protocol"；旧句"…to isolate the contribution of the formation-aware formulation"的增益分解语义随独立消融废止；
+  - 防守句式（**2026-11-28 更正**，原句 "…same simulator, physical model, safety layer and evaluation protocol" 与事实不符——MPC 入口无 ATP/安全层回路）："all baselines are evaluated on the same simulator, physical model and evaluation protocol; the MPC entry has no ATP/safety-layer loop, so inter-train penetration is reported as a baseline-failure record, not as a comparative win"；旧句"…to isolate the contribution of the formation-aware formulation"的增益分解语义随独立消融废止；
   - **三项不加**（ADR-034 沿革）：安全层关断消融（非贡献物；1439kN 实证仅作动机文字）、外部 MARL 算法行、单智能体参照行——均登记 revision 预案，why-MARL 用结构性论证（分散执行可部署性 + 逐机车信用分配 + 可扩展性）。
 - **"标准方法"= 三范式（ADR-034）**：①行业规则/驾驶规程（刘博阳2022/张二田2021/Zhang2024 血统）②模型优化（MPC/MILP：Fu2019/Lu2025/Song2026 Tube-MPC/CCDC2025 多列 DMPC）③RL（单列 DQN/DDQN → 多列 vanilla MARL）。"标准方法做不了" = 四个场景硬需求（车钩硬底线 / 90s 充风时滞决策频率 / 编队上下文观测 / 异构动作）无一能被原样泛化、零附加机制满足。
 - **不可主张清单（Wang2026 撞车，ADR-034）**：机车级 ED/AB 分工、车钩进状态/奖励、AB 最小充风——均不得写为创新点；可主张 delta 仅两条 = **多列群组 MARL + 硬保证通道（安全层）**。**⛔ 2026-11-11 ADR-065 追加两项**：① `"RL 定策 + 底层安全执行"的分层架构本身`亦不得主张（= constrained residual RL，2018）；② 可主张 delta 追加第三条 = **veto 式安全层的可测证据**（触发率 / 否决后轨迹偏离 / 无越限残留），把"硬承诺"从叙事变成计量。前人缺点只写一条：**前人局限于单列场景**（多列车组层面的车钩力占位见 §1.2 渲染区块 C-LIT-01/04）；"软通道无硬机制"只用于解释我们自己的架构选择，不作前人批评（稻草人）。规则层措辞只许 "literature-anchored rule layer"（ADR-096 后不再称 baseline——规则层是方法内部组件，且 §1.6 的"规则层"表述专指该组件），禁 "industry standard"；盲区文献论据 = 刘博阳2022 §3（代理判据全过、8 kPa → 拉钩力 742→1337 kN）。分维度对比结构（2026-10-18 ADR-041 覆盖修订）：**单列车钩附录（ADR-034 曾设为防御展品）已废止，单列维度全线移出实验矩阵**；车钩承诺等级差异只在 related work 文本解释（软/硬通道仅用于说明自家架构），不设分册、不占实验与篇幅。
