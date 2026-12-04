@@ -32,6 +32,15 @@ C17 the pure-MARL feasibility finding.
 | C10 | Training converged in 20 iterations (implied by "trained policy") | reward CV 0.50/0.49/0.59 | not claimed explicitly | **WITHDRAWN** — reported as a 20-update limitation |
 | C16 | Five-seed negative result: 25.17 ± 0.53 m, 0/5 below BC 23.84 m | 25.17 m | BC 23.84 m | PASS (negative result reported) |
 | C17 | Pure-MARL direct arm: third train final head 44 856 m (leader 49 601 m; 4.7 km behind) | 44 856 m | — (feasibility probe) | PASS (descriptive) |
+| C18 | Worst observed peak across five-speed/holdout: 1 403.0 kN | 1 402.96 kN | — (safety record) | PASS |
+| C19 | Rule-only M0 gap 24.54 m (internal reference) | 24.54 m | — (internal) | PASS |
+| C20 | Safety-layer events, seed 0 fixed-60 | 16 052 | — | PASS |
+| C21 | Episode 5 steps above 1 000 kN | 20 274 | — | PASS |
+| C22 | Episode 15 steps above 1 000 kN | 19 634 | — | PASS |
+| C23 | MPC pre-penetration gap 100.61 m | 100.61 m | — (window) | PASS |
+| C24 | MPC fixed-reference gap 140.1 m | 140.07 m | — (window) | PASS |
+| C25 | Five-seed peak mean 1 315.4 kN | 1 315.35 kN | — | PASS |
+| C26 | Five-seed peak SD 50.8 kN | 50.86 kN | — | PASS |
 
 ### C8 evidence (withdrawn positive claim; fixed-60, seed 0, same checkpoint family)
 
@@ -124,10 +133,77 @@ manifest: `outputs/logs/adr103/manifest_a_only.json`.
      "verdict": "PASS"},
     {"id": "C17", "comparative": false, "value": 44856.374, "tol": 0.1,
      "source": "outputs/logs/adr103/probe_direct_ed_ab_formation.json",
-     "path": ["final_heads_m", 2], "verdict": "PASS"}
+     "path": ["final_heads_m", 2], "verdict": "PASS"},
+    {"id": "C18", "comparative": false, "value": 1402.96, "tol": 0.1,
+     "source": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_rand_w20ep15_s2.json",
+     "path": ["results", "*", "peak_coupler_kN"], "verdict": "PASS"},
+    {"id": "C19", "comparative": false, "value": 24.54, "tol": 0.01,
+     "source": "outputs/results/decompose/eval_decompose_decompose_m0_ms31500_w20_m0_fixed.json",
+     "path": ["results", "*", "gap_err_mean_abs_m"], "verdict": "PASS"},
+    {"id": "C20", "comparative": false, "value": 16052, "tol": 1,
+     "source": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
+     "path": ["results", "*", "safety_events"], "verdict": "PASS"},
+    {"id": "C21", "comparative": false, "value": 20274, "tol": 1,
+     "source": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep5fixed_s0.json",
+     "path": ["results", "*", "viol"], "verdict": "PASS"},
+    {"id": "C22", "comparative": false, "value": 19634, "tol": 1,
+     "source": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
+     "path": ["results", "*", "viol"], "verdict": "PASS"},
+    {"id": "C23", "comparative": false, "value": 100.61, "tol": 0.01,
+     "source": "docs/REPRODUCIBILITY.md", "literal": "100.61", "verdict": "PASS"},
+    {"id": "C24", "comparative": false, "value": 140.07, "tol": 0.01,
+     "source": "outputs/results/mpc_baseline/tube_v3_mt2_20261125_recheck/h1_h2_metrics.json",
+     "path": ["fixed", "mean_abs"], "verdict": "PASS"},
+    {"id": "C25", "comparative": false, "value": 1315.35, "tol": 0.1,
+     "source": "outputs/results/decompose/adr103_5seed_summary.json",
+     "path": ["mean_peak_kN"], "verdict": "PASS"},
+    {"id": "C26", "comparative": false, "value": 50.86, "tol": 0.2,
+     "source": "outputs/results/decompose/adr103_5seed_summary.json",
+     "path": ["sd_peak_kN"], "verdict": "PASS"}
   ]
 }
 ```
+
+## Cross-agent prereg — ICCAR 中文稿审查（2026-12-04）
+
+- **触发**：P4 里程碑（论文定稿前）。对象 = `docs/reports/paper_iccar2027/main_zh.md`（中文审核稿，对应 `main.tex` commit `9d41db7`）及其中全部数字。
+- **三个问题（写死）**：
+  - **Q1 Replicator**：主表 / 5-seed / 留出段 / B 臂的数字能否从归档逐格复算一致？给出逐格表与不一致清单。
+  - **Q2 Adversary**：这份稿子有哪些过度主张、混淆或缺失对照？按 CRITICAL/MAJOR/MINOR，每条附条款或数字。
+  - **Q3 Methodologist**：只看设计（不给结果数字），方法审稿人会要求什么？按优先级。
+- **判定阈值**：Q1 用台账容差（gap ±0.01/±0.02 m、peak ±0.1 kN）；Q2/Q3 为清单产出。
+- **角色与模型**：3 个工具代理（同族 general），prompt 与输入互不相同；无付费 API。
+- **盲评**：Q1 禁读 `docs/reports`、`docs/logs`、`docs/papers`、`docs/knowledge`；Q2 只给中文稿 + 数字表 + 实验清单，禁读台账/ADR/本模型判定；Q3 只给设计描述，不给结果数字。
+- **裁决**：按 `docs/rules/CROSS_AGENT_REVIEW.md` §五；结果回填本节下方。
+- **结果区（2026-12-04 回填；按 §五裁决）**
+
+**Replicator（`ses_dbef3c443ffemN2B3QRxsEZ79j`）**：17/17 数字 MATCH，无漂移。附三条：① MPC gap 有两套口径——`h1_h2_metrics.json` 的 `fixed.mean_abs=140.0734`、`dynamic.mean_abs=103.1126`，论文引 dynamic（103.11），`result.json` 的 gap 字段是 fixed（140.07），同一次 run 约差 37 m；② 5-seed 的 0.53/50.86 是样本 SD（ddof=1），numpy 默认 `std()` 会得 0.47/45.49，属 ddof 伪差；③ 17 个结果 JSON 的 `metadata.git_commit` 全是 `d163394`（23 提交之前），当前 HEAD `9d41db7`，不得当同代码证据。
+
+**Methodologist（`ses_dbef3c43dffeoKJSt65BNjQjaZ`，10 条）与 Adversary（`ses_dbef3c43fffe2LOmbMOj2xG8Oa`，C1–C6/M1–M8/N1）裁决**：
+
+| 发现 | 来源 | 裁决 |
+|---|---|---|
+| 纯 MARL 臂"同等预算"从未训练，探针是启发式，预算限定无意义 | Adv C1 · Meth #4 | **确认**——删"同等预算"，改为未训练可行性探针 |
+| 峰值聚合混用：摘要 1 253.3 是五 seed 最小值；五初速逐 run 峰值最大 **1 402.96**、留出段最大 **1 402.15**；安全余量不是 247 kN 而是约 97 kN | Adv C2 | **确认（回源）**——摘要/表须报最坏观测值 |
+| MPC 103.11 与 100.61/140.1 未对齐窗口；103.11 为全程 dynamic 均值，100.61 为首次穿透前；75% 依赖口径 | Adv C3 | **确认**——补窗口定义；不得把不同窗口当同条件 |
+| 主表用 seed 0，而 ep15 正是在 seed 0 上选的；seed0 不是独立确认，且峰值最低 | Adv C4 · Meth #3 | **确认**——标注 seed0 为协议锚，五 seed 表才是确认 |
+| "改善来自规则低层 + 安全层"无消融；safety_events 有数（s0 16 052 / BC 16 821 / M0 15 547）但未报；peak/安全带行加粗像胜出 | Adv C5 · Meth #4/#5 | **确认**——补介入计数、去粗/表注；无消融则限定归因 |
+| 五 seed 是 5/5 变差（+1.90/+0.51/+1.36/+1.66/+1.24，均值 +1.33，SD 0.53，单样本 t≈5.6），"无可检出增益"说轻了 | Adv C6 | **确认**——改为"一致退化；预注册 ≥1 m 增益未达到" |
+| 安全门/穿透定义：min 列距 110–114 m < d_safe 117 m；"零穿透"是 gap<0，与 MPC 789 对步同义；速度带未数值定义 | Adv M1 · Meth #5 | **确认**——定义穿透/速度带，补 min gap 说明 |
+| 主表缺 rule-only；BC 23.84 比 headline 25.74 更好 | Adv M2 · Meth #4 | **部分确认**——ADR-096 禁止把规则层当外部基线；在内部表加 M0 行，不进主表 |
+| 留出段聚合 +13.3% 掩盖单初速 +47.9%；训练/留出链区是否互斥未写 | Adv M3 · Meth #10 | **确认**——补最坏初速与互斥声明 |
+| H2 无单位/归一化；±2% band 参照未定义；BC 无 H2 | Adv M4 | **确认（定义）**——H2 按前车速度归一化、band 定义；BC H2 未存 |
+| MPC 只写"沿用架构"，无 horizon/权重/调参；1 s 步长未做 0.1 s 对照 | Adv M5 · Meth #1 | **确认（限定）**——补"参考配置、非同条件调优"局限 |
+| 负结果原因：奖励面 vs 优化器欠调（LR 2e-5/clip 0.15/20 更新）未分离；minibatch 步数口径歧义 | Adv M6 · Meth #6/#8 | **确认（限定）**——报总梯度步数，声明 LR/steps 未扫 |
+| B 臂"落后 2.0/4.7 km"与"gap 误差 369.5/1 298.6 m"是两个量（头位偏移 vs 相对 d_eff） | Adv M7 | **确认**——分别定义 |
+| 用 seed 离散（5 seed 固定 60）与初速离散（1 seed×5 初速）比较"主要变异来源"不成立 | Adv M8 | **确认**——删/限定该句 |
+| ep5 "超限更差"未定义：ep5 viol 20 274 > ep15 19 634（1000 kN 内部目标） | Adv N1 | **确认**——写明 viol 口径与数 |
+| 集中式价值头与配置 `critic: per_agent` 冲突 | Meth #9（自查） | **确认**——已改中英文稿为 per-agent value heads |
+| "BC = 零调制 = rule-only" | Adv M2 | **部分误报**：BC 是零调制的近似克隆，rule-only 是 M0（24.54）；"BC 比 headline 好"成立 |
+| "安全层无任何测量" | Adv C5 | **部分误报**：safety_events 有数（未在稿中报），不是无测量 |
+| "H2 与 57% 算术不相容" | Adv M4 | **部分误报**：缺归一化定义；按归一化 H2=2.75%，57% band 可相容 |
+
+**处置**：以下属"文字可修"（不改数据）：C1/C2/C3/C4/C5/C6、M1/M2/M3/M4/M5/M6/M7/M8/N1、per-agent critic。以下需新实验、本轮只能写进局限：多集评估（n=1）、MPC 同安全层/0.1 s 对拍、组件消融（规则/安全/学习）、更大预算、逐 seed 留出段。**尚未改稿**；等 owner 确认是否按此清单改写。
 
 ## Cross-model check (2026-12-01)
 
