@@ -92,7 +92,10 @@ def simulator_model(simcase: str, world_cfg: dict) -> str:
     parts = [
         _SIM_MODEL_FIXED,
         f"simcase={simcase}",
-        f"cyclic_degrade={bool(g('enable_cyclic_degrade', False))}",
+        # 【2026-12-01 修复】默认值必须与 TrainDynamics 一致（None → True，主场景基线物理）。
+        # 原默认 False 使**未显式传该键**的入口（如 Tube MPC 评估）在 metadata 里写成
+        # cyclic_degrade=False，而实际 dynamics 用的是 True（已用构造对比核实）⇒ 元数据失真。
+        f"cyclic_degrade={bool(g('enable_cyclic_degrade', True))}",
         f"consist={g('consist_preset')}",
         f"grade={g('grade_profile')}",
     ]

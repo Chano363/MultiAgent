@@ -399,6 +399,10 @@ class TrainFleetEnv:
         # 【2026-11-21 §19.66】效率项衰减尺度**可配**（默认 = 常量 150 ⇒ 零回归）。
         # 量纲依据见模块常量处注释；窗口配置显式设值才会改变行为。
         self.gap_eff_scale_m = float(config.get('gap_eff_scale_m', GAP_EFF_SCALE_M))
+        # 【2026-12-01】效率项/危险项**权重可配**（默认 = 模块常量 ⇒ 逐位零回归）。
+        # 用途：对照"奖励权重是否让残差去追列距"；未显式设值时行为与常量版完全一致。
+        self.gap_eff_w = float(config.get('gap_eff_w', GAP_EFF_W))
+        self.gap_danger_w = float(config.get('gap_danger_w', GAP_DANGER_W))
         # 【2026-11-21 §19.70】第二段（严重散开的无上界惩罚）——默认关 = 零回归。
         # ⚠️ 阈值 = 0 时**自动**取 d_eff + gap_eff_scale_m（第一段的覆盖边界）
         #    ⇒ 两段无缝衔接；显式给值则覆盖自动值（便于做敏感性对照）。
@@ -555,6 +559,12 @@ class TrainFleetEnv:
         # 【杠杆隔离消融】mask_lever∈{'none','ed','ab'}：decompose 模式下禁用对应 RL 调制
         # （'ed'=仅 AB 杠杆生效；'ab'=仅 ED 杠杆生效）。须与训练/评估一致。
         self.mask_lever = config.get('mask_lever', 'none')
+        # 【ADR-103】modulate = 规则幅度 + RL 调制（默认零回归）；
+        # direct_ed_ab = 纯 MARL 臂，RL 直接输出 ED/AB，规则幅度不参与。
+        self.action_mode = str(config.get('action_mode', 'modulate'))
+        if self.action_mode not in ('modulate', 'direct_ed_ab'):
+            raise ValueError(
+                f"action_mode 只支持 'modulate'/'direct_ed_ab'，得 {self.action_mode!r}")
         # 【ADR-021 决策1 2026-10-01】AB 最小充风/保持时间（秒）：透传给 MultiLocoController，
         # 并存为属性（供 metadata 侧读取）。ab_min_refill_s 默认 222.0 有出处
         # （张二田 S6，见 VALIDATION_BASELINE:201）；ab_min_hold_s 无实测出处默认 0.0（不激活）。
@@ -848,6 +858,14 @@ class TrainFleetEnv:
                 )
                 for tr in self.trains
             ]
+            # 【ADR-103 纯 MARL 臂】低速强制缓解是安全链的一部分；
+            # loco_ed_ab 默认路径没有这段属性覆盖，direct 模式显式从 env_cfg 读取。
+            if self.action_mode == 'direct_ed_ab':
+                for ctrl in self.multi_loco_controllers:
+                    ctrl.ab_low_speed_release = bool(
+                        config.get('ab_low_speed_release', True))
+                    ctrl.ab_low_speed_margin_mps = float(
+                        config.get('ab_low_speed_margin_kmh', 2.0)) / 3.6
             # 【S2-v2 2026-11-12】绝对档位模式（loco_notch）的两个可调参数，属性级覆盖，
             # 不改 MultiLocoController 构造签名（旧路径零回归）：
             #   ed_zero_point  : ED 零点，默认 0.77 = 规则层 meanED(0.769)，避免开局欠电制动
@@ -1699,11 +1717,13 @@ class TrainFleetEnv:
             if ti > 0:
                 prev_tail = self.trains[ti - 1].dynamics.pos[-1]
                 gap_err = (prev_tail - self._train_heads[ti]) - self._formation_ref_gap(ti)
-            # 规则基线（ED 优先 + 错峰 + AB 兜底）——观测告诉 RL"规则本步想做什么"
-            # Observations must not advance any controller clock, latch or
-            # future mutable state. Preview on an isolated controller copy.
-            base = deepcopy(ctrl).get_action_cyclic_braking(
-                tr, v_max=self.v_max, v_min=self.v_min)
+            # 【ADR-103】纯 MARL 臂不读规则基线预览：obs[3]/[4] 置安全默认 0。
+            # 其它模式仍在隔离副本上预览，绝不推进真实控制器时钟。
+            if self.action_mode == 'direct_ed_ab':
+                base = np.zeros((len(tr.loco_indices), 2), dtype=float)
+            else:
+                base = deepcopy(ctrl).get_action_cyclic_braking(
+                    tr, v_max=self.v_max, v_min=self.v_min)
             coupler = np.abs(dyn._coupler_forces())
             ab_state = dyn.air_brake_state()
             ab_active_frac = float(np.mean([x != AirBrakeNotch.RELEASE for x in ab_state]))
@@ -2027,6 +2047,12 @@ class TrainFleetEnv:
                             np.mean(np.abs(_cur[:, 0] - _prev[:, 0])
                                     + 0.5 * np.abs(_cur[:, 1] - _prev[:, 1])))
                     self._prev_edab_cmds[ti] = _cur.copy()
+            elif self.action_mode == 'direct_ed_ab':
+                # 【ADR-103 纯 MARL 臂】规则幅度不参与；安全链与 AB 记账仍在 controller 内。
+                final_edab = ctrl.get_action_direct_ed_ab(
+                    tr, rl, v_max=self.v_max, v_min=self.v_min,
+                    v_max_adj=v_bound_max, v_min_adj=v_bound_min,
+                )
             else:
                 # 【ADR-065 / S1 参数化探针】2 维动作在此被**重新解释为循环制动相位门**：
                 #   ed_mod → cyclic_brake_trigger_kmh（何时开始制动，[55,69] km/h，基线 65.95）
@@ -2058,7 +2084,7 @@ class TrainFleetEnv:
                 or float(np.max(tr.dynamics.vel))
                 < self._line_vmax_for(ti) - self.TRACTION_NEAR_LIMIT_MARGIN_MPS)
             if (ti > 0 and coordination_traction > 0 and _traction_allowed
-                    and not ctrl._cyclic_braking):
+                    and not ctrl._cyclic_braking and self.action_mode != 'direct_ed_ab'):
                 for k in range(final_edab.shape[0]):
                     if final_edab[k, 0] <= 1e-9:  # 本机车未在 ED 制动
                         final_edab[k, 0] = -float(coordination_traction)
@@ -2275,7 +2301,7 @@ class TrainFleetEnv:
                 d_eff = GAP_EFF_MARGIN * d_safe
                 # 效率项：gap ≥ d_eff 时，越接近 d_eff（间距越小）奖励越高；再大则衰减到 0。
                 if actual_gap >= d_eff:
-                    gap_eff_reward += GAP_EFF_W * max(
+                    gap_eff_reward += self.gap_eff_w * max(
                         0.0, 1.0 - (actual_gap - d_eff) / float(self.gap_eff_scale_m))
                 _rew_mul_gap.append(
                     1.0 - (actual_gap - d_eff) / float(self.gap_eff_scale_m))
@@ -2288,7 +2314,7 @@ class TrainFleetEnv:
                 if actual_gap < d_safe:
                     denom = d_safe if d_safe > 1.0 else GAP_DANGER_REF_M
                     over_gap = (d_safe - actual_gap) / denom
-                    gap_danger_penalty -= GAP_DANGER_W * over_gap * over_gap
+                    gap_danger_penalty -= self.gap_danger_w * over_gap * over_gap
                 # ── 【ADR-085 §19.70】第二段：间距**超出**阈值 ⇒ 无上界惩罚 ──────
                 # 与 `gap_danger` 对称（方向相反）：越散开罚得越多、且**不封顶**。
                 # 归一化用「相对超出量」（超出量/阈值，无量纲）⇒ 量纲不随工况漂移
@@ -2383,7 +2409,7 @@ class TrainFleetEnv:
                 _ach_g *= min(max(_a, _fl), 1.0)
             _scale = (self.speed_ref_w
                       + (self.num_trains - 1) * self.REL_ANCHOR_SPD_W
-                      + (self.num_trains - 1) * GAP_EFF_W)
+                      + (self.num_trains - 1) * self.gap_eff_w)
             reward_perf = _scale * _ach_b * _ach_r * _ach_g
 
         if self.reward_combine == 'mul':

@@ -767,6 +767,9 @@ def main():
     p.add_argument('--save-trajectory', action='store_true',
                    help='【H2 2026-11-27】逐时刻轨迹落盘 trajectory_*.npz（三列队首位置/速度+'
                         '列间距），供 H2 列间速度差指标离线复算；默认关 = 零回归')
+    p.add_argument('--force-residual', type=str, default=None,
+                   help='【2026-12-01 权限探针】忽略策略，施加常数残差。格式 "ed,ab" 广播到所有列，'
+                        '或 "ed0,ab0;ed1,ab1;ed2,ab2" 逐列指定。仅作诊断，不得当论文读数')
     args = p.parse_args()
     resolve_policy_environment(args)
     # 【2026-11-28】剖面口径必须与起点/间隔同款在 build_metadata 之前固化为实际值：
@@ -843,6 +846,15 @@ def main():
         env0.close()
 
         def policy_act(env):
+            if getattr(args, 'force_residual', None):
+                pairs = [p for p in args.force_residual.split(';') if p.strip()]
+                vals = [[float(x) for x in p.split(',')] for p in pairs]
+                if len(vals) == 1:
+                    vals = vals * env.num_agents
+                if len(vals) != env.num_agents:
+                    raise SystemExit(
+                        f'--force-residual 需要 1 组或 {env.num_agents} 组，收到 {len(vals)}')
+                return np.asarray(vals, dtype=float)
             flat = env._get_obs_decomposed().flatten()
             a, _ = agent.select_actions(flat, deterministic=True)
             # 【ADR-074】act_dim 从 env 取（loco_notch_incr=1，其它 decompose=2）

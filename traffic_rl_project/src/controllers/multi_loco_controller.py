@@ -1470,6 +1470,59 @@ class MultiLocoController:
                 self._ab_notch_step[i] = self._ab_step
         return final
 
+    def get_action_direct_ed_ab(
+        self, train_env, rl_actions, v_max: float = 80.0 / 3.6,
+        v_min: float = 40.0 / 3.6, v_max_adj: float = 0.0, v_min_adj: float = 0.0,
+    ) -> np.ndarray:
+        """ADR-103 pure-MARL arm: direct ED/AB commands, no rule amplitude.
+
+        rl_actions (num_loco, 2) in [-1, 1]^2:
+          [:,0] -> ed = clip(0.5 * (a + 1), 0, 1)
+          [:,1] -> AB = MIN (70 kPa) when a < 0, else RELEASE.
+
+        The rule-based cyclic-braking state machine is bypassed, but the
+        existing AB bookkeeping and safety chain stay active: 222 s refill
+        interlock, overspeed/near-limit SERVICE, and low-speed release.
+        """
+        self._ab_step += 1
+        rl = np.asarray(rl_actions, dtype=float).reshape(self.num_locomotives, 2)
+        n = self.num_locomotives
+        final = np.zeros((n, 2), dtype=float)
+        vel = float(train_env.dynamics.vel[0])
+        vmax_eff = float(v_max) + float(v_max_adj)
+
+        for k in range(n):
+            ed = float(np.clip(0.5 * (float(np.clip(rl[k, 0], -1.0, 1.0)) + 1.0),
+                               0.0, 1.0))
+            ab = self.AB_NOTCH_LEVELS[2] if float(rl[k, 1]) < 0.0 else 0.0
+
+            # Same safety chain as get_action_notch: RL cannot switch off
+            # SERVICE at/above the operating ceiling, and cannot apply a new
+            # AB source before the refill interlock has elapsed.
+            near_upper_limit = vel >= vmax_eff - self.AB_SUPPRESS_MARGIN_MPS
+            if near_upper_limit:
+                ab = self.AB_NOTCH_LEVELS[2]
+            if (ab < 0 and not self.ab_high_speed_bypass_gate
+                    and not self._ab_gate(k, True)):
+                ab = 0.0
+            if (self.ab_low_speed_release
+                    and vel <= float(v_min) + self.ab_low_speed_margin_mps):
+                ab = 0.0
+
+            final[k, 0] = ed
+            final[k, 1] = ab
+
+        # Commit AB state so obs[11] (refill readiness) and the next
+        # _ab_gate call see the same timeline as the rule/modulation path.
+        for i in range(n):
+            new_on = bool(final[i, 1] < 0)
+            if new_on and not self._ab_on[i]:
+                self._ab_last_apply_step[i] = self._ab_step
+            elif (not new_on) and self._ab_on[i]:
+                self._ab_last_release_step[i] = self._ab_step
+            self._ab_on[i] = new_on
+        return final
+
     # ------------------------------------------------------------------ #
     # 主接口 5【ADR-074 / 2026-11-18 级位派生化】动作 = 级位增量，ED/AB 均派生
     # ------------------------------------------------------------------ #
