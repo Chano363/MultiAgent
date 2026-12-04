@@ -1,0 +1,42 @@
+# PROGRESS 2026-12（append-only）
+
+## 2026-12-01 迁移批：PROJECT_PIPELINE §0.1 归档
+
+> 迁移原因：§0.1 只写「现在」，w20 训练 / 3-seed / 口径修正的过程正文按 §〇 读法迁入本文件。
+> 结论摘要仍在 `PROJECT_PIPELINE §0.1`，证据在 `DIAGNOSTICS_2026-11.md §19.95/§19.95.1/§19.96`
+> 与 `docs/reports/paper_iccar2027/CLAIM_EVIDENCE.md`。
+
+### 0.1 在跑（同一时刻最多 1 条）
+
+| 项 | 值 |
+|---|---|---|
+| 任务 | 本地 `w7edab20_20261128` 20 集训练已完成（2026-11-29 14:23，best ep15）；23 集评估链已结束（2026-11-30 00:07:43，DONE），读数见 `DIAGNOSTICS §19.95`；ADR-100 验证项 ep15 留出段 5 集已完成（2026-11-30 13:14:39，DONE），读数见 `DIAGNOSTICS §19.95.1`；**3-seed 稳健性（seed 1–2，seed0 已有）**：首启 2026-11-30 17:03 被计划任务终止（0x8007042B，无 ckpt；`w20_s1_20261130/ABORTED_BY_INTERRUPTION.txt` 已留痕）；修复 StopOnIdleEnd/电池设置后 retry `w20_seeds12b_20261130` 于 18:54 启动（`outputs/logs/w20_seeds12b_20261130.log`，ETA ~11.5 h）；已注册 watchdog `w20_seeds12b_watchdog_20261201`（2026-12-01 01:00 起每 30 min × 24 h：训练在跑则跳过，进程死则从最新 ckpt 续训，完成则 DONE），无需手动触发。同一 w20 配置、只换 seed、从头训，各 2.52M env-steps/20 updates；训练后 fixed-60 评估（stop line peak>1500 或 band<0.90），无云 closer，无云费。**口径修正（2026-12-01）**：训练脚本按训练 reward 存 "best"，seed0 恰好 = ep15，但 s1b 的 best 落在 ep3、s2b 落在 ep5（BC 热启动期 reward 峰值）⇒ 三个种子的 "best" 不是同一训练阶段，不能进同一张种子表；论文口径是固定 iteration 15（seed0 已按 ep5/ep15/ep20 比较后选定，不做事后逐种子挑选）。故注册 `w20_ep15eval_20261201`（2026-12-01 09:55 ONCE：先等训练/评估退出、禁用 30 min watchdog，再把 best 口径 JSON 改名 `*_epbest.json` 留档，最后对 s1b/s2b 各评估 ep15，suffix `_w20_s<b>_ep15_fixed`，汇总由 `scripts/probes/summarize_w20_seeds.py` 完成、含 checkpoint 必须是 ep15 的校验）。**训练已完成**：s1b 02:26、s2b 08:42（均 rc=0，各 20/20）；best 口径评估峰值 s1b 1387.4 kN（ep3）/ s2b 1255.6 kN（ep5），JSON 已改名 `*_epbest.json` 留档、不作论文读数。ep15 统一口径读数（fixed-60）：seed0 25.74 m / 1 253.3 kN、s1b 24.35 m / 1 369.6 kN、s2b 25.20 m / 1 366.4 kN ⇒ gap 25.10 ± 0.70 m、peak 1 329.8 ± 66.3 kN、H2 0.0273 ± 0.0005（±2% 带 57.7 ± 1.3%），band 全 1.0、零穿透、三 seed 全过门；论文 main.tex 已按此更新（含 3 行种子表 `tab:trainseed`）。往期投次与归因的完整正文已迁至 `docs/logs/progress/PROGRESS_2026-11.md`（append-only）；结论见 ADR-085~100 / `DIAGNOSTICS_2026-11.md` §19.73–19.95。 |
+| 下一步 | **① P2 已定（ADR-100）**：H3 保留为小劣化结论——安全后果量保持、列距劣化约 13%（旧 ckpt 67%），不主张泛化保持。**② 列距 ±5% 已定（ADR-100）**：不作主 claim 过门项，仅作 H3 的 Hu2026 稳态对照。**③ peak 只作安全约束 ≤1500 kN，不再是目标/卖点（ADR-099；1180 已退役）**；w20 采用 ep15、弃 ep20，不再开 peak 窗口（§19.95）。**④ ep15 留出段复跑已完成（§19.95.1）：gap +13.3%、peak +1.8%、band 1.0、零穿透；H3 改为「小劣化/可接受代价」；下一步写主表/H3**。claim 靶子按 **ADR-096**（只对 Tube MPC + 安全门）。**净空轴消融不做**：eval 下初始间距恒为 `d_eff`，且"人为间距偏移"已于 2026-08-20 按场景错误移除（§19.93.8 末段），不再列入下一步。 |
+
+## 2026-12-01～12-03 迁移批：HANDOFF_20261202 迁入（append-only）
+
+> 来源：根目录 `HANDOFF_20261202.md`（临时交接，迁完即删）。结论分流：计划 → PIPELINE §0.1；判决 → `DIAGNOSTICS §19.97`；命名 → ADR-101；审查 → `CLAIM_EVIDENCE.md` Audit additions + `CROSS_AGENT_REVIEW.md §九`。
+
+### 12-01 cross-agent 三层审查（结论）
+
+- 三层：raw API `qwen3.8-flash` 盲评（只给数字、实验清单、claim 原句）；工具代理同族 `general`（只读 `outputs/`，禁读论文/ADR）；工具代理 `qwen3.8-flash`（同禁令）。
+- 真 bug：`simulator_model()` 的 `cyclic_degrade` 默认值为 False，已修（`src/metadata.py`，19 项测试通过）；**旧归档 metadata 仍写 False，实际物理为 True**（构造对比核实）。不得信归档 metadata 的该字段。
+- 误报：两个 band 混为一个（"57% < 90% 门槛"）；MPC plant 不同（实为 metadata 字段错）。
+- 落地：流程 `CROSS_AGENT_REVIEW.md`；记录 `CLAIM_EVIDENCE.md` Audit additions（两个 subagent session id 可 resume）。
+
+### 12-02 L3 三组配方 pilot（判决）
+
+- V1 27.27 m / 1 318.2 kN；V2 25.08 m / 1 302.6 kN；V3 24.83 m / 1 470.2 kN（ep12 fixed-60，各 12 集）；BC 23.84 / 执行器 24.54 均优。判据（gap < 23.84 且 peak ≤ 1500）全部不满足 ⇒ 按 §0.8.5 预注册规则转 A。详见 `DIAGNOSTICS §19.97`。
+- 论文 `main.tex` 6 页，32 refs，编译通过；已做修正：3 种子表、消融口径、13.3% 基数、指标定义、MPC 1 s/步说明、字体。
+- **未做（阻断 P3）**：内部消融表未进正文；归因句（`main.tex` 约第 228、231 行）仍写"MARL 改善编队"，与数据冲突；C8/C9/C10 为 FAIL。`check_claims.py` 当前 `BLOCKED: C8, C9, C10`（退出码 1）。
+
+### 12-02 命名争议（未决）
+
+- 12-02 已把全稿 "residual" 改为 MARL（23 处）+ ADR-101 + `RESEARCH_POSITIONING §1.2` 术语块。
+- owner 随后说"我不是让你改名，不要改动论文"。是否保留改名、或只回退命名部分，**待 owner 确认**（见 PIPELINE §0.1）。
+
+### 资源
+
+- 云费 0 元，余额 71.55 元；未开任何实例。
+- 同机串行：L3 串行跑完；若并行需 owner 豁免。
+- 本地 200 集单 seed（B 方案）估算：本地约 60 h / 0 元；云端约 86 元（余额不足），须先改奖励权重再跑，判据 ep150–200 gap < 23.84。
