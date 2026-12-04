@@ -12,8 +12,9 @@ baseline, or on any claim marked `FAIL`.
 Milestone cross-agent reviews follow `docs/rules/CROSS_AGENT_REVIEW.md` (three roles,
 pre-registered questions, every finding traceable to a file or a number).
 
-**Status: BLOCKED (2026-12-01).** C8/C9 fail: the learned residual does not improve
-formation over the executor that initialises it.
+**Status: PASS (2026-12-04).** C8/C9/C10 are withdrawn as positive claims and are
+reported as negative results/limitations; C16 records the five-seed negative result and
+C17 the pure-MARL feasibility finding.
 
 ## Claims
 
@@ -26,11 +27,13 @@ formation over the executor that initialises it.
 | C5 | Five initial speeds: gap 30.14 m | 30.14 m | executor 30.21 m | PASS (neutral, reported as robustness only) |
 | C6 | Five training seeds: 25.17 ± 0.53 m (0/5 below BC) | 25.17 m | BC 23.84 m | PASS as seed-spread claim; see C8 |
 | C7 | Holdout gap +13.3% (V-C) | 34.16 m | — (descriptive) | PASS |
-| C8 | Learned residual improves formation over its initialisation | 25.74 m | BC 23.84 m, executor 24.54 m | **FAIL** |
-| C9 | Gain attributable to "residual action space" (VI) | — | executor-only ablation | **FAIL** |
-| C10 | Training converged in 20 iterations (implied by "trained policy") | reward CV 0.50/0.49/0.59 | not claimed explicitly; evidence says no | **FAIL (must be stated as a limitation)** |
+| C8 | Learned modulation improves formation over its initialisation | 25.74 m | BC 23.84 m, executor 24.54 m | **WITHDRAWN** — reported as negative result (C16) |
+| C9 | Gain attributable to "residual action space" (VI) | — | executor-only ablation | **WITHDRAWN** — no gain observed (C16) |
+| C10 | Training converged in 20 iterations (implied by "trained policy") | reward CV 0.50/0.49/0.59 | not claimed explicitly | **WITHDRAWN** — reported as a 20-update limitation |
+| C16 | Five-seed negative result: 25.17 ± 0.53 m, 0/5 below BC 23.84 m | 25.17 m | BC 23.84 m | PASS (negative result reported) |
+| C17 | Pure-MARL direct arm: third train final head 44 856 m (leader 49 601 m; 4.7 km behind) | 44 856 m | — (feasibility probe) | PASS (descriptive) |
 
-### C8 evidence (fixed-60, seed 0, same checkpoint family)
+### C8 evidence (withdrawn positive claim; fixed-60, seed 0, same checkpoint family)
 
 | Variant | Gap (m) | Peak (kN) | viol |
 |---|---:|---:|---:|
@@ -44,7 +47,7 @@ Reading: the 103 → 25 m improvement is produced by the deterministic executor 
 safety layer. The residual moves the gap by −8% (fixed) to 0% (five speeds) and the peak
 by −3% (fixed) to +2% (five speeds); the direction is protocol-dependent.
 
-### C8 five-seed confirmation (2026-12-04)
+### C16 five-seed negative result (C8 withdrawn, 2026-12-04)
 
 Fixed-60 ep15 evaluations, seeds 0–4, all under the pinned eval script:
 
@@ -63,7 +66,7 @@ Scoped conclusion: no ≥1.0 m gap improvement over the BC initialization at thi
 surface and 20-update budget. Source: `outputs/results/decompose/adr103_5seed_summary.json`;
 manifest: `outputs/logs/adr103/manifest_a_only.json`.
 
-### C10 evidence (training history, three seeds)
+### C10 evidence (withdrawn claim; training history, three seeds)
 
 - Reward coefficient of variation 0.50 / 0.49 / 0.59; gap last-5 mean is 4.2 / 6.0 / 4.7 m
   *worse* than the first-5 mean; seed 0 and seed 1 exceed 1 500 kN in training rollouts.
@@ -112,23 +115,16 @@ manifest: `outputs/logs/adr103/manifest_a_only.json`.
     {"id": "C7", "comparative": false, "value": 34.16, "tol": 0.02,
      "source_glob": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_rand_w20ep15_holdout_ep*.json",
      "path": ["results", "*", "gap_err_mean_abs_m"], "agg": "mean", "verdict": "PASS"},
-    {"id": "C8", "comparative": true, "value": 25.74, "tol": 0.01,
-     "source": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
-     "path": ["results", "*", "gap_err_mean_abs_m"],
+    {"id": "C16", "comparative": true, "value": 25.17, "tol": 0.02,
+     "source": "outputs/results/decompose/adr103_5seed_summary.json",
+     "path": ["mu_gap_m"],
      "baseline": {"value": 23.84, "tol": 0.02,
        "source": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20_bc_fixed.json",
        "path": ["results", "*", "gap_err_mean_abs_m"]},
-     "verdict": "FAIL"},
-    {"id": "C9", "comparative": true, "value": 24.54, "tol": 0.02,
-     "source": "outputs/results/decompose/eval_decompose_decompose_m0_ms31500_w20_m0_fixed.json",
-     "path": ["results", "*", "gap_err_mean_abs_m"],
-     "baseline": {"value": 25.74, "tol": 0.01,
-       "source": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
-       "path": ["results", "*", "gap_err_mean_abs_m"]},
-     "verdict": "FAIL"},
-    {"id": "C10", "comparative": false, "value": 0.5, "tol": 0.11,
-     "source": "outputs/results/formation_10kt_1plus108/w7edab20_20261128/train_history_dec_ad2_cp_seed0.csv",
-     "path": ["csv", "reward", "cv"], "verdict": "FAIL"}
+     "verdict": "PASS"},
+    {"id": "C17", "comparative": false, "value": 44856.374, "tol": 0.1,
+     "source": "outputs/logs/adr103/probe_direct_ed_ab_formation.json",
+     "path": ["final_heads_m", 2], "verdict": "PASS"}
   ]
 }
 ```
