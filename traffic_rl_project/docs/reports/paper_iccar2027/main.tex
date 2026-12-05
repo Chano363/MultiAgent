@@ -128,7 +128,7 @@ The policy is trained from scratch. A behaviour-cloning warm start of one episod
 \begin{figure}[t]
 \centering
 \includegraphics[width=\columnwidth]{training_curve.pdf}
-\caption{Training history of seed 0 over 20 iterations. Top: mean reward; bottom: mean gap error. The dashed line marks the selected checkpoint (episode 15). Training-rollout metrics are noisy; the deterministic evaluation is reported in Tables~\ref{tab:main}--\ref{tab:perseed}.}
+\caption{Training history of seed 0 over 20 iterations. Top: mean reward; bottom: mean gap error. The dashed line marks the selected checkpoint (episode 15). Training-rollout metrics are noisy; the deterministic evaluation is reported in Tables~\ref{tab:main} and~\ref{tab:trainseed}.}
 \label{fig:training}
 \end{figure}
 
@@ -188,7 +188,9 @@ Mean $\pm$ SD & 25.17 $\pm$ 0.53 & 1\,315.4 $\pm$ 50.8 & 1.00 & 0 \\
 \end{table}
 
 \subsection{Holdout Evaluation}
-Table~\ref{tab:holdout} reports the zero-fine-tuning holdout results; the holdout chainage K149--K199 is disjoint from the training profile. The mean gap error increases from 30.14 m to 34.16 m (+13.3\%), while the relative speed error decreases from 0.0319 to 0.0303 ($-5\%$) and the $\pm2\%$ band increases from 54.5\% to 59.4\%. The aggregate hides a +47.9\% increase for initial speed 2 (25.7 to 38.0 m) and +40.1\% for speed 3 (25.7 to 36.0 m), while two cases improve; the per-case table is reported. The safety gate remains satisfied; the worst observed holdout peak is 1\,402.2 kN. The old checkpoint, which was used in an earlier study, gave a gap of 57.93 m (+67.4\%); that number is checkpoint-specific and is not representative of the current model, and the +67.4\% is relative to its own training gap of 34.58 m, not to the current 30.14 m. We report the 13.3\% increase as a small degradation and a limitation, not as a generalization guarantee.
+Table~\ref{tab:holdout} reports the zero-fine-tuning holdout results; the holdout chainage K149--K199 is disjoint from the training profile. The mean gap error increases from 30.14 m to 34.16 m (+13.3\%), while the relative speed error decreases from 0.0319 to 0.0303 ($-5\%$) and the $\pm2\%$ band increases from 54.5\% to 59.4\%. The aggregate hides a +47.9\% increase for initial speed 2 (25.7 to 38.0 m) and +40.1\% for speed 3 (25.7 to 36.0 m), while two cases improve; the per-case values are in the run archive. The safety gate remains satisfied; the worst observed holdout peak is 1\,402.2 kN. The old checkpoint, which was used in an earlier study, gave a gap of 57.93 m (+67.4\%); that number is checkpoint-specific and is not representative of the current model, and the +67.4\% is relative to its own training gap of 34.58 m, not to the current 30.14 m. We report the 13.3\% increase as a small degradation and a limitation, not as a generalization guarantee.
+
+Across five training seeds and five initial speeds (25 deterministic runs), the learned arm averages 32.36 $\pm$ 7.49 m (peak 1\,326.4 kN) versus 30.70 m for the BC initialization and 30.21 m for the rule-only M0. The paired difference against BC is +1.66 $\pm$ 5.34 m ($t\approx1.55$), i.e., no significant five-speed difference. The fixed-60 5/5 degradation is therefore protocol-specific; the five-speed set is a robustness check, not a second confirmation.
 
 \begin{table}[t]
 \centering
@@ -209,32 +211,13 @@ Penetration & 0 & 0 & 0 \\
 \end{tabular}
 \end{table}
 
-\begin{table}[t]
-\centering
-\caption{Per-initial-speed gap error (m) and peak coupler force (kN) for the proposed method (five random initial speeds, fixed training seed).}
-\label{tab:perseed}
-\footnotesize
-\setlength{\tabcolsep}{3pt}
-\begin{tabular}{@{}lcccc@{}}
-\toprule
-Init. & Train gap & Holdout gap & Train peak & Holdout peak \\
-\midrule
-0 & 36.5 & 37.4 & 1\,313.3 & 1\,392.9 \\
-1 & 34.1 & 33.7 & 1\,272.4 & 1\,328.5 \\
-2 & 25.7 & 38.0 & 1\,403.0 & 1\,298.4 \\
-3 & 25.7 & 36.0 & 1\,280.7 & 1\,402.2 \\
-4 & 28.7 & 25.7 & 1\,341.7 & 1\,308.1 \\
-\bottomrule
-\end{tabular}
-\end{table}
-
 \subsection{Discussion of the Results}
 The comparison indicates that the closed-loop system reduces both formation metrics relative to Tube MPC under identical physics. The gap improvement over the MPC reference is consistent with the rule-based low-level controller; the safety layer is not separately ablated. The learned modulation is worse than its behaviour-cloning initialization in all five seeds (mean +1.33 m, SD 0.53; one-sample $t\approx5.6$ against zero), a consistent degradation, not an equivalence. The five-speed and holdout rows show parity or small changes rather than a consistent gain; the holdout is a single-policy descriptive result. The safety gate is satisfied. We report a consistent degradation for the learned component at this reward surface and 20-update budget, not a claim that MARL cannot work. A pure-MARL control without the rule-based amplitude was not trained; a formation-aware heuristic probe left the followers 2.0/4.7 km behind (final head-position offsets from the leader; the corresponding gap errors are 369.5/1\,298.6 m). This is a feasibility finding, not a comparison, and it does not establish that the rule layer is necessary.
 
 \section{Discussion and Limitations}
 The results show a positive system-level comparison relative to Tube MPC and a negative learning result. The closed-loop system keeps the safety gate and reduces gap error and relative speed error, but the learned modulation does not improve on its behaviour-cloning initialization at the tested budget; the five-seed mean is 1.33 m worse than the initialization, and no seed improves. This is a negative result for the learning contribution at this reward surface and 20-update budget, not a claim that MARL cannot work.
 
-Several limitations remain. First, the main fixed-60 result is a single deterministic episode per policy ($n=1$), so it is a protocol-specific comparison, not a statistical superiority test; the five-speed and holdout sets are descriptive. Second, episode 15 was selected on seed 0 and applied to all seeds; seed 0 is the protocol anchor, not an independent confirmation, and the five-seed table is a fixed-iteration check. Third, the MPC row is a reference configuration: it has no coupler model, ATP, or safety layer, integrates at 1 s, and was not tuned in a sweep; a like-for-like MPC comparison is not reported. Fourth, the safety layer is not ablated; the seed-0 run records 16\,052 safety events, but the gap improvement cannot be decomposed into rule, safety, and learning components. Fifth, the gap metric is the time mean of the absolute mean over pairs, so opposite-signed pair errors can cancel; per-pair decomposition is not reported. Sixth, 20 updates are a short budget; the learning rate and step count were not swept, and no plateau is demonstrated. Seventh, the pure-MARL control was not trained; its infeasibility is a probe-based finding and budget and action space are confounded. Eighth, the holdout uses one policy and one additional profile; the worst initial condition rises 47.9\%. Ninth, the low-level parameters and reward weights are calibrated for this profile; the physical model is a single multi-body MT-2 model; the charging-readiness observation was not ablated; and ``deterministic'' means reproducible on one machine, not across machines. Peak coupler force is reported only as a safety constraint; no comparative claim is made.
+Several limitations remain. First, the main fixed-60 result is a single deterministic episode per policy ($n=1$), so it is a protocol-specific comparison, not a statistical superiority test; the five-speed and holdout sets are descriptive. Second, episode 15 was selected on seed 0 and applied to all seeds; seed 0 is the protocol anchor, not an independent confirmation, and the five-seed table is a fixed-iteration check. The negative result is scoped to the fixed-60 protocol and the 20-update budget; the 5-seed $\times$ 5-speed set is not significantly different from BC (+1.66 $\pm$ 5.34 m, $t\approx1.55$). Third, the MPC row is a reference configuration: it has no coupler model, ATP, or safety layer, integrates at 1 s, and was not tuned in a sweep; a like-for-like MPC comparison is not reported. Fourth, the safety layer is not ablated; the seed-0 run records 16\,052 safety events, but the gap improvement cannot be decomposed into rule, safety, and learning components. Fifth, the gap metric is the time mean of the absolute mean over pairs, so opposite-signed pair errors can cancel; per-pair decomposition is not reported. Sixth, 20 updates are a short budget; the learning rate and step count were not swept, and no plateau is demonstrated. Seventh, the pure-MARL control was not trained; its infeasibility is a probe-based finding and budget and action space are confounded. Eighth, the holdout uses one policy and one additional profile; the worst initial condition rises 47.9\%. Ninth, the low-level parameters and reward weights are calibrated for this profile; the physical model is a single multi-body MT-2 model; the charging-readiness observation was not ablated; and ``deterministic'' means reproducible on one machine, not across machines. Peak coupler force is reported only as a safety constraint; no comparative claim is made.
 
 \section{Conclusion}
 This paper presented a system-level evaluation of a formation-aware MARL controller for a three-train heavy-haul platoon on a long steep downhill. The controller combines a two-dimensional ED/AB modulation policy with a deterministic rule-based low-level controller and a safety layer. Under a fixed-60 deterministic protocol, the closed-loop system reduces the mean gap error from 103.11 m (full-route dynamic mean of the MPC reference) to 25.74 m (seed 0; five-seed mean 25.17 $\pm$ 0.53 m) and the relative speed error from 0.0686 to 0.0275, while satisfying the safety gate. The learned modulation is worse than its behaviour-cloning initialization in all five seeds (mean +1.33 m, SD 0.53), a consistent degradation; the pre-registered $\geq$1 m gain is not met. A pure-MARL control without the rule-based amplitude was not trained; a heuristic probe could not maintain formation. We report the system-level comparison and these negative/feasibility results honestly. Future work will extend the budget and reward design, add traction authority, run a like-for-like MPC comparison and component ablations, and evaluate more profiles and seeds.

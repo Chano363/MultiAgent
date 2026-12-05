@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# ADR-105: 5 seeds x 5 initial speeds (eval_seed 0-4), reuse ep15 checkpoints.
+set -u
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate traffic_rl
+cd /mnt/d/Code/MultiAgent/traffic_rl_project || exit 90
+mkdir -p outputs/logs/adr103
+
+run_rl () {
+  local seed="$1" ckpt="$2"
+  for es in 0 1 2 3 4; do
+    python src/evaluation/evaluate_decompose.py \
+      --mode decompose_m1 --checkpoint "$ckpt" \
+      --experiment configs/experiments/formation_ed_ab_3train_1plus108_w7edab20.yaml \
+      --max_steps 31500 --n_seed 1 --random_init_speed --eval_seed "$es" \
+      --out_suffix "_w20_5x5_rl_s${seed}_e${es}" \
+      > "outputs/logs/adr103/5x5_rl_s${seed}_e${es}.log" 2>&1
+    echo $? > "outputs/logs/adr103/5x5_rl_s${seed}_e${es}.exit_code"
+  done
+}
+
+run_bc () {
+  for es in 0 1 2 3 4; do
+    python src/evaluation/evaluate_decompose.py \
+      --mode decompose_m1 \
+      --checkpoint outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/bc_warmstart.pt \
+      --experiment configs/experiments/formation_ed_ab_3train_1plus108_w7edab20.yaml \
+      --max_steps 31500 --n_seed 1 --random_init_speed --eval_seed "$es" \
+      --out_suffix "_w20_5x5_bc_e${es}" \
+      > "outputs/logs/adr103/5x5_bc_e${es}.log" 2>&1
+    echo $? > "outputs/logs/adr103/5x5_bc_e${es}.exit_code"
+  done
+}
+
+run_m0 () {
+  for es in 0 1 2 3 4; do
+    python src/evaluation/evaluate_decompose.py \
+      --mode decompose_m0 \
+      --experiment configs/experiments/formation_ed_ab_3train_1plus108_w7edab20.yaml \
+      --max_steps 31500 --n_seed 1 --random_init_speed --eval_seed "$es" \
+      --out_suffix "_w20_5x5_m0_e${es}" \
+      > "outputs/logs/adr103/5x5_m0_e${es}.log" 2>&1
+    echo $? > "outputs/logs/adr103/5x5_m0_e${es}.exit_code"
+  done
+}
+
+run_rl 1 outputs/checkpoints/formation_10kt_1plus108/w20_s1b_20261130/mappo_fleet_ep15_dec_ad2_cp_seed1.pt
+run_rl 2 outputs/checkpoints/formation_10kt_1plus108/w20_s2b_20261130/mappo_fleet_ep15_dec_ad2_cp_seed2.pt
+run_rl 3 outputs/checkpoints/formation_10kt_1plus108/w20_5seed_20261204/s3/mappo_fleet_ep15_dec_ad2_cp_seed3.pt
+run_rl 4 outputs/checkpoints/formation_10kt_1plus108/w20_5seed_20261204/s4/mappo_fleet_ep15_dec_ad2_cp_seed4.pt
+run_bc
+run_m0
+
+touch outputs/logs/adr103/5x5.done

@@ -41,6 +41,11 @@ C17 the pure-MARL feasibility finding.
 | C24 | MPC fixed-reference gap 140.1 m | 140.07 m | — (window) | PASS |
 | C25 | Five-seed peak mean 1 315.4 kN | 1 315.35 kN | — | PASS |
 | C26 | Five-seed peak SD 50.8 kN | 50.86 kN | — | PASS |
+| C27 | 5-seed × 5-speed overall gap 32.36 m | 32.36 m | — | PASS |
+| C28 | BC 5-speed mean gap 30.70 m | 30.70 m | — | PASS |
+| C29 | M0 5-speed mean gap 30.21 m | 30.21 m | — | PASS |
+| C30 | Learned − BC paired difference at five speeds +1.66 m | 1.66 m | — | PASS |
+| C31 | Paired t at five speeds 1.55 (not significant) | 1.55 | — | PASS |
 
 ### C8 evidence (withdrawn positive claim; fixed-60, seed 0, same checkpoint family)
 
@@ -159,7 +164,22 @@ manifest: `outputs/logs/adr103/manifest_a_only.json`.
      "path": ["mean_peak_kN"], "verdict": "PASS"},
     {"id": "C26", "comparative": false, "value": 50.86, "tol": 0.2,
      "source": "outputs/results/decompose/adr103_5seed_summary.json",
-     "path": ["sd_peak_kN"], "verdict": "PASS"}
+     "path": ["sd_peak_kN"], "verdict": "PASS"},
+    {"id": "C27", "comparative": false, "value": 32.36, "tol": 0.02,
+     "source": "outputs/results/decompose/w20_5x5_summary.json",
+     "path": ["overall_gap_mean"], "verdict": "PASS"},
+    {"id": "C28", "comparative": false, "value": 30.70, "tol": 0.02,
+     "source": "outputs/results/decompose/w20_5x5_summary.json",
+     "path": ["bc_5speed_mean"], "verdict": "PASS"},
+    {"id": "C29", "comparative": false, "value": 30.21, "tol": 0.02,
+     "source": "outputs/results/decompose/w20_5x5_summary.json",
+     "path": ["m0_5speed_mean"], "verdict": "PASS"},
+    {"id": "C30", "comparative": false, "value": 1.66, "tol": 0.02,
+     "source": "outputs/results/decompose/w20_5x5_summary.json",
+     "path": ["bc_paired_diff_mean"], "verdict": "PASS"},
+    {"id": "C31", "comparative": false, "value": 1.55, "tol": 0.02,
+     "source": "outputs/results/decompose/w20_5x5_summary.json",
+     "path": ["bc_paired_t"], "verdict": "PASS"}
   ]
 }
 ```

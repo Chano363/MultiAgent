@@ -48,3 +48,10 @@
 - **论文改写**：中英文稿改为"系统级评估 + 负结果"，6 页；C8/C9/C10 撤回，C16–C26 新增；`check_claims.py` 18/18、`check_all.sh` GATE OK。commits `9d41db7`（初版改写）、`60b7b40`（按 cross-agent 裁决修正）。
 - **P4 cross-agent**：Replicator 17/17 数字 MATCH；Methodologist/Adversary 确认 MPC 不对称、n=1、seed0 选点、无组件消融、峰值聚合、5/5 退化、穿透定义、holdout 最坏初速、B 臂两个量等；已改文字并在局限写明需新实验项（多集、MPC 同条件、消融、更大预算、逐 seed 留出段）。
 - **云费 0**；未开实例。
+
+## 2026-12-05 ADR-105 5×5 多集评估
+
+- 30 集（seed 0–4 × eval_seed 0–4 + BC 5 + M0 5），all exit 0，约 8 h 本地，0 元。
+- per-seed 均值：30.14 / 30.75 / 30.95 / 38.46 / 31.50 m；overall 32.36 ± 7.49 m，peak 1 326.4 kN；安全门全过。
+- BC 30.70 m，M0 30.21 m；learned−BC 配对 +1.66 ± 5.34 m，t=1.55 ⇒ 五初速不显著；fixed-60 的 5/5 退化是协议特定。
+- 论文补五 seed×五初速句、移除逐初速表以保 6 页；台账 C27–C31；`check_claims.py` 23/23、`check_all.sh` GATE OK。
