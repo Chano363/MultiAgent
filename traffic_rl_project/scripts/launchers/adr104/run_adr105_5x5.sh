@@ -6,6 +6,16 @@ conda activate traffic_rl
 cd /mnt/d/Code/MultiAgent/traffic_rl_project || exit 90
 mkdir -p outputs/logs/adr103
 
+# Re-entry guard: a completed run must not run again if the once-task fires late.
+if [ -f outputs/logs/adr103/5x5.done ]; then
+  exit 0
+fi
+LOCK=outputs/logs/adr103/5x5.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+  exit 0
+fi
+trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+
 run_rl () {
   local seed="$1" ckpt="$2"
   for es in 0 1 2 3 4; do
@@ -52,3 +62,6 @@ run_bc
 run_m0
 
 touch outputs/logs/adr103/5x5.done
+if [ -x /mnt/c/Windows/System32/schtasks.exe ]; then
+  /mnt/c/Windows/System32/schtasks.exe /Delete /TN MultiAgent_ADR105_5x5 /F >/dev/null 2>&1 || true
+fi

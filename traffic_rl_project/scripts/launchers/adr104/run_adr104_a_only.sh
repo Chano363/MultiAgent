@@ -7,6 +7,16 @@ cd /mnt/d/Code/MultiAgent/traffic_rl_project || exit 90
 ROOT=outputs/checkpoints/formation_10kt_1plus108/w20_5seed_20261204
 mkdir -p "$ROOT" outputs/logs/adr103
 
+# Re-entry guard: a completed campaign must not run again if the once-task fires late.
+if [ -f outputs/logs/adr103/a_only.done ]; then
+  exit 0
+fi
+LOCK=outputs/logs/adr103/a_only.lock
+if ! mkdir "$LOCK" 2>/dev/null; then
+  exit 0
+fi
+trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+
 run_one () {
   local seed="$1"
   local dir="$ROOT/s${seed}"
@@ -38,3 +48,6 @@ run_one () {
 run_one 3
 run_one 4
 touch outputs/logs/adr103/a_only.done
+if [ -x /mnt/c/Windows/System32/schtasks.exe ]; then
+  /mnt/c/Windows/System32/schtasks.exe /Delete /TN MultiAgent_ADR104_a_only /F >/dev/null 2>&1 || true
+fi
