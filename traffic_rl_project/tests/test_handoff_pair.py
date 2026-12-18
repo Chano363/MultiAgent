@@ -111,6 +111,7 @@ def test_handoff_ps1_vbs_guards():
     ps1 = (root / 'scripts/local/handoff_pair.ps1').read_text(encoding='ascii')
     vbs = (root / 'scripts/local/handoff_pair.vbs').read_text(encoding='ascii')
     for needle in ('handoff_traction_s2_', "-Execute 'wscript.exe'", 'hidden_task.vbs',
-                   'Owner window approval required', '12h local time cap'):
+                   'Owner window approval required', '12h local time cap',
+                   'if (Get-ScheduledTask -TaskName $autoresume -ErrorAction SilentlyContinue) {'):
         assert needle in ps1
     assert 'handoff_pair.py run' in vbs and 'handoff_traction_s2_' in vbs

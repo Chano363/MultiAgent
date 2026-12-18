@@ -117,9 +117,14 @@ if ($Mode -eq 'resume') {
     if (!$fresh) { throw 'Local closer heartbeat failed after resume registration' }
     $action = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument "`"$PSScriptRoot\handoff_pair.vbs`" $Tag resume"
     Register-ScheduledTask -TaskName $task -Settings $settings -Principal $user -Action $action | Out-Null
-    $resumeAction = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $resumeActionArg
-    $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-    Register-ScheduledTask -TaskName $autoresume -Settings $settings -Action $resumeAction -Trigger $logonTrigger -Principal $user | Out-Null
+    if (Get-ScheduledTask -TaskName $autoresume -ErrorAction SilentlyContinue) {
+        # The login-triggered autoresume task may be the process invoking this
+        # resume; keep its existing definition instead of re-registering itself.
+    } else {
+        $resumeAction = New-ScheduledTaskAction -Execute 'wscript.exe' -Argument $resumeActionArg
+        $logonTrigger = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+        Register-ScheduledTask -TaskName $autoresume -Settings $settings -Action $resumeAction -Trigger $logonTrigger -Principal $user | Out-Null
+    }
     Start-ScheduledTask -TaskName $task
     exit 0
 }
