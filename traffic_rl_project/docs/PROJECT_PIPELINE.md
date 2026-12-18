@@ -20,9 +20,9 @@ owner: Owner + Agent
 | 项 | 值 |
 |---|---|
 | 任务 | **规则层职责重构：先审计并设计编队控制权向 MARL 的移交**（2026-12-18 owner 确认计划）。当前仅用本地代码与归档，无在跑训练、无云费用。 |
-| 状态 | P3.4 已完成（ADR-128）。离线控制权审计完成；首项跟随列追距牵引移交机制、BC 标签与 G3 机制探针已按 ADR-129 落地（机制测试 89 项通过；探针四检查全 true）。owner 2026-12-18 明确“全部授权”，批准 ADR-129 预注册配对、本地窗口与预算；preflight tag `handoff_traction_s2_20261218_100404` 通过（H0/H1、inputs 225 项），准备启动 pilot。5×120 长训和投稿仍暂停，无云资源。 |
-| 下一步 | 启动并监控 ADR-129 单因素 pilot（H0 原架构 vs H1 追随牵引移交，仅 `follower_traction_handoff` 单因素，seed2 20 更新×4 环境×≤31500 步，BC+ep5/10/15/20 fixed-60，12 h 墙钟、本地 CPU 费用 0）；终态后按 §0.2/ADR-129 验收分流。后续再按 §0.2 逐项移交速度带、领航迁就与制动决策权。 |
-| 归档 | `outputs/checkpoints/formation_10kt_1plus108/p3_ab_prior_s2_20261217_215302/`：`summary.json`、`verification.json`、两臂 `eval/` 下的 `ed_audit_*.npz` 与 `trajectory.npz`。P3.4 仅使用第五窗口；前四次中断记录及历次配对见 `logs/progress/PROGRESS_2026-12.md` 12 月 15–18 日条目、ADR-117–128。 |
+| 状态 | P3.4 已完成（ADR-128）。ADR-129 首项跟随列追距牵引移交机制/BC 标签/G3 探针通过；pilot `handoff_traction_s2_20261218_100404` 于 2026-12-18 16:33:46 **FINISHED**（ADR-130）：两臂 exit_code=0、`verification.json` ok=true，全部确定性评估点安全三线/完程通过（peak≤1500 kN、band=1.0、rear=0、gap_min≥109.3 m）；4 配对集 judge `FAIL_MULTI`（中位列距 −6.1% H1 优、可区分 3/4，但逐集绝对判据仅 1/4，被 viol cap 19384 与 ep15 峰值 1410.6 vs 1252.7 拦住）；H1 接口生效（实际牵引占比维持约 BC 的 11.7%–12.7%/22.3%–23.4%，H0 部分点骤降）。单种子不宣称收敛/稳定增益。 |
+| 下一步 | 按 ADR-130/§0.2 进入离线诊断：查 ep15 峰值/超限升高、ep20 缺失步数升高、H1 BC 列距 25.743 m 劣于 H0 BC 23.562 m 的来源与两对列距贡献；再评估是否提交独立种子复核/预注册（新窗口与预算需 owner 批复，不自动开新窗）。本轮计划任务已清理、半小时监控已暂停；后续窗口启动前修复 `handoff_pair.ps1 -Mode resume` 重注册 autoresume 的 `ResourceExists` 缺陷。后续再按 §0.2 逐项移交速度带、领航迁就与制动决策权；5×120 长训和投稿仍暂停。 |
+| 归档 | `outputs/checkpoints/formation_10kt_1plus108/handoff_traction_s2_20261218_100404/`：`summary.json`、`verification.json`、`H1_vs_H0.json`、`H0/H1/eval/`（含 `ed_audit_*.npz`、`trajectory.npz`）；P3.4 第五窗口 `outputs/checkpoints/formation_10kt_1plus108/p3_ab_prior_s2_20261217_215302/`；历次过程见 `logs/progress/PROGRESS_2026-12.md` 12 月 15–18 日条目、ADR-117–130。 |
 
 ### 0.2 执行顺序（规则层职责重构：先编队、后制动）
 
@@ -108,7 +108,7 @@ owner: Owner + Agent
 | **ADR-0xx（待编号）1500/1000 分档** | `RESEARCH_POSITIONING.md` 三处仍写「≤1000 kN 硬底线」，与 §0.5 冲突 | ⬜ 待 owner 批起草 |
 | **20kt 废止** | ① `DIAGNOSTICS_2026-11.md` §19.51.1「不可比」结论错（实为 10kt，`run_consist()` 硬编码兜底）② 修 `run_consist()` 默认值 ③ 更正写新节（append-only） | ⬜ 待 owner 批 |
 | **§1.6 H3 措辞** | 5 处「35 km 跨线」→「同线留出段 K149.17–199.10」（ADR-067 已终止 H3） | ⬜ 待 owner 批 |
-| **ADR-096 影响面收尾** | 论文正文重写时统一校一遍（草稿 `00_outline`/`06_experiments` 的 H1 与对照行已改）；`docs/杂项/*` 与 `ppt_talk/*` 为受保护/临时文档，只按台账 WARN 处理、不改 | 🔄 本条已改 SSOT（RESEARCH_POSITIONING / PIPELINE / REPRODUCIBILITY / VALIDATION_BASELINE / LITERATURE_FINDINGS / MPC KB）+ 诊断 §19.93.1/19.93.4 + `check_claim_ledger.py` 禁用措辞 4 条 |
+| **ADR-096 影响面收尾** | 论文正文重写时统一校一遍（草稿 `00_outline`/`06_experiments` 的 H1 与对照行已改）；`docs/reports/` 下迁入的临时汇报材料（项目介绍、文献讨论、答辩叙事、`ppt_talk/`）为受保护/临时文档，只按台账 WARN 处理、不改 | 🔄 本条已改 SSOT（RESEARCH_POSITIONING / PIPELINE / REPRODUCIBILITY / VALIDATION_BASELINE / LITERATURE_FINDINGS / MPC KB）+ 诊断 §19.93.1/19.93.4 + `check_claim_ledger.py` 禁用措辞 4 条 |
 | **ADR-0xx 映射修复（带符号 ED）** | 阶段 0.5 触发修复时立；含动作空间/裁剪规则/安全层/BC 目标 | ⬜ 待立 |
 | **ADR-0xx 牵引动作空间** | 阶段 2 开工前；含残差/直接两臂牵引、AB 映射 | ⬜ 待立 |
 | **ADR-114 同条件 MPC R2** | 阶段 3 开工前；含适配清单、调参预算、失败归因 | ⛔ 路线已停用（2026-12-17 ADR-122）：不再移植 Song2026 Tube MPC 作主表行；旧 R2 结果仅作历史/内部参考，改为自建标准 MPC（ADR-122） |
