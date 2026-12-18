@@ -2571,7 +2571,9 @@ ADR-077 第五轮同源探针后，三条判据的可达性：
 
 ## ADR-098 Standard MAPPO 基线：不做（2026-11-28，owner 授权研判后定案）
 
-- **状态**：**已定案：不做**。owner 2026-11-28 明确「Standard MAPPO 我之前是问你要不要做」，即授权由本 agent 研判；结论 = **不纳入实验矩阵**。
+> **⛔ 已废止（2026-12-17 ADR-122）**：恢复 Standard MAPPO 同环境对照，不再以 claim 为系统级为由排除。以下原文仅作历史留档；现行定义与执行按 ADR-122。
+
+- **状态**：**已定案：不做**（已被 2026-12-17 ADR-122 废止）。owner 2026-11-28 明确「Standard MAPPO 我之前是问你要不要做」，即授权由本 agent 研判；结论 = **不纳入实验矩阵**。
 - **⚠️ 2026-11-29 口径更新（ADR-099）**：本条「真缺口 = peak（5/5 集 >1180）」的表述随 1180 退役失效；结论「不做 Standard MAPPO」不变，理由以「claim 是系统级、不承载算法级增量」为准。
 - **理由（四条，按权重）**：
   1. **claim 是系统级的**：ADR-096 后 claim = 相对 **Tube MPC** 的编队指标收益 + 达标口径，**不主张"我方 MAPPO 构造优于标准 MAPPO"**这类算法级增量 ⇒ 该基线不承载任何 claim。
@@ -2695,3 +2697,306 @@ ADR-077 第五轮同源探针后，三条判据的可达性：
 - **成本**：A-s3/A-s4 各约 6–8 h，串行约 14–16 h；re-eval 3 × 约 15–20 min。
 - **完成判据**：训练 `run.log` 含"训练完成" + `train_history_*.csv` 行数 == 20 + `exit_code.txt == 0`；re-eval exit 0 且读数复现。
 - **相关**：ADR-042 / 088 / 097 / 101 / 102 / 103；`outputs/logs/adr103/manifest_probe_direct.json`；`CLAIM_EVIDENCE.md`。
+- **更正（2026-12-05，事实层，不改本轮决策）**：上述「动作空间结构性不可行」的前提**不成立**。2026-12-03 的编队探针使用的是 `get_action_direct_ed_ab` 把 ED 裁到 `[0,1]` 的版本（无牵引权限）。环境 `train_env.py:670-672` 本支持 `ed_frac<0` = 牵引且过安全层；放开映射后，同一编队启发式探针全程 49.6 km 最终列距误差 −1.4 / +97.8 m、零充风违例、峰值 1 374.9 kN（`outputs/logs/adr103/probe_traction.json`、`manifest_probe_traction.json`）。⇒「不能维持编队」是映射缺陷所致，不是动作空间的结构限制。B 臂本轮不跑的决策可仍由预算/优先级支撑，但**不得再引用「结构性不可行」作为理由**；探针 band_rate 0.29、为启发式，不得当性能基线。
+
+## ADR-110 阶段 1 预算曲线筛查终止（ep81/120，护栏触发，无正信号）- 2026-12-07
+
+- **状态**：✅ owner 2026-12-07 同意按预注册规则收口（“同意，做你的改动”）。
+- **触发**：阶段 1 云窗口（1 seed × 120 轮预算曲线筛查）2026-12-06 17:58 启动；2026-12-07 06:25:36 在 ep82 rollout 触发 `BREAK_LINE`（ep80 全程快评 peak 1 360.4 kN vs ep60 1 261.5 kN，上行 7.84% > 2% 容差）；`exit_code=143`（自停机），非崩溃、非 1 500 kN 破线。closer 06:26:37 停机并复核 `Status=Stopped / StoppedMode=StopCharging`，`CLOSEOUT_OK`。
+- **一手读数（本地 fixed-60，主口径）**：
+
+| ep | gap (m) | peak (kN) | band | rear_end | vs BC 23.841 |
+|---|---:|---:|---:|---:|---:|
+| 20 | 26.027 | 1 300.3 | 100% | 0 | +2.186 |
+| 40 | 26.135 | 1 361.8 | 100% | 0 | +2.294 |
+| 60 | 26.425 | 1 261.6 | 100% | 0 | +2.584 |
+| 80 | 27.725 | 1 315.0 | 100% | 0 | +3.884 |
+
+- **云端快评（护栏口径）**：25.23 → 24.65 → 24.74 → 27.93 m；ep80 与本地同向恶化（27.93 vs 27.73），早前“云端更好”的背离消失；四点 band 100%、rear_end 0。
+- **安全/稳定性**：所有评估点 band 100%、rear_end 0、peak < 1 500 ⇒ 安全门通过；失败点是 gap 与峰值上行，不是安全性。reward best ep46 95 595.8；ep47/48 两连击后恢复、ep79 单集 21 343 后回升 ⇒ 无持续塌缩，停训由快评护栏触发。
+- **成本**：余额 66.62 → 51.64（可见 14.98 元；~12.5 h × 1.52 ≈ 19 元，滞后结算已基本结束）；实例保持 StopCharging，仅剩磁盘/快照级费用。
+- **决策**：
+  1. **阶段 1 收口于 ep81**；不 resume、不补 120、不加 seed。120 轮端点未观测，原因是预注册护栏在 ep80 快评后触发，且最近 3 个 checkpoint（40→60→80）不是改善，按 `PROGRESS_2026-12.md` 阶段 1 决策树不满足 160 轮延长条件；这是协议内终止，不是事后选点。
+  2. **判决措辞**：该预算曲线**无正信号**；停止加预算/加 seed；阶段 2 pilot 仍可做；**不得写“学习层不行”**，只写“该预算曲线无正信号”。
+  3. **论文层**：阶段 1 只作 **1-seed 预算筛查**写入局限（81/120、护栏终止、26.03→27.73 m vs BC 23.84）；不升主 claim；不写“120 轮完整曲线”；不与 5-seed 的 25.17±0.53 当同一分布比较。
+- **证据**：`outputs/results/decompose/*stage1_s0_120ep*_ep20/40/60/80.json`；`outputs/results/stage1_s0_120ep_20261206_backup/`（run.log、train_history、metadata、4 个快评 JSON、exit_code、BREAK_LINE）；`outputs/logs/stage1_status.md`。
+- **相关**：ADR-042（协议）/ 070（塌缩护栏）/ 071（快评护栏）/ 088（多集判决）/ 103–104（5-seed 与预算）。
+
+## ADR-111 阶段 2 直接臂前置：三档 AB 与 BC 非负规则 ED 限制 - 2026-12-07
+
+- **状态**：✅ 规则冻结（v7.2 + 2026-12-05 cross-agent 修正）；**2026-12-07 由 ADR-112 修订为四档**（三档 probe band 62.9% fail）；本 ADR 保留为历史口径。
+- **触发**：`PROJECT_PIPELINE §0.1` 下一步“阶段 2 前置：三档 AB + BC 非负规则 ED 限制写入 ADR”；v7.2 冻结与 Adversary 2026-12-05 修正见 `PROGRESS_2026-12.md`“阶段 2 前置”。
+- **决策**：
+  1. **直接臂 AB 三档**：`notch = notch_from_throttle(a2_eff, allow_cyclic=False)`（`src/train_dynamics/braking.py:310`）；若得 `EMERGENCY` 则降为 `SERVICE`。可落三档 = **RELEASE / MIN(70 kPa) / SERVICE(140 kPa)**；`a2 >= 0` = RELEASE。现有 `get_action_direct_ed_ab`（`src/controllers/multi_loco_controller.py:1502`）是二值 MIN/RELEASE；三档属新增代码，必须先实现 + 单测 + 映射审计，再进 pilot。
+  2. **BC 目标的符号限制**：`ED_rule >= 0` ⇒ `a1 = clip(ED_rule/ED_max, −1, 1) ∈ [0,1]`；直接×BC 格**没有牵引样本**。“两臂都带牵引”只对动作空间成立，不对 BC 初始化成立。直接×BC 的结论只能写“**非负规则 ED 克隆下的直接臂 pilot**”；若必须测带牵引的 BC，另立 ADR 定义 signed teacher，不得把当前规则映射冒充满幅牵引。
+  3. **pilot 口径**：2×2（残差/直接 × BC/从零）；pilot 只写“该配置有无信号”，全量 5 seeds 才写稳定信号；不对动作空间作因果结论；直接×BC 前置 = 本 ADR + 映射审计；残差臂 = R3 牵引变体，不推回 R3。
+  4. **映射审计**：记录离散化前后压力差与每 1 000 步切换次数；>50 次/1 000 步 ⇒ 改三档 logits 头，另立 ADR。审计通过前不开训。
+- **成本/下一步**：阶段 2 pilot 4 run ≈ 69 元云或本地（v7.2 换算）；云窗口按红线 1 另批规格/单价/总价/墙钟；本 ADR 不启动任何训练。
+- **相关**：ADR-042 / 088 / 103 / 104；`PROGRESS_2026-12.md` 2026-12-05“阶段 2 前置”；`docs/knowledge/TRAIN_ENV_SAFETY_KNOWLEDGE_BASE.md`。
+
+## ADR-112 阶段 2 直接臂 AB 修订：三档→四档（CYCLIC 50 kPa 回归）- 2026-12-07
+
+- **状态**：✅ owner 2026-12-07 要求继续；本 ADR 修订 ADR-111 的三档口径，改为四档。
+- **触发**：ADR-111 三档 probe FAIL：band **62.9% < 90%**（peak 932.1 kN、rear 0、switches 10.3/1000、route_end 49 600.5 m）；规则教师 **39.7%** 的 AB 步为 CYCLIC(50 kPa)，三档 CYCLIC→MIN(70 kPa) 制动力偏强，速度带崩（`outputs/logs/stage2/probe_direct_ab_three_level.json`）。
+- **决策**：
+  1. 四档 = **RELEASE / CYCLIC(50 kPa) / MIN(70 kPa) / SERVICE(140 kPa)**；`notch_from_throttle(a2, allow_cyclic=True)`；EMERGENCY→SERVICE。
+  2. BC 目标：规则 CYCLIC→a2=-0.05、MIN→-0.15、SERVICE→-0.55、RELEASE→+0.5；映射误差 **0 kPa**。
+  3. 配置 `direct_ab_levels: 4`；2×2 设计不变；未过 G3 probe 不开训。
+- **证据**：`outputs/logs/stage2/direct_ab_mapping_audit.json`（四档 PASS）；四档 probe **PASS**：band **1.000**、peak **942.2 kN**、rear 0、switches **3.25/1000**、route_end **49 600.5 m**；2×2 于 2026-12-07 18:17 启动（residual_bc 先跑）。
+- **相关**：ADR-111（被本 ADR 修订）/ 103 / 104；`docs/reports/stage2_window_20261207_checklist.md`。
+
+## ADR-113 阶段 2 2×2 pilot 收口：3/4 已答 + direct_bc 补跑；口径差补记 - 2026-12-08
+
+- **状态**：✅ 已收口（2026-12-09 01:03，实例 `StopCharging` + `CLOSEOUT_OK`）；本 ADR 记录阶段 2 pilot 的事实、口径差与收口规则；全量投入仍由 owner 决定。
+- **触发**：handoff 2026-12-08；2×2 pilot 在 `direct_scratch` ep10 破安全门后停窗，`direct_bc` 因 BC 判据 `|mean|→0` 口径失败未跑。
+- **事实**：
+  1. `residual_bc` 本地 ep20 27.935 m（vs BC 23.841，+4.094）；`residual_scratch` 55.358（+31.517）；`direct_scratch` ep10 66.608 / peak 1 593.1 / band 0.8487，云端 quick-eval peak 1 761.0 / band 0.8481 ⇒ 破安全门，不引用性能读数。
+  2. `direct_bc` 15:31 rc=1 的根因是 BC 判据仍用 modulate 的 `|mean|→0`；`fit_mse 0.00156 < label_var 0.166` 已过。已在 `fleet_spec.py` 加 `_direct_mode` 豁免与 direct 标签分支；2 步冒烟 `pass=true`。
+  3. 旧 closer 误停机：旧 tag 的 `exit_code.txt`/`BREAK_LINE` 触发 StopInstance，误杀新窗口；开窗规则 = 新 tag + 清旧 closer 进程 + 清旧 marker。
+  4. `direct_bc` BC judge **PASS**（`fit_mse 0.001561 < label_var 0.165933`；`_direct_mode` 豁免 `|mean|`）；ep10 云端 quick-eval **BREAK**（peak **1 516.6 > 1 500**，01:01:37）；本地 fixed-60 ep10 gap **565.862 m**、peak **1 660.58 kN**、band **0.9870** ⇒ 破安全门，不引用性能读数。
+  5. seed-100 主臂复核（2026-12-09，本地 0 元）：`residual_bc` ep10 27.017 / ep20 **26.760 m**（vs BC 23.841，**+3.176 / +2.919**），peak 1 391.7 / 1 313.6 kN、band 1.000、rear 0；仍无正信号，安全门通过。只补主臂一格，其余三格仍为 seed 0。
+- **判决**：2×2 pilot **4/4 已答**，四格均无正信号；两 direct 格破安全门；BC 先验未救回直接臂。按 §6 阶段 2 闸门，pilot 无正信号 ⇒ **不自动升级全量**（5 seeds × 4 格 ≈346 元）；若 owner 要全量，另立窗口/预算。
+- **成本**：约 **3.1 元**（2.0 h × 1.52）；余额 89.28 → 约 86.2。
+- **口径差（补记，不追溯改写已跑结果）**：
+  1. pilot 实际 **seed 0**，v7.1 冻结登记为 seed 100；四格内部一致，但未按登记执行。
+  2. 实际 **20 updates**，v7.1 表按 40 updates 计 69 元；与 ADR-103/104 的 20 次更新主研究一致。
+  3. 本轮代码含未提交改动（signed ED、四档 AB、BC 判据修复）；按 pipeline line 407 记录 dirty-tree hash（`outputs/logs/stage2/dirty_tree_20261208.txt`，相关 diff `c4bbed76…`），不提交 git。
+- **收口规则**：
+  1. pilot 只写“该配置有无信号”；`direct_scratch` 记“破安全门、无信号”，不得当性能读数。
+  2. `direct_bc` 补跑按 20 ep / seed 0 / 四档 AB；ep10/20 本地 fixed-60 判有无信号。
+  3. 阶段 2 全量（5 seeds × 4 格）须 owner 另行批准；pilot 无正信号不自动升级。
+- **预算/工期口径（2026-12-09 核对）**：346 元 = 20 run × 48.2 核时 × 0.359 元/核时，是 v7.1 估算；当前实例 8 vCPU / 1.52 元/h 折合 0.1795 元/核时，同核时约 173 元，按本轮实测约 140–180 元。**未批、非必做**；pilot 无正信号不升级。4–6 周无实测依据，不写承诺。
+- **相关**：ADR-111/112；`PROJECT_PIPELINE §0.1/§6`；`PROGRESS_2026-12.md` 2026-12-08 节；`outputs/logs/stage2/dirty_tree_20261208.txt`。
+
+## ADR-114 阶段 3 同条件 MPC R2：适配清单、调参预算与失败归因（返工；reference rerun ≠ R2）- 2026-12-09
+
+> **⛔ 路线已被取代（2026-12-17 ADR-122）**：不再继续把 Song2026 Tube MPC 移植适配为主表 MPC 行；改为本项目自建标准 MPC。以下 R2 清单与旧结果保留为历史/内部参考，**不得充当新主表 MPC 行**。
+
+> **2026-12-09 ADR-115：MPC 对比已从论文正式移除**（Song2026 仅作领域代表算法，主对比 = 同协议 BC / 规则 / 学习）。本 ADR 的 reference / dynamic-gap 结果仅作**内部研究 / future work**，不作论文 claim、不阻塞投稿；同条件 R2 的 env 级 ATP/安全层留 future work。
+
+- **状态**：🔄 **部分完成**（2026-12-09 晚）。`r2_local_20261209` 是外部参考入口 `evaluate_mpc_tube.py` 的复跑（1.0 s / 无 ATP / 自有 ETCS 包络 / 固定 D_DES），**不是** R2；`r2_dyngap_20261209` 已补**动态目标**（`--dynamic-gap`，dynamic 95.031 / rear 665），ATP/安全层已尝试（`r2_safety_20261209`：peak 1 555.9 > 1 500、gap 156.45），但 wrapper 与 L3/AB 冲突，**env 级集成未完成，R2 未定稿**，不得引用为同条件对比。
+- **触发**：阶段 2 pilot 收口（ADR-113）；owner 2026-12-09 确认 MPC 自研在役；`PROGRESS_2026-12` 阶段 3 计划（line 120/145/173/193/249）写明 R2 = **同 plant、0.1 s、车钩、ATP、安全层、动态目标**，对称调参，R3↔R2 代价对应，信息隔离，≤20 组/≤50 核时，R1 ±20% 只作实现校验。
+- **目标**：把主表 MPC 行从 external reference 升级为同条件 R2；产出可与本文方法同表对照的 R2 读数；R2 差不得写「MPC 不行」，R2 好不得写「优于 MPC」，除非同条件且统计显著。
+- **适配清单（逐项状态；未打勾 = R2 未完成）**：
+  1. **plant**：✅ `TrainDynamics` MT-2 / Newmark-β / 0.1 s 动力学子步；参考入口已同源。
+  2. **控制步**：✅ 参考入口 `DT_DYN=0.1 s`（与 RL 原始步同源）、`DT_MPC=1.0 s`（与 RL `decision_interval=10×0.1 s` 同源）；计数型指标按秒统一（KB §10.9）。
+  3. **ATP**：🔄 已尝试 `--safety-layer`（RL `SafetyLayer` 的 ETCS/ATP）；`r2_safety_20261209` ATP=770；但结果 peak 1 555.9 > 1 500，**env 级接入未完成**。
+  4. **安全层**：🔄 已尝试 `--safety-layer`（同 RL `SafetyLayer`）；`r2_safety_20261209` 结果 peak **1 555.9** / gap **156.45** / rear **328**，**破安全门**；wrapper 的 net-action 与 MPC L3/AB 语义冲突，**不是有效 R2**；需 env 级集成。
+  5. **动态目标 gap**：✅ 已实现 `--dynamic-gap`（控制器跟踪与 RL 同源的 `1.1×d_safe`）；`r2_dyngap_20261209` 结果 dynamic **95.031 m** / peak 270.952、rear **665**、peak 1 384.318 kN、band 96.31%（fixed-target reference：103.113 / 789）。剩余 ATP / 安全层仍未满足。
+  6. **初速/起点/剖面**：✅ fixed-60、起点 4 300 m、`shuozhou_ningwuxi_beidaniu_49km`、`max_steps 31500`。
+  7. **车钩**：✅ `--coupler mt2`；MPC 内部模型无车钩力、plant 同源，表注写明。
+- **已完成的只是外部参考复跑（非 R2）**：`r2_local_20261209`，2 467 控制步 / 13 min / 0 元；fixed gap 140.073 / peak 359.033；dynamic 复算 103.113 / 245.910；peak 1 384.587 kN、band 96.31%、rear 789；与归档 `tube_v3_mt2_20261114_r2` 逐位一致。**这些数字只能作 external reference，不得当 R2。**
+- **调参预算**：R2 未开始；按计划 ≤20 组配置、每组 1 次全程评估、连续 3 组无改善早停、≤50 核时；R3 同预算；R1 ±20% 只作实现校验。
+- **失败归因**：预算用完仍不收敛、单测不过、与 R1 量级差异无法解释，才算「适配失败」；不得称 MPC 不行。
+- **成本**：本轮参考复跑 0 元；R2 实现/调参成本另报，不沿用 346 元。
+- **交付**：R2 同条件入口 + 同 plant/0.1 s/ATP/安全层/动态目标 + 调参记录 + 对比表；论文 Table 2 在 R2 完成前保持 external reference；不新增 MPC 贡献 claim。
+- **相关**：ADR-094/096/113；`MPC_BASELINE_KNOWLEDGE_BASE.md §10`；`PROGRESS_2026-12` 阶段 3 节；`PROJECT_PIPELINE §0.1/§0.4/§6`。
+
+## ADR-115 论文主对比收口：不设 MPC 对比行；Song2026 仅作领域代表算法引用 - 2026-12-09
+
+> **⛔ 已废止（2026-12-17 ADR-122）**：恢复同环境 MPC 对照，且 MPC 由本项目自建标准实现，不沿用 Song2026 Tube MPC 复现路线。本条以下决定与论文删除 MPC 行的处理仅作历史留档，不再约束新稿。
+
+- **状态**：✅ owner 2026-12-09 决定（对话原话：“那我们就不加 MPC 对比了，只作为重载列车编队领域的代表算法”）。（已被 ADR-122 废止）
+- **触发**：MPC 外部参考行条件不对齐（1 s / 无 ATP / 无安全层 / 固定 gap；R1 `song2026_tubempc_复现报告.md` 的 downhill 5.417 m/s / 174.8 m / 947.2 kN vs Song 原文 0.44 / 0.66 / 330.4）。若作为对比，会被 Song 及审稿人质疑“弱化基线”；用户逻辑：复现的 MPC 弱于 Song 原文时，“打败 MPC”不能说明方法好。
+- **决策**：
+  1. 论文**删除 MPC 对比表**与正文/摘要/结论中的 MPC 数字（103.11 / 100.61 / 140.1 / 1 384.6 / 0.0686）。
+  2. Song2026 的 Tube MPC 在 related work 仅作“**重载列车编队领域代表算法**”引用，不作基线、不作对比。
+  3. **主对比 = 同协议 BC / 规则 / 学习**（24.54 / 23.84 / 25.17 m）；主 claim = 学习层未超过 BC 的负结果；MPC 同条件对比列入 **future work**。
+  4. `CLAIM_EVIDENCE` 移除 C23/C24/C37；C3/C4 改为非对比；`check_claims` **25/25 PASS**（2026-12-10 实测；原记 26/26 为笔误）。
+- **影响**：`RESEARCH_POSITIONING.md` 的“主对比 = Tube MPC + 本文方法”在本论文范围内由本 ADR 取代；`PROJECT_PIPELINE §0.1/§0.4` 的 R2 降为 future work/内部诊断；`main.pdf` 6 页，无 MPC 数字。
+- **相关**：ADR-042/096/099/114；`main.tex` / `main_zh.md`；`CLAIM_EVIDENCE.md`。
+
+## ADR-116 路线改判：暂停 5×120 长训练，先做学习层可学习性诊断（D1–D4）- 2026-12-13
+
+- **状态**：✅ owner 2026-12-13 拍板（对话原话：“更新当前的计划文档，然后开始执行”）。本条**只改执行顺序与开窗门槛**，不改主判据、不改安全层、不改任何已归档读数；论文口径（ADR-115 不设 MPC 行、ADR-098 不把 Standard MAPPO 放进当前矩阵）在本论文范围内**不变**。
+- **触发**：2026-12-12 与指导学长讨论后 owner 提出四点（是否换 CS 领域方法 / 未收敛是否须换收敛模型比较 / 规则层是否过重以致 AB 被“写死” / 是否在同环境直接实现 MPC 与标准 MAPPO）；owner 2026-12-13 要求按“诊断先行”重排并开工。
+- **事实（一手，均可复算）**：
+  1. **AB 学习通道五种子全程未越阈**：`ed_audit_*_stage05_clip_s[0-4]_r0.npz` 的 `rl_actions[:,:,1]` 极值 0.0168 / 0.0246 / 0.0047 / 0.0107 / 0.0140，`|·|>0.15` 命中 **0** 次；BC 仅 0.0019。⇒ 该通道在确定性评估中一次也没有改变执行指令，与论文「mask AB = 主运行」一致。
+  2. **奖励与列距目标不同序**：同为 fixed-60 单集确定性评估，s3 回报 3 073 / gap 25.50 m、s0 15 517 / 25.74 m、s4 26 520 / 25.08 m、BC 27 498 / 23.84 m。⇒ 回报不能单调指示列距优劣。
+  3. **长训练同向**：stage1 单 seed 81 轮，评估回报 6 439→21 291→36 401（ep20/40/60）上升，同期 gap 26.027→26.135→26.425，ep80 27.725（ADR-110 记“无正信号”）。⇒ 回报上升与列距恶化同时发生，加轮数不等于接近目标。
+  4. **规则组件贡献可检测（阶段 0，同 ckpt 消融）**：去坡度前馈 118.099 m / 1 553.2 kN（破线）、去循环迟滞 132.051 m、GA 回默认 29.184 m / 2 153.1 kN；去 ED-AB 协调 24.410 m / 1 315.0 kN（gap 略好、peak 与安全事件变差）。⇒ 规则层不是可随手删除的薄壳，且 AB 相关组件对结果影响最大。
+  5. **直接动作臂未获充分验证**：2×2 pilot 中 `direct_scratch` ep10 peak 1 593.1（云端 1 761.0）、`direct_bc` ep10 1 516.6（云端）/1 660.6（本地），均在 10 轮内破 1 500 kN ⇒ 只能判“该预算/该映射下不安全”，不能当已充分调过的直接动作基线。
+  6. **D1 首轮（2026-12-13，随机采样 3000 步）**：AB 均值 −0.0082 / σ 0.0503 ⇒ 阈值 ±0.15 位于 **2.82σ**；40/9000 步·智能体越阈（0.44%），10 次触发请求 **0 放行**，10/10 被 **222 s 充风门**拒绝（refill veto 2503，hold 0，车钩门 0）。⇒ 判据 ② 命中：可达但被门控拒绝（充风门），证据 `outputs/results/diag_20261213/d1_ab_channel_seed0.json`。
+  7. **D3 四臂（2026-12-14，3 评估种子均值，base 已与 M0 逐位同源）**：AB 抑制 gap 24.745→**150.548 m**（band 1.000→0.852、安全事件 ×76、ED 被迫 0.736→0.899）；AB 强制提前 gap→**18.562 m** 但 peak **2673.0 kN**、band **0.409**、viol 48.3 万步；ED +0.5 让 gap 24.745→**514.518 m**。⇒ **AB 是列距主导杠杆且权限客观存在**，但“更早/更多 AB”越过 1500 kN 安全线与 2250 kN 紧急门限 ⇒ 安全走廊窄、奖励安全项反向压制；`ed_min` 重跑中。证据 `outputs/results/diag_20261213/d3_summary.json`。
+  8. **D3 `ed_min` + D2 修订（2026-12-14）**：`ed_min`（−1,0）gap **38.907 m**、peak 1385.5、band 0.967、reward **+73 210** ⇒ 五臂里**回报最高的一臂列距比 base 差 14.2 m**，而列距最好的一臂（`ab_on` 18.56 m）回报最差（−2.3M）。81 轮逐分量 corr(total, `speed_band`)=**+0.995**（sd 0.805）vs corr(total, `gap_eff`)=+0.771（sd 0.097）⇒ **回报波动由速度带项主导**；五个 seed 学到的 ED 均为负偏置（−0.008…−0.015 = 少制动），方向与“回报升高、列距变差”一致。⇒ 负结果主因 = **奖励在奖励少制动**（D2 判据命中），AB 接口为第二层原因。
+  9. **D2b 参考速度表错位（2026-12-14，归档轨迹离线复算）**：base 均速 **59.54 km/h** vs 参考 **63.23 km/h**（−3.69），速度带 **−4.587/步**；`ed_min` 62.29 vs 62.84，−1.466/步；Δ **+87 238**，与整程回报反转同量级。⇒ **参考表比当前规则基线实际速度高 3.7 km/h**，速度带项持续奖励“跑快”，与列距目标反向；BC 学规则层（59.5）、RL 被拉向 63.2，是 BC 23.84→RL 25.17 的结构性原因。分段收益集中在 13.4–26.9 km（+10.5/+13.0/+7.6 每步）。
+- **判决（三条齐：可复现证据 + 原计划前提失效 + owner 确认）**：
+  1. **暂停 5×120 长训练**。原计划前提 = “20 轮预算不足，加到 120 轮可能改善”；事实 1/3 表明 AB 通道无效是**动作语义与阈值设计**问题（±0.15 阈值距当前策略输出 6–30 倍），不是轮数问题，加轮数只能把“回报更高、列距更差”训练得更稳。
+  2. **先做 D1–D4 四项诊断**（定义与判据见下），云端 0 元、本地归档 + 整程确定性评估；读数写 `outputs/results/diag_20261213/`，结论写 `DIAGNOSTICS_2026-12.md`。
+  3. **开窗闸**：四项结论齐之前，**不改动作空间语义、不改安全层、不开训练窗、不动主判据**；架构修改须另立 ADR 由 owner 拍板。
+  4. **恢复长训练的条件** = 架构修改 ADR 批准 + `PROJECT_PIPELINE §0.8.2` 启动检查单全过 + 收账 closer 已注册且心跳 rc=0（铁律 12）。
+  5. **对比矩阵（MPC / Standard MAPPO 同环境）**列为**架构定稿后**的下一阶段候选，届时另立 ADR 并报预算；本条不改变 ADR-098 / ADR-115 的论文口径，也不复活 ADR-114 的 R2 结论。（**2026-12-17 ADR-122 覆盖**：恢复自建标准 MPC 与 Standard MAPPO 同环境对照，不再等待架构定稿，亦不复活 ADR-114 的 Song Tube MPC 复现路线；其余诊断/单因素/安全与开窗闸继续有效。）
+- **诊断闸（D1–D4；每项都必须写“判据命中 ⇒ 修什么”）**：
+  - **D1 AB 学习通道全链路**：产出「策略输出分布 → |ab_mod|>0.15 命中 → 过充风门(222 s) → 过车钩门(0.6) → 改 `env_final_ab` → 改 gap/peak」六段计数。判据：① 若采样有效幅度（均值±3σ）不覆盖 ±0.15 ⇒ 判“动作语义不可达”，改 AB 动作设计；② 可达但全被门控拒绝 ⇒ 判“权限被门控封死”，改门控语义；③ 放行但轨迹无改善 ⇒ 判“该杠杆无收益”，转 D2/D3。
+  - **D2 奖励–目标对齐**：产出逐分量符号表（`train_reward_terms_*.csv`）+ `gap_eff` 平坦区宽度（`actual_gap ∈ [d_safe, d_eff]` 时正项恒 0 且无罚，`src/environments/train_fleet_env.py:2352`）+ 跨臂 reward↔gap 秩相关。判据：存在“gap 改善而回报下降”的可复现区间 ⇒ 判奖励不对齐，奖励重构须拍板；否则问题在探索/优化。
+  - **D3 杠杆反事实**：固定 ep15 ckpt、`--force-residual` 强制整程五臂（基线 / AB 全抑制 / AB 提前 / ED 全加 / ED 全减）。判据：某杠杆能改变 gap 且回报同向 ⇒ 有效学习空间；gap 变而回报反向 ⇒ 与 D2 合并判奖励不对齐；杠杆完全无效 ⇒ 该通道不值得学。**反事实读数只作探针，不得当性能基线。**
+  - **D4 观测充分性**：核对生效 obs schema。已核：主配置 `formation_relative_speed_obs` 未启 ⇒ obs 12 维、无前车速度/相对速度维（`train_fleet_env.py:537/993/1727`）。判据：跟随列无法区分“间距收敛/发散” ⇒ 补相对速度维（改 schema，拍板）；若可经速度误差间接区分 ⇒ 记局限。
+- **不做**：不改已归档结果；不重跑已收口窗口；不据 D3 探针写“MARL 无用”或“规则层多余”；不把 5×120 写成“取消”（它是被闸推迟的预算）。
+- **成本**：云 0 元；本地整程评估按 5 次 × 约 15 min 量级；不注册云 closer、不开实例。
+- **相关**：ADR-065/098/103/104/110/113/115；`PROJECT_PIPELINE §0.1/§0.2/§0.3/§0.5`；`PROGRESS_2026-12.md`「2026-12-13 迁移」。
+
+### ADR-116 证据更正（2026-12-14，取代上文冲突的读数及归因，保留诊断先行的决定）
+
+- 事实 1、6：ep15 fixed-60 的五个 AB 绝对最大值为 0.0168 / 0.0246 / **0.0147** / 0.0107 / 0.0139，均未越阈。随机探针错误复用尾列审计行和跨列极值，并重复计算动作保持步。撤回“10 次均被充风门拒绝”和 D1 判据②命中；训练期拒绝原因未知。
+- 事实 4、7：`--force-residual` 替代策略输出。`ab_on` 三次均在 31 500 步截断，领航位置 26.46 km，18.56 m 不是整程列距；`ab_off` 仍有 AB 指令。撤回“AB 主导”和“安全走廊窄”的推断。`n_seed=3` 表示同一入口三次 rollout，不能当作三个独立训练种子。
+- 事实 8、9 及判决第 1 条的因果解释：`ed_min` 与 `base` 的排序反转成立，但五个实际 ep15 模型在 fixed-60 下相对归档 BC 均为回报下降、列距恶化，且 seed 3 的 ED 修正均值为正。0.995 是相关系数；3.69 km/h 是沿 base 轨迹采样的平均速度差。撤回“参考错位是主因”“加轮数只能更差”。D2 的排序冲突只作诊断，不能证明学习机制或排除预算效应。`ref → flat` 还会改变 `ab_cost` 的触发条件。
+- 复核路径与适用范围见 `PROGRESS_2026-12.md`「2026-12-14 D1–D3 证据更正」。本附段不授权改变奖励、观测、动作或启动训练。
+- **补测（2026-12-14 整程，取代上述“待核”）**：D1 修订探针得越阈 **37/8130（0.46%）**、请求放行 **9/25（36%）**（充风 7 / 车钩 8 / 速度上限 1）⇒ 瓶颈是阈值距离而非门控全拒。D2 实际策略得 Δ(s0−BC) = 速度带 **−0.563/步**、列距项 +0.027、车钩超限 +0.122 ⇒ 回报差几乎全在速度带项，列距项略偏向更差策略。训练 lr **2e-5**、20 轮累计 KL≈**0.1**、81 轮 **0.680** 且列距同向恶化 ⇒ 20 轮结果是小扰动，不能区分“学习变差”与噪声。
+
+### ADR-116 复核附记（2026-12-14，取代上一条补测中的过度归因）
+
+- **D1**：9/25 是保持窗口内至少一步最终指令符合请求的计数；拒绝原因由决策初态推断，缺控制器分支及配对轨迹。探针未记录终点。只确认随机越阈稀少、确定性五种子未越阈。`approx_kl` 是末轮采样估计，跨更新求和不能证明策略仅有小扰动。
+- **D2/D3**：ED 负向两臂与零残差按 r0 配对，列距误差 24.541 → 25.033 / 28.174 m，回报上升；正向两臂均缺完整产物。D2 排序冲突有实例，不能据此断言策略梯度方向。真实 s0 相对 BC 两对有效步误差均变大而 `gap_eff` 略升；仅缩放参考跟踪项无法同时排对这两类冻结轨迹。优先复核奖励，具体改法待审批。
+- 证据、反例及缺失记录见 `PROGRESS_2026-12.md`「2026-12-14 ED 扫描复核与奖励筛选」。ED 扫描归 D3，D4 仍为观测充分性。沿用 ADR-116 诊断先行、另案审批及暂停长训练的决定。
+
+## ADR-117 本地 seed2 奖励诊断 A/B/C（2026-12-15）
+
+- **授权与范围**：owner 对“新版奖励实现与验证，并在通过启动检查后进行 A/B/C 三组本地配对训练”答“可以开展”。仅探索性调参 pilot，云费用 0。沿用 ADR-116 暂停正式长训和投稿；正式窗口仍需独立 methodologist。D1 确定性越阈稀少，随机门控归因待查，本次只采集分支；D2 同初速排序冲突触发本案；D3 强制残差仅压力测试；D4 显式相对速度缺失，14 维未获本案授权。
+- **处理**：由 `formation_ed_ab_3train_1plus108_w7edab20.yaml` 派生，三组均额外扣 `10·max(v_min−v_lead,0)`（速度 m/s，与现行超速项同尺度）。A 其余原式；B 将效率项整体替换为 `−48/150·mean(|gap−1.1·d_safe|)`，仅平均有效列对，均无效则两对用既有 `_fallback_d_safe()`，危险项始终逐对；C 仅在 B 上 `speed_ref_w=0`，保留 `ref` 查表和 AB 成本。权重 24 是看过旧轨迹后的候选。A→B 只解释列距项整体变化，B→C 只解释在 B 下去参考的条件效应；无第四臂，不能估计交互。按 0/1/2 对有效分别记录步数、分量和；检查缺失率、两对有效步 MAE、相对速度、完程时间，防止以目标缺失换分。
+- **配对**：同机 CPU 单线程/worker，seed2，完整规则与 12 维残差、原安全执行链。A→B→C 串行，各自重新采集与拟合 BC（6000 epochs，标签零残差），逐张量核对三组 BC policy/value 与确定性基线读数。每臂上限 20 更新 × 4 rollout × 31500 = 252 万原始步，合计 ≤756 万，另计 BC 和 16 次确定性整程；旧机时估计约 16–22 h 训练另加评估，实际用时待测。本地看护 48 h 上限。任一臂失败即中止队列，保留证据，不以旧策略续训。
+- **预注册判读**：每臂 BC、ep5/10/15/20 及共享零残差规则均 fixed-60、起点 4300 m、终点 49600 m，评估上限 45000 步；训练预算内完程（≤31500 步）单列检查。报告各点相对自身 BC、完整规则、A 的列距差和时间差，末两点需同向改善且两对无恶化才记正向线索；有时间代价单列，不宣称无代价。四个更新点走 `judge_window_multiset.py --viol-cap 19384`（ADR-089 路线内诊断，非主判据）。不挑 best，不用单点、loss、总分或单种子作扩训/收敛结论，任何结果均停在本预算。若无信号，查逐窗价值、原始/标准化优势、动作请求、实际门控与环境指令，后续改动需另案。
+- **§0.8.2 签核**：
+  1. 是。owner 批准上述试验；安全口径沿 §0.5，1000 kN 为内部控制目标与超限计数线，1500 kN 为确定性评估上界。
+  2. 是。Jing 等 HHG-MAPPO 的 CBTC 虚拟编组把间距作为主要奖励（原文 `docs/papers/03_formation/Jing2025_VCTS_fulltext.txt:1122–1124`），本案借目标优先级；动态 ATP 目标、有效对 L1、取消参考贡献和数值均属本项目试验设计，不是原文参数。
+  3. 是。各臂从头做 BC + PPO，启动拒绝 resume 与覆盖配置。
+  4. 是。`scripts/local/reward_abc.py` → `run_training.py` → `src/trainer/reward_pilot.py` 同步快评；确定性 peak >1500 kN、领航绝对带 <90%、穿透、未按时完程或产物异常即停。训练轨迹未到终点/穿透拒绝更新；不据随机单集分数止损。
+  5. 是。ADR-070 变奖励续训组合已排除，仍执行上述快评；每次采集分量、训练窗口与 GAE 对齐校验。
+  6. 是。`MultiAgent_reward_abc_s2_20261215_235413_closer` 本地计划任务已注册，23:56:34 心跳 rc=0；`verify_closer_settings.ps1` 全通过，启动再查真实任务设置和心跳。无云操作。
+- **G2/G3**：主判据和方向不变。冻结 `paired_reward_20261215_recovery/bc_e2` 整程 27466 步逐项重放，0/1/2 对有效各 330/3014/24122 步，三组与独立公式逐项最大差 <3e−14；证据 `outputs/logs/review/abc_seed2_20261215/frozen_bc_e2.json`。低速/停车、部分窗、GAE 边界另有测试；23 步采集仅验接口。v0 审查裁决见 `CLAIM_EVIDENCE.md` 本地奖励诊断段。
+- **登记**：`outputs/checkpoints/formation_10kt_1plus108/reward_abc_s2_20261215_235413/` 下 `inputs.json` 锁工作树、配置和参考表，`fingerprint.json` 记环境。基准 HEAD `0b7b49925defd8a2332682253bcd4785e5975cdf` 有未提交改动，以实存哈希为准。各臂 `results/{metadata.json,run.log,heartbeat.json,decisions/}`、`eval/`，总控 `supervisor.log`；`scripts/local/reward_abc.ps1` 注册与启动。中断禁止原地重用标签。
+- **执行环境变更（2026-12-16 00:19）**：owner 批准整轮迁云并行后，本地试跑在 A 组 BC 拟合阶段按 `STOP` 中止，目录保留 `FAILED` 与 `A/ABORTED_BY_INTERRUPTION.txt`，不引用；研究设计、奖励与判据不变，执行规格、并行调度与收账见 ADR-118。
+
+## ADR-118 ADR-117 seed2 奖励 pilot 迁至单台 32 vCPU 云主机并行（2026-12-16）
+
+- **授权**：owner 要求评估上云方案并说“按照这个计划开始执行”。批准方案 = `ecs.c9i.8xlarge`（32 vCPU / 16 物理核 / 64 GiB，`cn-heyuan-c`）、60 GiB ESSD、现有镜像 `m-f8z09vbg8hj75vimctli`、整轮迁云重做、运行时间上限 10 小时（含回传收尾）、总费用上限 70 元；探针实查该规格按量单价 5.619 元/h（另有 60 GiB 系统盘约 0.084 元/h，历史记录），预计三组并行总耗时 5–8 h、总价 35–55 元。实时价格高于估算时停机先报；不增加训练量，不改变科学判据。
+- **与 ADR-117 的关系**：仅替代其“本地、串行、云费用 0”的执行方式。A/B/C 奖励定义、从头 BC、每臂 20 更新 × 4 环境 × 31500 步、预锁 BC/ep5/10/15/20、fixed-60 整程 45000 步上限、安全停止、多集判决与所有结论限制均继承 ADR-117。仍是单种子探索性诊断，不授权正式长训、投稿、观测、AB 权限或云长期使用；正式窗口仍需独立 methodologist。
+- **并行配对机制**：三组在同一台实例上各自独立完成 BC 采集与 6000 epochs 拟合（各 4 个 worker 的 `n_env` 保持不变；总并发 3 组 × 4 worker，不是扩大单臂采样），通过 `reward_pilot_parallel` 的 BC 屏障：三组 BC 就绪后逐张量核对 policy/value 完全一致并各自落 `bc_verified.<arm>.json`，然后才做 BC 评估和更新。A 先跑 BC 确定性评估，B/C 等 `A/eval/bc.json` 后逐字段核对一致性；任一臂失败由 `scripts/cloud/reward_abc_cloud.py` 杀掉其余臂进程、写 `ABORTED_BY_INTERRUPTION.txt`/`FAILED`/`BREAK_LINE.txt`，不全队列带病继续。`input_hashes` 锁配置、源码、参考表与 `run_training.py`；未提交工作区的权威溯源是实存 SHA256，不复用旧机读数。
+- **运行与收账**：本地 `reward_abc_cloud.py prepare` 生成 `reward_abc_s2_20261216_003558` 并跑起点/配置生效检查；上传后云上 `run` 校验 `.preflight_ok`、`cloud_gate.ok`、输入哈希及 `reward_pilot_parallel=true`，写独立 ledger `outputs/logs/cloud/lifecycle_<tag>.txt`（启动行 `REWARD_ABC_CLOUD_START`，收尾 `reward_abc_rc=`）。开窗前先注册本地双活 closer（`register_closer_pair.ps1 -PullTimeoutS 3600`）+ `billing_guard.py` 绝对时间兜底，均设 10 h 硬截止；closer 的 `pull_artifacts` 改为可校验归档 `.sha256`、支持 `--pull-timeout-s`，回传未验过则正常触发分支不停机重试。云端总控在正常/失败收尾都打包 `artifacts.tar` 与 SHA256 到 `outputs/results/formation_10kt_1plus108/<tag>/`，正常结束写 `exit_code.txt=0`，失败写 `BREAK_LINE.txt`。另起 `instance_watchdog.sh` 看总控 PID/心跳，心跳超时或总控消失写 `DEAD_*.txt` 触发 closer。停机须复核 `Status=Stopped` + `StoppedMode=StopCharging` 并贴回执；停机后本地校验归档 SHA256 并解包验收，清理计划任务。
+- **验收与成本边界**：按进程判活与产物判据，不把本地/云端历史读数混引；本轮全部结论仅同机配对。完成标准 = 三臂各 20 更新训练、5 个预锁点评估（含共享规则）、100 个决策窗文件及两组 BC 一致性证据齐全，三组 judge 输出与归档 SHA256 通过，实例已 StopCharging。时间上限 10 h 到点无论是否完成必须停机；若超出 70 元预算红线或实时价格超过方案，停止并记录，不自动续费。训练与评估过程不改源码/配置，所有执行状态记入 `PROGRESS_2026-12.md` 与 `PROJECT_PIPELINE.md`。
+- **执行回执（2026-12-16 00:49 核验）**：实例 `i-f8z70xqhbh9rnxjl0ans` / `47.120.11.234` 于 00:42 开通（60 GiB 镜像 `m-f8z09vbg8hj75vimctli`，实查 5.619 元/h）；双活 closer + billing guard 在启动前注册（截止 10:42:40 / 10:43），billing guard 初始发现的参数缺陷已修为直接传参并回读 rc=0 心跳；00:47:12 supervisor PID 4320 启动 A/B/C 三臂 PID 4397–4399，watchdog PID 4975 盯 4320（初次误盯 4397 已即时纠正，无 DEAD/停机动作），三臂处于 `bc_collect` 且 heartbeat 正常；上传 221 项哈希一致、配置与预检通过、`check_all` 门禁通过。
+- **机制补修（00:58）**：隐藏计划任务下 Windows OpenSSH 继承无效 stdin 会在认证后挂起，导致 closer 轮询超时；已给 `closer_aliyun_ecs.py` 的 ssh/scp 加 `stdin=subprocess.DEVNULL`（离线隐藏任务对照 3/3 超时 → 3/3 rc=0，约 1 s），仅重启两 closer Python 由 wrapper 以剩余 584 min 自愈，绝对截止仍约 10:42:56，双活日志 rc=0。此为执行层修复，不改训练、判据或已上传冻结代码。
+- **执行结果与收账（2026-12-16 04:07 核验）**：三臂训练和全部预锁评估均实际完成（run.log 在 A 03:40:34、B 03:36:36、C 03:37:01 写「训练完成」；各 20 行 history、80 个决策窗文件、BC policy/value 逐张量一致、全部 15 个确定性评估点 completed=true、最高 peak 1328.32 kN、band 1.0、rear 0、两对有效步误差/缺失分层齐全）。但控制脚本收尾误报：`_verify_arm_records` 在 try 内要求各臂 `results/exit_code.txt`，而该文件只在 finally 写，三臂实际 rc=0（ledger 记 `arms={'B':0,'C':0,'A':0}`）却在 03:40:46 抛 `A: nonzero or missing train exit_code` 并写 `FAILED`/`BREAK_LINE`；归档因此缺 `summary.json`/`verification.json`，其余 509 个成员完整。独立事后审计 `outputs/logs/review/abc_seed2_cloud_20261216/posthoc_audit.json` 逐项复核全部产物与判决，不篡改原 supervisor 状态。
+- **收账缺陷与停机**：双活 closer 03:41:32 命中 BREAK_LINE 后，因多 glob 的第二个 `outputs/results/decompose/*tag*` 不存在导致 scp 返回 1；主/备虽已各自完整拉回 5,111,316,480 B 的 `artifacts.tar`，`pull_artifacts` 只在 rc=0 后才校验于是循环重试未停机。独立分块校验两副本 SHA256 均等于 `8324f6989f69a9b9417908036857ca18342f1bf2c8009cb2b400229bda14dd68` 后，按批准计划于 04:07 手动 `instance_state_aliyun_ecs.py --stop`，回执 `Status=Stopped / StoppedMode=StopCharging`，并注销 billing guard（两 closer 计划任务已不在任务列表）；04:11 `inventory_aliyun_ecs.py` 复查 cn-heyuan 已 0 台实例（本轮未执行释放命令，原因未核实；至少确认无运行实例）；两副本产生约 10.22GB 公网流量。本轮只读验收未改源码。2026-12-16 后续实现层修复已落地（未重跑实验）：`reward_abc_cloud.py` 新增 `_record_arm_exit_codes`，在三臂全部正常退出后、judge 与 `_verify_group` 之前把真实 rc 原子写入各臂 `results/exit_code.txt`；`closer_aliyun_ecs.py` 的 `pull_artifacts` 改为逐个 glob 调用 scp，仅当 scp 失败且远端经 ssh 确认该 glob 确实无匹配时才跳过，网络/传输失败仍重试，整次无任何回传或 SHA256 不符仍返回失败不停机。`tests/test_reward_abc_cloud.py` 增加 supervisor 时序集成测试与 optional glob、传输失败、全缺失拒绝三项回传测试。主备重复拉取优化也已实现（仅本地测试，未实机演练）：wrapper 给双活 closer 传同一 `pull_receipt_<tag>.json`，`pull_artifacts` 用共享回执旁的文件锁串行回传；先完成且 SHA256 校验通过的一侧发布逐文件大小/SHA256 回执，另一侧在锁内校验源文件后复制到自己的独立产物目录并复核每个文件，跳过公网 scp；回执缺失/损坏或传输失败仍回退逐 glob 重试。相关 closer 注册/触发/幂等/快评守卫与本次测试合计 49 项通过；本轮未开新云窗口。
+- **耗时、费用与判读**：实例 00:42–04:07 约 3.417 h；按 5.619+0.084 元/h 估算计算+盘 19.49 元，双份归档流量 10.22GB×0.8 元/GB≈8.18 元，估算合计约 27.66 元（未查实际账单，低于 70 元上限）；BC 三路并发单线程拟合约 50.2 min，训练+同步评估约 109 min/臂（三臂并行）。同机固定-60 列距：BC 三臂同为 24.684 m，规则 25.378 m；A ep5/10/15/20=25.806/24.998/24.439/25.764 m，B=25.390/25.219/25.413/26.384 m，C=24.686/25.138/25.894/24.997 m。三组均未同时满足末两点改善且两对不恶化。多集判决 B vs A = `NO_DISTINGUISHABLE_EFFECT`（中位 Δgap +1.64%，0/4 可区分），C vs B = `FAIL_MULTI`（−1.55%，1/4），C vs A = `FAIL_MULTI`（−1.21%，1/4）；单种子 20 更新内未观察到稳定正向线索，按预注册停在本预算，不扩训，不推论收敛或方向性结论。
+
+## ADR-119 本地 seed2 观测配对 pilot：C 奖励下 12D 与 14D（2026-12-16）
+
+- **授权与范围**：owner 在 ADR-118 复核与下一步建议后明确“拍板了，本地跑”。仅本地 CPU，云费用 0，不新开云实例；不改安全层、动作空间、规则层或奖励权重；不授权正式长训、投稿或算法对比。仍为单种子探索性诊断。
+- **处理**：基于 C 组奖励（`gap_eff_shape=valid_l1`、`gap_eff_w=24`、`gap_eff_scale_m=150`、`speed_ref_w=0`、`speed_under_w=10`、保留 `ref` 查表与 AB 成本、`reward_combine=add`）派生两臂：`D0` 为现有 12 维观测 `loco_ed_ab_base12`；`D1` 仅增 `formation_relative_speed_obs=true`，为 14 维 `loco_ed_ab_relative_speed_v1`（本列头部相对前列头部的速度差、前列尾部到本列头部的闭合速度）。两臂各自从头采集并拟合 BC（零残差动作，6000 epochs），到 L1 更新阶段才允许学习残差 ED/AB。因输入维数不同，不要求两臂 BC 权重相同，也不设权重一致屏障；训练与评估元数据分别核验 `observation_schema.dimension`=12/14、`reward_runtime` 相同、seed=2、critic=per_agent。
+- **配对与预算**：同机本地 seed2，两臂并发（各 4 worker、单线程，共 8 worker），每臂 20 次更新 × 4 环境 × 31500 步 = 252 万环境步，两臂合计 504 万；另各 5 次预锁确定性整程评估（BC、ep5/10/15/20，fixed-60，起点 4300 m、终点 49600 m、上限 45000 步），D0 额外跑一次共享非参规则评估。本地 48 h 硬上限；强制每 10 s 核冻结输入与本地 closer 心跳，任一臂非零退出或整体失败即终止两臂并写 FAILED；训练轨迹未到终点或穿透拒绝更新（继承 ADR-117/118）。
+- **预注册判读**：在更新点（ep5/10/15/20）把 D1 与 D0 按同机同协议配对，同时列出各自相对自身 BC 的变化；主报告为 §0.5 确定性三项安全（peak≤1500 kN、领航绝对带 40–75 km/h 占比≥90%、rear_end_steps=0）、整体列距 MAE、两对列距 MAE 分开、两对相对速度 MAE、两对目标缺失分层、完程时间。正向线索要求 **ep15 与 ep20 两点整体列距均优于 D0，且两对列距 MAE 均不恶化、缺失步数不增加**；四个更新点的 `judge_window_multiset.py --viol-cap 19384` 作路线内诊断，不用单点、随机训练峰值、loss 或单种子宣称收敛。所有读数仅同机有效，不扩训。
+- **§0.8.2 G1 签核**：
+  1. 判据锚：是。owner 明示授权本地配对；安全口径沿 §0.5（1000 kN 为内部控制目标及超限计数线，1500 kN 为确定性评估上界）。
+  2. 文献/机制对标：是。相对速度观测在多智能体编组已有先例：`docs/papers/LITERATURE_FINDINGS.md:210` 记 Song2026 MAPPO 观测含前车相对速度，`:561` 同族编组观测含相对速度；Zhang2021（`REFERENCE_INDEX.md:310`）状态含相对间距/相对速度。本案借其观测信息，差异是保留 MT-2 物理、规则残差执行器和 C 奖励，作为单因素观测诊断。冻结 13 条整程轨迹的 5 s 线性外推 MAE 由 1.986/2.509 m 降至 0.451/0.678 m（两对 13/13 改善），证据 `outputs/logs/review/obs_pair_20261216/preflight_frozen_forecast.json`；14D 环境 reset 形状/有限性及配置生效检查通过。
+  3. 从头训：是。两臂均为 fresh BC + RL，拒绝 resume；C 奖励面较 ADR-118 不变，仅 D1 增加两维观测；不采用 ADR-070 禁止的“热启动 + 奖励面变化”组合。
+  4. 快评协议已进启动脚本：是。`scripts/local/obs_pair.py` 与 `src/trainer/reward_pilot.py` 在 BC 与每 5 更新做 fixed-60 整程确定性评估，三项安全/完程任一不通过即中止本臂；两臂都完成后由总控复验并写 judge。
+  5. 塌缩护栏：是。未续训，BC 后首次更新从零残差出发，`reward_pilot` 保留轨迹终点、穿透、安全与产物完整检查；heartbeat/STOP 每 10 s 检查。
+  6. 收账 closer：是。已注册本地任务 `MultiAgent_obs_pair_s2_20261216_135700_closer`，模式 `register` 后 `LastTaskResult=0`，心跳 `closer.ok` 在 13:58:19 落盘；`obs_pair.ps1 -Mode start` 会回查任务设置（电池双项 False / StartWhenAvailable / RestartCount≥3 / MultipleInstances=IgnoreNew）后再注册并启动训练任务 `MultiAgent_obs_pair_s2_20261216_135700`。48 h 绝对上限与 WSL 会话丢失检测在本地 closer 中，无云费用或 billing guard。
+- **登记与执行边界**：标签 `obs_pair_s2_20261216_135700`，根 `outputs/checkpoints/formation_10kt_1plus108/obs_pair_s2_20261216_135700/`；`inputs.json` 锁 223 项（src、配置、采集器、judge、obs_pair 脚本与参考表），`fingerprint.json` 记环境；D0/D1 各含 `experiment.yaml`、`results/`、`eval/`、`console.log`，总控写 `summary.json`、`verification.json`、`D1_vs_D0.json` 与 `supervisor.log`。启动后训练/评估闭包不改文件；中断目录留 `FAILED`/`ABORTED_BY_INTERRUPTION`，不引用。回执与结果在 `PROGRESS_2026-12.md` 同节补记。
+- **启动回执（2026-12-16 14:00 核验）**：`obs_pair.ps1 -Mode register` 注册 `MultiAgent_obs_pair_s2_20261216_135700_closer`，13:58:17 `LastTaskResult=0`，13:58:19 `closer.ok` 心跳；`-Mode start` 通过任务设置/心跳回查后写 `launched`（13:59:56），14:00:15 总控 PID 639 启动，14:00:18 `started`，D0 PID 728 / D1 PID 729，两边 14:00:30 心跳均为 `phase=bc_collect | ep=0/20`；两个本地计划任务均为 Ready、训练由隐藏 VBS 拉起的 WSL 长会话承载。无云调用、无外部费用。
+- **结果（2026-12-16 22:16 完成，22:28 人工核验）**：`FINISHED` 与 `verification.json` 均在位（两臂 exit_code=0，总控 22:16:15 完成验收）；两臂各 20 行 history、80 个决策窗文件、preseed eval 全部齐全，metadata 的 observation schema 分别为 12D `loco_ed_ab_base12` / 14D `loco_ed_ab_relative_speed_v1`，reward_runtime 均为 C 组；BC 采集各 27,394 步约 404–406 s，BC 拟合约 101 min，单臂 RL+评估耗时 D0 369.7 min / D1 359.0 min，总墙钟 14:00–22:16 约 8.27 h，本地云费用 0。确定性整程列距（m）：D0 BC **23.562**，D0 ep5/10/15/20 = 26.878/25.037/26.138/25.981；D1 BC **24.657**，D1 ep5/10/15/20 = 26.199/24.656/24.858/27.951；共享规则 24.541。两臂全部确定性评估点 completed=true、band=1.0、rear=0、peak≤1500 kN（最高 1341.01 kN 为 D0 BC）；所有更新点整体列距均未优于自身 BC（D1 ep10 24.656 与 BC 24.657 基本持平）。两对列距 MAE 显示交换：D1 ep10/ep15 第一对 21.434/21.445 m 优于自身 BC 23.061 m，但第二对 30.271/30.304 m 劣于 BC 29.211 m，ep20 恶化至 24.553/33.663 m。D1 vs D0 多集判决 = **FAIL_MULTI**：中位配对差 −2.02%（低于 5% 测量地板），4 配对集中仅 1/4 可区分（ep20 +7.58%，方向反转为 D1 更差），逐集绝对判据 1/4 通过（需 ≥3）。预注册正向线索未成立（ep15 整体列距及两对 MAE 均优于 D0，但总缺失步数 3770 对 D0 3700 增加 70；且 ep20 整体列距 27.951 m 对 D0 25.981 m 反向变差）。随机训练轨迹峰值 D0 1 次超过 1500 kN（max 1528.6）、D1 6 次（max 1799.2）；不作过门依据但记录在案。结论：在 seed2、20 更新单种子探索预算内，增加两维相对速度观测未产生稳定优于 12 维或自身 BC 的控制收益；不扩训、不宣称收敛。完成收尾后两个本地计划任务已由 closer 清理（复查 tasks absent）；本次未配置自动唤醒读取机制，结果由用户询问后人工核验。
+
+## ADR-120 P3.3 本地 seed2 空气制动离散请求配对 pilot：A0 连续残差 vs A1 三类离散请求（2026-12-17）
+
+- **授权与范围**：owner 在 P3.1–P3.2 实现与机制验证完成后回复“允许”，批准按已确认规格启动 P3.3 本地配对 pilot。仅本地 CPU，云费用 0，不新开或更改云实例；保留安全层、规则层、C 奖励、12 维观测、优化器与既有门控，不授权正式长训、投稿、算法对比或扩训。仍为单种子探索性诊断。
+- **处理**：基于主配置 `formation_ed_ab_3train_1plus108_w7edab20.yaml` 派生 A0/A1：A0 为现行 C 奖励 + 12D + 连续 ED/AB 残差；A1 仅新增 `env_cfg.ab_request_mode: discrete`，AB 列表为 `FOLLOW=0.0 / APPLY=-1.0 / SUPPRESS=+1.0` 三类请求，env 校验后映射到既有控制器调制接口；ED 仍为连续残差。A1 离散 AB 头以预注册匹配先验初始化，不对全 FOLLOW 演示硬蒸馏；两臂各自从头采集并拟合 BC（6000 epochs），共享主干/ED 权重经 BC 屏障逐张量核验一致，A1 仅额外保留先验 AB 头。安全层、规则层、奖励、观测与阈值/门控均未改。
+- **配对与预算**：同机本地 seed2，两臂并发（各 4 个 n_env 并行 worker、单线程，共 8 worker），每臂 20 次更新 × 4 环境 × 31500 步 = 252 万环境步，两臂合计 504 万；另各 5 次预锁确定性整程评估（BC、ep5/10/15/20，fixed-60，起点 4300 m、终点 49600 m、上限 45000 步），A0 额外跑一次共享非参规则评估。本地 12 h 硬上限（预计 8–10 h）；强制每 10 s 核冻结输入与本地 closer 心跳，任一臂非零退出或整体失败即终止两臂并写 FAILED；训练轨迹未到终点或穿透拒绝更新。
+- **预注册判读**：在更新点（ep5/10/15/20）把 A1 与 A0 按同机同协议配对，同时列出各自相对自身 BC 的变化；主报告为 §0.5 确定性三项安全（peak≤1500 kN、领航绝对带 40–75 km/h 占比≥90%、rear_end_steps=0）、整体列距 MAE、两对列距 MAE 分开、相对速度 MAE、目标缺失分层、完程时间；按列、按决策窗口另核对请求类别 → 门控分支/规则拒绝 → 环境指令 → 实际制动（A1 决策 trace 记 `ab_request_class`、`ab_branch`、安全标志与 `actual_loco_ed`）。正向线索要求 ep15 与 ep20 两点整体列距均优于 A0，且两对列距 MAE 均不恶化、缺失步数不增加；结果分流沿用 P3 计划（请求稀少则另研探索、请求充分多被拒绝则改门控职责、放行但无改善则进 P4、稳定改善则复核并准备 P5、确定性破线则停止该方案）。四个更新点以 `judge_window_multiset.py --viol-cap 19384` 作路线内诊断，不用单点、随机训练峰值、loss 或单种子宣称收敛。
+- **§0.8.2 G1 签核**：
+  1. 判据锚：是。owner 明示“允许”批准 P3.3；安全口径沿 §0.5（1000 kN 内部控制目标及超限计数线，1500 kN 为确定性评估上界）。
+  2. 文献/机制对标：是。Wang2026 电制动比例按 0.1 离散且组合制动为离散 ED + 二值 AB，提供离散制动动作表达先例；Ma2025 为连续力 + 动作掩码。本案借其离散动作表达问题，差异是保留 MT-2 物理、既有规则/安全层与连续 ED 残差，仅比较 AB 请求表达（三分类请求），作为单因素动作设计诊断；P3.1–P3.2 机制验证 17 项通过（请求映射、门控/安全审计、采样动作与 log_prob 一致、clamp 边界、BC 共享权重与确定性可比、探索分布与非零 AB 头梯度、checkpoint 兼容）。
+  3. 从头训：是。A0/A1 均 fresh BC + RL，拒绝 resume；相对 D0/C 不改变奖励面与观测，仅 A1 改变 AB 请求表示；不采用 ADR-070 禁止的“热启动 + 奖励面变化”组合。
+  4. 快评协议已进启动脚本：是。`scripts/local/p3_ab_pair.py` 与 `src/trainer/reward_pilot.py` 在 BC 与每 5 更新做 fixed-60 整程确定性评估，peak>1500 kN、速度带<90%、穿透、未按时完程或产物异常任一不通过即中止本臂；BC 屏障 `verify_p3_bc_group` 逐张量核验 A0/A1 共享权重与 A1 先验头；两臂完成后由总控复验并写 judge/summary。
+  5. 塌缩护栏：是。未续训，BC 后首次更新从零残差/先验 AB 头出发；`reward_pilot` 保留轨迹终点、穿透、安全与产物完整检查；heartbeat/STOP 每 10 s 检查；A1 决策 trace 记录请求/分支/安全字段供结果分流。
+  6. 收账 closer：是。`verify_closer_settings.ps1` 对 `scripts/local/p3_ab_pair.ps1` 读回全过（电池双项 False / StartWhenAvailable=True / RestartCount=3 / MultipleInstances=IgnoreNew，2026-12-17 01:32:38）；已以 schtasks 注册本地任务 `MultiAgent_p3_ab_pair_s2_20261217_013306_closer`，注册后 `LastTaskResult=0`，`closer.ok` 心跳于 01:34:34 落盘；`p3_ab_pair.ps1 -Mode start` 回查任务设置/心跳后再注册并启动训练任务 `MultiAgent_p3_ab_pair_s2_20261217_013306`；12 h 绝对上限与 WSL 会话丢失检测在本地 closer 中，无云费用或 billing guard。
+- **登记与执行边界**：标签 `p3_ab_pair_s2_20261217_013306`，根 `outputs/checkpoints/formation_10kt_1plus108/p3_ab_pair_s2_20261217_013306/`；`inputs.json` 锁 223 项（src、配置、采集器、judge、p3_ab_pair 脚本与参考表），`fingerprint.json` 记环境；两臂各含 `experiment.yaml`、`results/`、`eval/`、`console.log`，总控写 `summary.json`、`verification.json`、`A1_vs_A0.json` 与 `supervisor.log`。启动后训练/评估闭包不改文件；中断目录留 `FAILED`/`ABORTED_BY_INTERRUPTION`，不引用。回执与结果在 `PROGRESS_2026-12.md` 同节补记。
+- **启动回执（2026-12-17 01:36–01:45 核验）**：`p3_ab_pair.ps1 -Mode start` 通过任务设置与 closer 心跳回查后写 `launched`（01:35:53），01:36:00 总控 PID 741 启动并写 `started`（01:36:02）；A0 PID 753 / A1 PID 754 于 01:36:14 心跳均为 `phase=bc_collect`，BC 采集各 27,394 步（A0 410 s / A1 427 s），01:43:04 / 01:43:21 进入 6000 epochs BC 拟合；两个本地计划任务均为 Ready，closer 心跳 01:43:35，总控 01:45:24 心跳 alive=true。无云调用、无外部费用。
+- **结果与分流（2026-12-17 07:23:29 完成，用户询问后人工读取）**：总控自动写出 `FINISHED`、`summary.json`、`verification.json`（两臂 exit_code=0，BC 门禁通过）与 `A1_vs_A0.json`，实际墙钟约 5.8 h；本轮未配置 OpenCode automation 唤醒会话，故无主动推送（旧会话的自动唤醒来自 `tools.automation` 的定时 prompt，不属于训练/closer 脚本）。确定性 fixed-60 列距（m）：两臂 BC 同为 23.562；A0 ep5/10/15/20=26.878/25.037/26.138/25.981；A1=26.098/27.394/28.064/26.489；规则 24.541。A1 仅 ep5 优于 A0，ep10/15/20 分别差 +9.41%/+7.37%/+1.95%；judge `FAIL_MULTI`（中位 +4.66% 即 A1 更差，2/4 可区分需 ≥3，绝对判据 0/4）。全部确定性点完程、band=1.0、rear=0、峰值 <1500 kN（A1 最高 1395.6 kN），但 A1 四点峰值全高于 A0、四点 viol 24164/27838/20658/22087 全超路线内锚 19384；随机训练 A1 有 7/20 集峰值 >1500 kN（最高 1911.4 kN，ep8），A0 仅 1/20（1528.6 kN，ep10）。机制分析（`outputs/logs/review/p3_ab_pair_20261217/mechanism_analysis.json`）：A1 654,777 次智能体决策中 FOLLOW 652,063（99.585%）、APPLY 1,765（0.270%）、SUPPRESS 949（0.145%），非 FOLLOW 仅 0.415%（A0 连续越阈 0.352%）；确定性五个评估点 A1 请求全为 FOLLOW/neutral；A1 AB 头至 ep20 仅轻微漂移（权重 Frobenius 0.274，零特征概率 FOLLOW 0.99710 / APPLY 0.00159 / SUPPRESS 0.00132，近初始先验）；决策起点 APPLY 中 branch apply 234/1765、baseline_match 611、coupler_veto 560、refill_veto 330、source_veto 30；SUPPRESS 中 suppress 266/949、baseline_match 645、speed_veto 38。按预注册分流结论：**离散请求仍极少 → 单独研究探索机制**（不进 P4，不扩训、不宣称收敛）；下一步先做零成本离线诊断与探索机制提案，经 owner 批准后再实现/开窗。
+
+## ADR-121 P3.4 离散 AB 探索先验本地配对 pilot：A1 原始先验 vs A1-E 探索先验（2026-12-17）
+
+- **授权与范围**：owner 先批准 P3.4 先验配置、机制测试和本地预检；在预检完成后明确要求立即启动本地配对，以避免机器空转。仅本地 CPU，云费用 0；只改离散 AB 头的初始偏置，保持 C 奖励、12 维观测、连续 ED 残差、共享主干、BC、优化器、完整规则与安全层不变。不授权正式长训、投稿、算法对比、扩训或自动中断后重启；单种子 pilot 不宣称收敛。
+- **处理**：沿用 P3.3 A1 的离散 AB 请求与同源 fresh BC。A1 使用 D0 首批 32,964 次智能体决策统计的匹配先验（FOLLOW/APPLY/SUPPRESS 0.99727/0.001486/0.001244）；A1-E 通过 `algo_params.ab_prior=explore` 将初始化改为 0.80/0.10/0.10。两臂共享主干、连续 ED 头、log_std、value 和优化器初始状态；BC 后只允许 `ab_head.bias` 不同，`ab_head.weight` 为零，确定性评估仍用原始 logits 的 argmax。两个工作臂均走离散 AB 路径，A1-E 初始主动请求概率约提高到原先验的 73 倍，是待检验探索点，不作为安全有效性的预设。
+- **预算与预注册判读**：同机本地 seed2，两臂并发，各 20 更新 × 4 环境 × ≤31500 步；各预锁 BC、ep5/10/15/20 的 fixed-60 整程确定性评估与共享规则评估。正向线索要求 ep15/ep20 整体列距均优于 A1、两对列距 MAE 均不恶化且缺失步数不增加；报告整体/逐对列距、相对速度、目标缺失、完程与三项安全。任一确定性点峰值 >1500 kN、速度带 <90%、rear_end>0、穿透、未完程或产物异常即中止该臂。另按训练、决策与逐列统计请求、门控分支及实际 ED/AB 审计；请求率增加不能替代控制收益。四个更新点以 `judge_window_multiset.py --viol-cap 19384` 作路线内诊断，不以单种子宣称收敛。
+- **§0.8.2 G1 签核**：
+  1. 判据锚：是。owner 2026-12-17 要求立即启动 P3.4，沿用已预注册的安全与完程判据。
+  2. 文献/机制对标：是。Wang2026/Ma2025 提供离散或受约束制动动作表达先例；Andrychowicz 等 2020《What Matters In On-Policy Reinforcement Learning?》指出初始动作分布对训练表现的重要影响，本案借用该初始分布问题，差异是只校准离散 AB 头的类别先验并保留完整规则/安全层。P3.4 预检机制测试 61 项通过。
+  3. 从头训：是。两臂各自 fresh BC + RL，拒绝 resume；奖励面与观测不变，仅 A1-E 的 AB 初始先验改变。
+  4. 快评协议已进启动脚本：是。`scripts/local/p3_ab_pair.py` 与 `src/trainer/reward_pilot.py` 在 BC 与每 5 更新做 fixed-60 整程确定性评估，未达安全/完程/产物检查即中止；总控写 summary、verification、judge。
+  5. 塌缩护栏：是。BC 屏障检查共享权重一致、AB 头零权重和匹配先验；A1/E 两臂 BC 确定性评估先核对结果一致再开始 RL；训练期保留心跳、STOP、轨迹终点与穿透检查，决策 trace 记录请求、门控和安全字段。
+  6. 收账 closer：是。已注册 `MultiAgent_p3_ab_prior_s2_20261217_135737_closer`，设置回读全过，`LastTaskResult=0` 且 `closer.ok` 心跳在位；指向启动会话的 OpenCode 复核任务 `aut_282d5e6db001DB1xrfguNAP96U` 经启动脚本只读核验为 active、每 30 分钟、目标为本标签；`review.json` 与 `launched` 已落盘。
+- **执行边界与启动回执**：标签 `p3_ab_prior_s2_20261217_135737`，根 `outputs/checkpoints/formation_10kt_1plus108/p3_ab_prior_s2_20261217_135737/`；`inputs.json` 锁 223 项。总控 PID 648，A1 PID 716 / A1-E PID 717 于 2026-12-17 15:10:36–15:10:57 均在运行，均为 `phase=bc_collect`；本地计划任务与 closer 均为 Ready，无云调用、无外部费用。启动后训练/评估闭包不改文件；中断目录留 `FAILED`/`ABORTED_BY_INTERRUPTION`，不引用。
+
+## ADR-122 方向恢复：同环境恢复自建标准 MPC 与 Standard MAPPO 对照；废止 ADR-098/115 的排除决定（2026-12-17）
+
+- **状态**：✅ owner 2026-12-17 与学长讨论后拍板：“重新把 mpc 和 mappo 搬回来，这个也是你认可了的。旧的 adr 要废止。mpc 我们自己实现一个标准的，而不是复现别人的，mappo 也要是标准的。” 本条即刻生效，并优先于以下旧条款；后续改变需 owner 新拍板。
+- **废止与取代**：
+  1. **ADR-115 废止**：不再执行“论文不设 MPC 对比行 / MPC 同条件对比留 future work”；恢复同环境 MPC 对照。旧稿基于“无 MPC 行”的对比范围声明待新基线结果后重写，不追改历史归档。
+  2. **ADR-098 废止**：不再执行“Standard MAPPO 基线不做”；恢复 Standard MAPPO 同环境对照。旧 ADR-098 的部署/成本论证仅作历史背景。
+  3. **ADR-114 的 Song2026 Tube MPC 移植 R2 作为主表 MPC 行的路线终止**：旧 `evaluate_mpc_tube.py`、`src/mpc_baseline/tube_mpc.py` 与 `tube_v3_mt2_*` / `r2_*` 结果仅作历史与内部参考，**不作新主表 MPC 行**；不再沿其 ATP/安全包装器继续适配。
+  4. **ADR-116 其余约束继续有效**：诊断先行、单因素筛选、安全/完程停训线、开窗须 owner 批准与 §0.8.2 检查均不变；5×120 长训练及其余未授权窗口仍暂停，P3.4 已启动窗口不改预注册。仅“同环境算法对比须待架构定稿后另案”的排程限制由本条解除：现按 ADR-122 恢复为正式基线条目，可作为下一步独立任务推进。
+- **两个基线的最小定义（先按此执行；后续修改定义属新拍板）**：
+  1. **自建标准 MPC**：本项目从零实现的标准滚动时域 MPC（receding-horizon optimal control），**不移植、不复制 Song2026 Tube MPC 代码/参数/状态构造/求解器，也不以旧 Tube MPC 数字充当对照**。在官方工况上与本文方法同环境评估：3 列万吨 1+0（10 988 t/列、MT-2）、49.6 km 朔黄剖面、起点 4300 m、初速 60 km/h、控制步 1.0 s（10×0.1 s）、`route_end_m=49600`、同一参考速度表。MPC 在每个控制时刻用可验证的预测模型滚动求解有限时域最优控制，目标含速度参考跟踪、列间间距误差、相对速度与控制量/平滑代价，显式施加速度带、间距、执行器能力等状态/输入约束，输出经主仓控制器可执行的牵引/电制动（及必要的空气制动）机车级指令；预测模型只使用当刻及已知线路信息，不得偷看未来轨迹。预测模型、视界、权重、约束、求解器与求解失败回退方案须在实现配置/ADR 附段中冻结并落权威 metadata；若控制接口与安全层语义冲突，先修接口并做小冒烟与单测，不得把实现失败归为“MPC 不行”或“MPC 胜出”。MPC 采用确定性求解、单次整程按现有 MPC 口径报告（含 `solve_ms_mean`/成功率），与随机 MAPPO 的多种子评估按同一指标口径比较。
+  2. **Standard MAPPO（标准算法基线）**：使用标准 MAPPO 的**共享 actor + 集中式标量 critic**（global state，`critic='centralized_scalar'`，不使用 per-agent value head）；与本文方法共用同一 12 维观测、同一动作接口（连续 ED 残差 + 离散 AB 请求/现有主链配置）、同一奖励、同一安全层、同一 BC 初始化、同一训练预算与固定-60 确定性评估/停训协议。与现行 `critic='per_agent'` 主方法只保留 critic 结构的单因素差异，不另加 per-agent critic、P4 信用分配或推理侧规则特调。若以后要定义“去掉规则层/编队观测”的另类标准 MAPPO，须另立 ADR，不得与本基线混名。
+- **恢复后的对比与主张边界**：恢复本文方法、自建标准 MPC、Standard MAPPO 的同条件主对照；规则/BC 继续作为同协议内部归因参照，按 ADR-096 的方法组件身份处理。最终主 claim、主指标、H1/H2 及显著性条款在首个同条件结果出来后由 owner 确认，本条不预设胜出结论；在新基线产出前，论文与回复不得声称本文方法优于标准 MPC 或 Standard MAPPO，也不得把旧 ADR-115/098 排除期数字重新包装成新对照。
+- **执行顺序与冻结边界**：P3.4 原窗口 `p3_ab_prior_s2_20261217_135737`（ADR-121）已于 17:48 因宿主机虚拟内存告警/WSL 会话丢失中断，见 ADR-123；ADR-124 的第三轮窗口为 `p3_ab_prior_s2_20261217_200249`，其 `inputs.json` 冻结 `src/**`、配置与监督脚本，冻结期内不改这些文件、不在本机另行抢占训练算力，也不改其预注册。**P3.4 完成后的先决动作是按 §0.2 预注册分流验收并分析结果；ADR-122 的标准 MPC/Standard MAPPO 是独立基线条目，不与 P3.4 结果自动串联，待 owner 确认方向后再实现**。推进时先完成标准 MPC 与 Standard MAPPO 的配置/代码/单元测试和小冒烟（G3），冻结输入并过 §0.8.2 检查，再分别做同环境评估/配对窗口；新窗口的本地/云端规格、预算与是否并行须按红线 1 和现行审批另行报批。标准 MPC 基线与 Standard MAPPO 的代码路径应避免与仍在跑窗口的闭包冲突。
+- **同步面**：已同步更新 `RESEARCH_POSITIONING.md`（§1.0 Q5、§1.5.1、§1.6）、`PROJECT_PIPELINE.md`（§0.1/§0.2、§0.3、§0.5）、`docs/knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md`、`docs/reports/paper_iccar2027/README.md` 与 `PROGRESS_2026-12.md`；旧 ADR-098/114/115 原文加废止/被取代指针，历史归档不删除。
+
+## ADR-123 P3.4 首次窗口内存故障与同规格重启（2026-12-17）
+
+- **触发**：owner 在首次 P3.4 窗口失败核查后明确“重新开始做”。首次窗口 `p3_ab_prior_s2_20261217_135737` 于 17:48:24 被 closer 写 `STOP`/`FAILED`，两臂留下 `ABORTED_BY_INTERRUPTION.txt`；本目录整体保留为失败归档，**不引用其中任何 BC checkpoint 或中间产物，不释放旧标签**。
+- **故障证据与根因**：17:48:12 总控仍有正常心跳；17:48:09–13 两臂刚保存 BC 评估的 `ed_audit` 文件、尚未写 `eval/bc.json`/`result.json`；**Windows System 日志 17:48:14 记录 `Application Popup` Id 26“Virtual Memory Minimum Too Low”**，17:48:15–17 Hyper-V 记录 WSL 虚拟机网卡暂停/断开/删除；17:48:24 closer 找不到 `wsl.exe` 宿主进程，按本地 closer 规则写 `WSL session lost`。两臂 `run.log` 无 Python 错误；不是结果检查误报，直接原因是宿主机虚拟内存耗尽导致 WSL 会话整个消失，卡在两臂 BC 确定性整程评估收尾。
+- **重启用保护（只改评估调度，不改科学口径）**：`src/trainer/reward_pilot.py` 对 PRIOR_ARMS 配对增加整程评估串行屏障 `_wait_for_prior_eval` / `_mark_prior_eval`：控制臂 A1 完成同更新点评估后写 `eval_done.epXX.A1.json`，A1-E 才启动同名更新点评估；等待期间检测 `FAILED`/`STOP` 或 7200 s 超时即报错。BC/ep5/10/15/20 的评估内容、判据、配置、seed2、预算、双臂名称与 BC 权重核验均不变，仅降低两套整程评估同时组装轨迹的内存峰值。`scripts/local/p3_ab_pair.py` 的 `expected_wall_hours` 调为 8–10。`tests/test_p3_ab_pair.py` 10 项通过。
+- **新窗口与启动回执**：新标签 `p3_ab_prior_s2_20261217_185229`，根 `outputs/checkpoints/formation_10kt_1plus108/p3_ab_prior_s2_20261217_185229/`；prepare 通过两臂起点链与各 40 项配置生效检查，`inputs.json` 锁 223 项（含新串行评估代码）。18:54 注册 closer `MultiAgent_p3_ab_prior_s2_20261217_185229_closer`（Ready，`LastTaskResult=0`、`closer.ok` 在位），创建 OpenCode 复核 `aut_283a3aa6a001olC09PphAhJcWo`（每 30 分钟，启动会话 `ses_d9096e1d8ffeIGT0QOnygf9H4P`，首次 19:24:31，active）并经 `-Mode review` 核验；18:54:46 写 `launched`，18:55:10 写 `started`。总控 PID 653，A1 PID 721 / A1-E PID 722，18:55:20 心跳 `alive=true`，两臂均于 18:55:24 进入 `phase=bc_collect`；预计 8–10 h，12 h 硬上限，云费用 0。
+- **§0.8.2 承接线**：本窗口为 ADR-121 同规格重跑，判据锚、文献/机制对标、从头 BC、快评协议、塌缩护栏均沿用 ADR-121；第 6 问 closer 为新任务并已回读 `Ready`/`LastTaskResult=0`/心跳在位，OpenCode 复核已按启动脚本核验。当前训练闭包冻结不改；P3.4 完成后再按 ADR-122 实现标准 MPC 与 Standard MAPPO，不在此期间改源码。
+
+## ADR-124 P3.4 第二窗口合盖睡眠中断与 closer 心跳恢复宽限重启（2026-12-17）
+
+- **触发**：owner 对第二轮 `p3_ab_prior_s2_20261217_185229` 再次失败追问“又失败了？？？？”。该窗口于 19:47:06 失败，`FAILED=RuntimeError('local closer heartbeat stale')`，`STOP` 未出现；两臂 `exit_code=-15`、`ABORTED_BY_INTERRUPTION.txt`，止于 6000 epochs BC 拟合（无 BC checkpoint/history/eval/summary/verification）。目录保留为失败归档、不引用，不复用旧标签。
+- **根因（与 ADR-123 内存故障不同）**：Windows System 日志显示 **19:32:51 Kernel-Power Id 506：系统进入睡眠，原因 `Lid`**；**19:46:17 Kernel-Power Id 507：退出睡眠，原因 `Lid`**。睡眠期间 closer 不运行，`closer.ok` 停在 19:30:12；唤醒后 19:46:22 总控 `check_inputs()` 发现心跳超过 900 s，立即按保护逻辑终止两臂并写 `FAILED`（19:47:06）。两臂 `run.log` 无 Python 异常，无内存告警；不是算法/结果检查错误。
+- **保护强化（只改监督恢复时机，不改科学口径）**：`scripts/local/p3_ab_pair.py` 增加 `_check_closer_heartbeat` 全局“stale 首次时刻”记录；启动时仍严格校验 900 s 新鲜度，运行循环 `check_inputs(root, allow_closer_grace=True)` 对已 stale 的心跳给予 **300 s 恢复宽限**，期间若 closer 恢复写 `closer.ok` 则清零继续，超过 300 s 仍 stale 才抛 `local closer heartbeat stale`；12 h 硬上限与 `STOP` 检查不变。`tests/test_p3_ab_pair.py` 新增宽限/超时/恢复用例，全部 **11 项通过**。不改 seed2、配置、奖励、观测、BC、预算、判据和串行评估协议。
+- **第三窗口与启动回执**：新标签 `p3_ab_prior_s2_20261217_200249`，根 `outputs/checkpoints/formation_10kt_1plus108/p3_ab_prior_s2_20261217_200249/`；prepare 通过两臂起点链与各 40 项配置检查，`inputs.json` 锁 223 项。20:06 注册 closer `MultiAgent_p3_ab_prior_s2_20261217_200249_closer`（Ready、`LastTaskResult=0`、`closer.ok` 在位），创建 OpenCode 复核 `aut_283e5fad5001oclChBT5MmAk32`（每 30 分钟，启动会话 `ses_d9096e1d8ffeIGT0QOnygf9H4P`，首次 20:36:56，active）并核验；20:07:15 写 `launched`，20:08:16 写 `started`。总控 PID 567，A1 PID 772 / A1-E PID 773，20:08:24 心跳 `alive=true`，两臂 20:08:39 进入 `phase=bc_collect`；预计 8–10 h，12 h 硬上限，本地 CPU、云费用 0。
+- **执行提醒**：合盖睡眠仍会暂停训练并消耗 12 h 墙钟预算（睡眠期间无进展）；300 s 宽限仅防止唤醒瞬间被 closer stale 误杀。长时间无人值守时建议保持合盖不休眠/插电并确保散热，或由 owner 调整本机电源策略；本次未改系统电源设置。
+
+## ADR-125 配对 pilot 同 run 断点续训机制（2026-12-17）
+
+- **触发与停窗**：owner 指出“这是你写的训练脚本……我的应用场景可能会造成电脑断电，我不希望我的时间被浪费”，要求停掉当前第三轮并补同 run 续训机制。第三轮 `p3_ab_prior_s2_20261217_200249` 于 20:51 以 `STOP=owner requested stop to add same-run checkpoint resume` 中止，写 `FAILED=RuntimeError('local closer requested stop')`、两臂 `exit_code=-15` 与 `ABORTED_BY_INTERRUPTION.txt`；停在 BC 拟合阶段（无 BC checkpoint、无 RL 逐集 checkpoint/history/eval），按失败归档保留、不引用。
+- **恢复机制（同一 run 自己的 checkpoint）**：
+  1. 新增 `src/trainer/pilot_resume.py`：只认本臂目录内 `metadata.done_ep` 与文件名轮次一致的完整 checkpoint；两臂对齐到共同已完成的最小 RL 轮次 `common_ep`；对领先臂回退删除 `ep>common_ep` 的 checkpoint、逐集 CSV 行、决策 trace、评估目录/JSON 与 `eval_done` 标记，并校验 `train_history` 行数；保留已完成且安全的 `bc`/`rule` 与 `fixed_epNN` 评估；缺少或未完成的安全评估列入恢复前串行补评清单。拒绝已 `FINISHED`、无 RL checkpoint、评估不安全、配置/输入冻结哈希不一致以及显式 STOP/12 h 上限后的恢复。
+  2. `reward_pilot.validate_config`：仅 P3 配对臂允许 `cfg.resume`，且必须是本臂目录内的完整 checkpoint（禁止 `resume_weights_only`、禁止 `start_ep`/其他覆盖）；恢复后仍走统一 `run_training.py --resume <own checkpoint>`，由原框架恢复 policy/value/优化器/RNG/value_norm 与 done_ep。
+  3. `scripts/local/p3_ab_pair.py` 新增 `resume_prepare` / `resume` 模式；`scripts/local/p3_ab_pair.ps1 -Mode resume` 会停止旧 closer/任务、同步运行 `resume_prepare`、清理旧失败标记（先保留到验证通过）、写 `resumed_at` 作为新 12 h 墙钟锚、重新注册 closer 并等待新鲜心跳、注册训练任务；`p3_ab_pair.vbs` 支持 `run`/`resume` 两模式。`resume.json` 记录恢复前标记、共同轮次、来源 checkpoint 与待补评项；恢复前若缺失/不完整 `fixed_epNN` 评估，由总控按 A1→A1-E 串行补跑且 `eval_done` 幂等。
+  4. 自动恢复：新窗口启动时注册登录触发的 `MultiAgent_<tag>_autoresume`（调用 `p3_ab_pair.ps1 -Mode resume`；若已有 WSL 训练进程或已 `FINISHED` 立即退出），配合登录后任务调度；quiet watcher 对 `FAILED` 的首次通知延迟 180 s，避免与自动恢复的 `resume_prepare` 竞态。安全/校验失败或 `STOP` 属不可恢复失败，`resume_prepare` 拒绝续训。
+- **边界**：当前只在**至少完成第 1 个 RL 更新**后可用；BC 拟合中断（尚未产出 RL checkpoint）仍必须从头开始；中断时正在执行但尚未完成的单集进度会丢失，仅回到最近完整 checkpoint；两臂轮次不一致时以较小者为准回退；若两臂都已完成 20/20，本模式不处理收尾，需另行补评/汇总。旧失败标签不复用。
+- **新窗口与启动回执**：tag `p3_ab_prior_s2_20261217_211516`；prepare 通过两臂起点链与各 40 项配置检查，`inputs.json` 锁 224 项（含恢复机制）。21:18 注册 closer `MultiAgent_p3_ab_prior_s2_20261217_211516_closer`、自动恢复任务 `MultiAgent_p3_ab_prior_s2_20261217_211516_autoresume` 与安静唤醒任务 `MultiAgent_ocwatch_p3_ab_prior_s2_20261217_211516`（均 Ready）；临时启动校验 automation `aut_284275f9100175r9rJ0uk0aOX5` 已在启动后暂停，`review.json` 已落盘。21:19:04 写 `launched`，21:19:40 写 `started`；总控 PID 672，A1 PID 747 / A1-E PID 748，21:19:42 心跳 `alive=true`；本地 CPU、云费用 0。
+- **验证**：`tests/test_pilot_resume.py` 新增 3 项（对齐/回退/保留评估、拒绝 FINISHED/无 checkpoint、仅本臂完整 checkpoint 校验），并与 `test_p3_ab_pair.py`、`test_resume.py`、`test_p3_discrete_ab.py` 合计 **45 项通过**；`p3_ab_pair.ps1` PowerShell 解析 0 错误。
+
+## ADR-126 P3.4 第四窗口因误回退失败与第五窗口重启（2026-12-17）
+
+- **触发与失败事实**：第四窗口 `p3_ab_prior_s2_20261217_211516` 启动后，21:22:06 OpenCode 发生一次 `session.revert.stage` 并于 21:27:48 提交回退，将 21:22:09–26 写入/修改的同 run 续训代码（`pilot_resume.py`、`reward_pilot.py`、`p3_ab_pair.py`、`p3_ab_pair.ps1`、`p3_ab_pair.vbs`、`opencode_result_watcher.py`、`test_pilot_resume.py` 及相关文档）一并回滚；该窗口于 21:22:13 因 `RuntimeError('frozen pilot inputs changed')` 在 BC 采集阶段失败，两臂无 RL checkpoint，目录保留为失败归档、不引用。owner 明确要求“不要回退，我点错了”。
+- **恢复动作**：从 OpenCode snapshot 对象库（根树 `72f0be159f3c36c6b081ea25113018cbf302351e`）逐字节恢复上述 10 个文件，未使用 `git checkout/reset`，未触碰 outputs、历史清理结果与无关配置。恢复后 `input_hashes()` 与 `211516/inputs.json` 全量 224 项一致；`tests/test_pilot_resume.py`、`tests/test_p3_ab_pair.py`、`tests/test_resume.py`、`tests/test_p3_discrete_ab.py` 共 45 项通过；`bash scripts/check_all.sh` 全部守卫通过。宿主机保护仍在位：合盖不休眠、`E:` 页面文件 16–32 GB 已在线。
+- **第五窗口与启动回执**：新标签 `p3_ab_prior_s2_20261217_215302`，prepare 通过起点链与每臂 40 项配置检查，`inputs.json` 锁 224 项；清理了指向失败标签 `211516` 的遗留 `autoresume` 任务。21:54 注册 closer `MultiAgent_p3_ab_prior_s2_20261217_215302_closer`（Ready、`LastTaskResult=0`、`closer.ok` 在位），创建并核验启动校验 automation `aut_284488a6e001JKXDKpl6ebcTHn`（核验后暂停），21:55:27 写 `launched`、21:55:35 写 `started`。总控 PID 1156，A1 PID 1168 / A1-E PID 1169；21:56:43 总控心跳 `alive=true`，两臂 21:56:41 处于 `phase=bc_collect`。同时注册自动续训任务 `MultiAgent_p3_ab_prior_s2_20261217_215302_autoresume` 与安静唤醒任务 `MultiAgent_ocwatch_p3_ab_prior_s2_20261217_215302`（均 Ready，watcher `LastTaskResult=0`）。预计 8–10 h，12 h 硬上限，本地 CPU、云费用 0。
+- **边界**：P3.4 科学口径、判据、预算与冻结闭包不变；旧失败窗口 `135737`/`185229`/`200249`/`211516` 均不引用。窗口完成或失败后仍按 `PROJECT_PIPELINE §0.2` 预注册分流；ADR-122 标准 MPC / Standard MAPPO 为独立基线条目，待结果分析与 owner 确认后实现。
+
+## ADR-127 P3.4 终态后的自动推进边界纠正（2026-12-17）
+
+- **触发**：owner 指出此前已明确要求“尽可能压榨机器时间，评估完通过就自动继续下一项”，质疑为何当前机制在窗口结束后仍准备停下请示。核查确认：此前 `opencode_result_watcher.py` 的唤醒词同时写了“不要自动启动新的训练窗口”和“不要把 ADR-122 当作自动下一步”，把 ADR-122 的独立边界与 §0.2 的预注册分流误扩展为**所有下一步都只能汇报并等待确认**；实际只落地了“终态一次性唤醒”，没有落地 owner 要求的“验收通过后在已授权范围内自动继续”。
+- **机制纠正（只改外部 watcher 唤醒词，不改当前冻结闭包）**：`scripts/local/opencode_result_watcher.py` 的 FAILED 分支改为：先核对 STOP、exit_code、ABORTED_BY_INTERRUPTION、run.log 与心跳；若属于可恢复中断（无 STOP、未触发 12 h、非安全检查/冻结校验失败、存在完整 RL checkpoint），直接执行本标签 `p3_ab_pair.ps1 -Tag <tag> -Mode resume` 自动续训，不必停在请示；不可恢复失败保留归档、诊断并报告，不自动换标签重开。FINISHED 分支改为：完成验收、安全/门控/产物审计、简短汇报与正式记录后，按 `PROJECT_PIPELINE §0.2` 预注册分流；验收与安全通过后，凡属 owner 既有授权和预注册范围、无需新增审批的下一步（离线诊断、机制实现与测试、已过 `§0.8.2` 的本地下一窗口），直接继续推进，不能只因等待确认而停机；仍须逐项核对对应 ADR、冻结边界、`§0.8.2` 与红线，同一时刻最多 1 条训练。
+- **仍需请示的边界**：新增云实例/预算、正式长训/扩训、投稿、改变研究范围，以及 ADR-122 的标准 MPC / Standard MAPPO 基线实现（ADR-122 原文要求 P3.4 结果分析后由 owner 确认，属独立基线条目）仍需 owner 明确决策/授权；若 owner 希望把 ADR-122 也纳入自动队列，需另行明确授权。不可恢复失败和安全/产物不通过不得自动重启。
+- **影响面与核验**：`opencode_result_watcher.py` 不在当前窗口 `215302/inputs.json` 的 224 项冻结输入内，修改不影响正在运行的 P3.4；watcher 计划任务下次轮询直接使用新提示词，无需重启训练。恢复/续训逻辑与 P3.4 科学口径不变；当前窗口继续在 BC 采集，验收后按上述边界自动推进。
+
+## ADR-128 P3.4 第五窗口完成结果、分流与 closer 收尾竞态修正（2026-12-18）
+
+- **验收与安全**：第五窗口 `p3_ab_prior_s2_20261217_215302` 于 2026-12-18 03:51:39 完成，两臂 exit_code=0，`verification.json` ok=true 且 BC 摘要一致，各 20/20 训练、20 行 history、80 决策窗文件、BC/ep05/ep10/ep15/ep20/共享 rule 评估齐全；所有确定性评估点 `band_rate=1.0`、`rear_end_steps=0`、`gap_min_m≥110.3 m`、峰值 ≤1500 kN（最高 A1 ep15 1395.6 kN）。墙钟约 5.94 h，本地 CPU 云费用 0；单种子 pilot 不宣称收敛。
+- **结果与预注册分流**：固定-60 列距（m）BC 23.562，A1 ep05/10/15/20=26.098/27.394/28.064/26.489，A1-E=27.615/26.355/26.667/27.607，规则 24.541；`A1-E_vs_A1` 多集判决 `FAIL_MULTI`（中位 +0.2%、可区分 1/4、绝对判据通过 1/4）。预注册正向线索未成立：ep15 A1-E 整体与两对 MAE/缺失均优，但 ep20 整体反向 +4.2%、第二对 MAE 33.381 对 30.875 恶化、缺失 2151 对 2140 增加。训练非 FOLLOW 采样 A1-E 25.01%（逐集 20.2%→32.8%，A1 0.41%），但确定性 5 个评估点两臂共 41,100 决策全 FOLLOW/neutral；AB 头 bias 几乎停在初始先验、权重范数仅 0.107（A1-E best ep11）。分流：安全/完程通过；确定性请求仍未生效，训练探索被 baseline_match/门控大量吸收且未形成稳定控制收益，进入离线诊断（探索先验只增采样噪声、确定性 Argmax 未随优势移动的信用分配与门控结构），不自动开新窗、不扩训；ADR-122 标准 MPC/Standard MAPPO 仍待 owner 确认后实现。
+- **closer 收尾竞态**：watcher 被 `FAILED` 唤醒，但根目录同时有 `FINISHED`。时间戳为 FINISHED 03:51:39.824、STOP 03:51:40.786、FAILED 03:51:40.812：closer 每 3 分钟检查在总控完成 judge/summary/verification 前读到尚无 FINISHED 且无 wsl 进程，误写 `WSL session lost`；实际产物完整，未 resume，任务均已清理；误写标记原样移存 `closer_race_markers_20261218/`，根目录终态 FINISHED，失败证据保留。
+- **机制修正（解冻后）**：`scripts/local/p3_ab_pair.ps1 -Mode check` 判定 WSL 丢失前最多等 30 s 复查 FINISHED/FAILED/host 进程；closer/autoresume 注册动作统一改为 `wscript.exe + hidden_task.vbs` 静默执行并同步 guard；`opencode_result_watcher.py` 在 FINISHED 与 FAILED 同存时优先 FINISHED。`tests/test_p3_ab_pair.py` 11 项通过，PowerShell 解析 0 错误，watcher `py_compile` 通过。
+
+## ADR-129 规则层职责重构首项：跟随列追距牵引移交策略（阶段 0.5，2026-12-18）
+
+- **状态与授权**：owner 2026-12-18 要求“按照这份计划开始工作”并随后明确“全部授权”，批准 ADR-129 预注册配对、本地窗口与预算（云费用 0）；本条冻结动作语义、BC 标签、机制实现与 pilot preflight（tag `handoff_traction_s2_20261218_100404`，inputs 225 项）。
+- **机理发现（离线审计）**：P3.4 第五窗口归档显示，跟随列实际牵引占比（`train{i}_tractive_n` 任一车 >1 N 的列步数/总步数）自身 BC 为 13.50%/22.06%、规则-only 12.12%/23.43%，训练后 A1/A1-E 各点仅 0.22%–0.92%；`coordination_adj` 的 `coord_traction>0` 仍占约 80%–85%，但原环境注入条件是 `final_edab[k,0] ≤ 1e-9`，训练后策略的微小正 ED 残差（阻断步 `controller_final_ed` 中位约 0.0045–0.0126、最大约 0.016）在 88%–94% 的规则零 ED 候选步阻断注入。策略 ED 残差原被裁剪到 [0,1]，无法自行发出牵引。
+- **冻结动作语义**：仅移交跟随列追距牵引通道。新增 env_cfg 键 `follower_traction_handoff`（默认 `false` = 现行路径逐位不变）；开启时要求 `decompose='loco_ed_ab'`、`action_mode='modulate'`、非 `rule_param_probe`、`mask_lever != 'ed'`。当 `ti>0`、`_traction_allowed`、`not ctrl._cyclic_braking` 且控制器 final ED ≤1e-9 时，策略 `ed_mod<0` 经环境映射为负 ED/牵引 `final_ed = 0.5 · clip(ed_mod, -1, 0)`（幅度上限 0.5 与原 `LEAN_MAX_TRACTION` 一致）；`ed_mod>=0` 保持原 residual 映射；规则 `coordination_traction` 仍计算并审计但不再后置注入、补发或覆盖；领航列、循环制动/AB、速度带/chase 线、领航迁就、充风/互锁、ATP 与车钩安全层保持原样；策略可通过下一决策改动作幅度或回 0 撤销。观测仍为 12D（已含列距误差/前列速度/制动状态），不新增观测。
+- **BC 标签定义**：专家 = 完整规则确定性 rollout（`handoff=False` 的规则注入模式；采集期间临时开启 `ed_audit` 并恢复），对已移交通道按规则专家 `env_final_ed<0` 的步映射 `ed_mod = clip(env_final_ed / 0.5, -1, 0)`（其余 0），AB 标签仍为 0/FOLLOW；不再用全零残差代替该通道教学目标。BC 元数据记录 `follower_traction_handoff=true`，判据在 handoff 模式改验 `fit_mse < label_var`（不套用全零均值阈值）；未移交通道与默认路径零回归。
+- **实现与验证**：`src/environments/train_fleet_env.py` 加配置投递、validation、schema 标记与跟随列负 ED 映射；`src/trainer/specs/fleet_spec.py` 加专家标签映射、临时专家采集/恢复与 handoff BC 判据；`scripts/probes/follower_traction_handoff_probe.py` 为 G3 机制探针。新增 `tests/test_follower_traction_handoff.py` 6 项（规则注入关闭、策略发出/调整/撤销、循环制动守卫、安全层最终取消权、配置校验、专家标签与 BC warmstart），连同既有相关测试共 **89 项通过**；`py_compile` 通过。
+- **G3 探针（6000 原始步、production 配置、固定 60 km/h、仅机制不作安全/峰值判据）**：三段各 2000 步：零动作段规则建议 1981/2000 步但注入/执行负 ED/实际牵引均 0；策略负动作段 eligible 1122 步全部按动作执行（action_mismatch=0），实际牵引 656 步 >1 N；策略撤销段规则建议 1944/2000 步但负 ED/执行牵引均 0。四检查全 true，结果存 `outputs/logs/review/follower_traction_handoff_20261218/probe.json`。
+- **预注册配对草案（待 owner 批复窗口/预算后启动）**：沿用同机 seed2 模板，两臂 = 新架构 `follower_traction_handoff=true`（BC 用规则追距牵引标签） vs 原架构 `follower_traction_handoff=false`（BC 零残差），仅此单因素；每臂 20 更新 × 4 环境 × ≤31500 步（上限 252 万环境步），预锁各自 BC 与 ep5/10/15/20 fixed-60 整程评估。先核接口生效（策略负 ED 与实际牵引占比恢复、规则无补发），再按 §0.2/ADR-088 报整体/逐对列距、目标缺失、相对速度、完程时间与安全三线；安全或完程失败即停，稳定线索才申请独立种子复核与长训。owner 已以“全部授权”批准上述预注册配对、窗口与预算；preflight 已完成，启动回执与后续结果见 `PROGRESS_2026-12.md`。

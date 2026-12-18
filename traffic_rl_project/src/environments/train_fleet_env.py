@@ -402,6 +402,12 @@ class TrainFleetEnv:
         # 【2026-12-01】效率项/危险项**权重可配**（默认 = 模块常量 ⇒ 逐位零回归）。
         # 用途：对照"奖励权重是否让残差去追列距"；未显式设值时行为与常量版完全一致。
         self.gap_eff_w = float(config.get('gap_eff_w', GAP_EFF_W))
+        self.gap_eff_shape = str(config.get('gap_eff_shape', 'legacy'))
+        if self.gap_eff_shape not in ('legacy', 'valid_l1'):
+            raise ValueError(f'Unknown gap_eff_shape: {self.gap_eff_shape}')
+        self.speed_under_w = float(config.get('speed_under_w', 0.0))
+        if not np.isfinite(self.speed_under_w) or self.speed_under_w < 0:
+            raise ValueError('speed_under_w must be finite and nonnegative')
         self.gap_danger_w = float(config.get('gap_danger_w', GAP_DANGER_W))
         # 【2026-11-21 §19.70】第二段（严重散开的无上界惩罚）——默认关 = 零回归。
         # ⚠️ 阈值 = 0 时**自动**取 d_eff + gap_eff_scale_m（第一段的覆盖边界）
@@ -479,6 +485,15 @@ class TrainFleetEnv:
         # "贴紧擦线"诱导同属奖励面组合问题。默认 'add' = 现行加性逐位零回归。
         # 文献对标物：Mysore et al. 2021《How to Train your Quadrotor》(RE+AL)。
         self.reward_combine = str(config.get('reward_combine', 'add'))
+        self.reward_schema = REWARD_SCHEMA
+        if self.gap_eff_shape == 'valid_l1' or self.speed_under_w:
+            self.reward_schema = (f'v10-{self.gap_eff_shape}-w{self.gap_eff_w:g}'
+                                  f'-ref{self.speed_ref_w:g}-under{self.speed_under_w:g}')
+        if self.gap_eff_shape == 'valid_l1':
+            if self.reward_combine != 'add' or self.cover_enabled or self.segment_reward_weights:
+                raise ValueError('valid_l1 requires fixed additive reward weights')
+            if not all(np.isfinite(x) and x > 0 for x in (self.gap_eff_scale_m, self.gap_eff_w)):
+                raise ValueError('valid_l1 requires positive finite scale and weight')
         if self.reward_combine not in ('add', 'mul'):
             raise ValueError(
                 f"reward_combine 只支持 'add'/'mul'，得到 {self.reward_combine!r}")
@@ -565,6 +580,52 @@ class TrainFleetEnv:
         if self.action_mode not in ('modulate', 'direct_ed_ab'):
             raise ValueError(
                 f"action_mode 只支持 'modulate'/'direct_ed_ab'，得 {self.action_mode!r}")
+        # 【P3/ADR-116】AB 请求表达方式：continuous=旧连续残差调制（默认零回归）；
+        # discrete=三分类请求 FOLLOW(0.0)/APPLY(-1.0)/SUPPRESS(+1.0)，在 env 侧
+        # 映射为既有控制器调制值后送入 get_action_decomposed（请求类别另记审计）。
+        self.ab_request_mode = str(config.get('ab_request_mode', 'continuous'))
+        if self.ab_request_mode not in ('continuous', 'discrete'):
+            raise ValueError(
+                f"ab_request_mode 只支持 'continuous'/'discrete'，得 {self.ab_request_mode!r}")
+        self.follower_traction_handoff = bool(
+            config.get('follower_traction_handoff', False))
+        self.follower_traction_handoff_coef = 0.5  # 与 ed_mod_coef 默认值一致
+        if self.follower_traction_handoff:
+            if self.decompose != 'loco_ed_ab' or self.action_mode != 'modulate':
+                raise ValueError(
+                    "follower_traction_handoff requires decompose='loco_ed_ab' and "
+                    "action_mode='modulate'")
+            if self.rule_param_probe:
+                raise ValueError(
+                    "follower_traction_handoff cannot be combined with rule_param_probe")
+            if self.mask_lever == 'ed':
+                raise ValueError(
+                    "follower_traction_handoff cannot be combined with mask_lever='ed'")
+        if self.ab_request_mode == 'discrete':
+            if self.decompose != 'loco_ed_ab' or self.action_mode != 'modulate':
+                raise ValueError(
+                    "ab_request_mode='discrete' requires decompose='loco_ed_ab' and "
+                    "action_mode='modulate'")
+            if self.rule_param_probe:
+                raise ValueError(
+                    "ab_request_mode='discrete' cannot be combined with rule_param_probe "
+                    "(the AB channel is reinterpreted as cyclic release phase)")
+            if self.mask_lever != 'none':
+                raise ValueError(
+                    "ab_request_mode='discrete' cannot be combined with mask_lever "
+                    f"({self.mask_lever!r}); the discrete AB request channel must stay active")
+        # 【阶段 0.5 审计 2026-12-05】残差 ED 映射下界与逐步记录开关。
+        # 默认 0.0/False = 现行行为零回归；-1.0 = 反事实“不裁剪”，仅审计用。
+        self.ed_lower_clip = float(config.get('ed_lower_clip', 0.0))
+        if not (-1.0 <= self.ed_lower_clip <= 0.0):
+            raise ValueError(
+                f'ed_lower_clip 必须在 [-1, 0]，得 {self.ed_lower_clip!r}')
+        self.record_ed_audit = bool(config.get('record_ed_audit', False))
+        # 【阶段 0.5 修复候选 2026-12-05】协同牵引注入是否覆盖负 ED。
+        # 默认 True = 现行行为（final<=1e-9 即注入，负 ED 被覆盖）；
+        # False = 仅当 final 为 0 时注入，保留 RL 的负 ED（带符号 ED 修复用）。
+        self.coordination_overwrite_negative = bool(
+            config.get('coordination_overwrite_negative', True))
         # 【ADR-021 决策1 2026-10-01】AB 最小充风/保持时间（秒）：透传给 MultiLocoController，
         # 并存为属性（供 metadata 侧读取）。ab_min_refill_s 默认 222.0 有出处
         # （张二田 S6，见 VALIDATION_BASELINE:201）；ab_min_hold_s 无实测出处默认 0.0（不激活）。
@@ -794,6 +855,8 @@ class TrainFleetEnv:
                     coupler_force_limit_n=self.coupler_force_limit_n,
                     enforce_coupler=self.use_coupler_constraint,
                     mask_lever=self.mask_lever,
+                    ed_lower_clip=self.ed_lower_clip,
+                    audit_ed_requests=self.record_ed_audit,
                     ab_min_refill_s=self.ab_min_refill_s,
                     ab_min_hold_s=self.ab_min_hold_s,
                     ed_grade_feedforward=bool(config.get('ed_grade_feedforward', False)),
@@ -866,10 +929,16 @@ class TrainFleetEnv:
                         config.get('ab_low_speed_release', True))
                     ctrl.ab_low_speed_margin_mps = float(
                         config.get('ab_low_speed_margin_kmh', 2.0)) / 3.6
+                    # 【ADR-111】2 = 旧二值 MIN/RELEASE（零回归）；3 = RELEASE/MIN/SERVICE。
+                    ctrl.direct_ab_levels = int(config.get('direct_ab_levels', 2))
             # 【S2-v2 2026-11-12】绝对档位模式（loco_notch）的两个可调参数，属性级覆盖，
             # 不改 MultiLocoController 构造签名（旧路径零回归）：
             #   ed_zero_point  : ED 零点，默认 0.77 = 规则层 meanED(0.769)，避免开局欠电制动
             #   ab_notch_hold_s: 档位最短保持秒数，默认 90 = AB 波传播时延（张二田实测）
+            # 【P3/ADR-116】动作模式逐列下发（与 env 同名属性；check_env_cfg_effectiveness
+            # 可验证配置真正到达控制器侧）。控制器阈值/门控/分支逻辑保持不变。
+            for _c in self.multi_loco_controllers:
+                _c.ab_request_mode = self.ab_request_mode
             if self.decompose == 'loco_notch':
                 _zp = float(config.get('ed_zero_point', 0.77))
                 _hs = float(config.get('ab_notch_hold_s', 90.0))
@@ -977,10 +1046,18 @@ class TrainFleetEnv:
             self.obs_dim = (12
                             + (1 if self.decompose == 'loco_notch_incr' else 0)
                             + (2 if self.formation_relative_speed_obs else 0))
+            if self.decompose == 'loco_notch_incr':
+                _schema_name = 'loco_notch_incr_v1'
+            elif self.formation_relative_speed_obs:
+                _schema_name = ('loco_ed_ab_discrete_relative_speed_v1'
+                                if self.ab_request_mode == 'discrete'
+                                else 'loco_ed_ab_relative_speed_v1')
+            else:
+                _schema_name = ('loco_ed_ab_discrete_base12'
+                                if self.ab_request_mode == 'discrete'
+                                else 'loco_ed_ab_base12')
             self.observation_schema = {
-                'name': ('loco_notch_incr_v1' if self.decompose == 'loco_notch_incr'
-                         else ('loco_ed_ab_relative_speed_v1' if self.formation_relative_speed_obs
-                               else 'loco_ed_ab_base12')),
+                'name': _schema_name,
                 'dimension': self.obs_dim,
                 'appended_fields': (['notch_level']
                                     if self.decompose == 'loco_notch_incr' else [])
@@ -990,6 +1067,17 @@ class TrainFleetEnv:
                 'leader_appended_values': ([0.0] if self.decompose == 'loco_notch_incr' else [])
                                           + ([0.0, 0.0] if self.formation_relative_speed_obs else []),
             }
+            if self.ab_request_mode == 'discrete':
+                self.observation_schema.update({
+                    'ab_request_mode': 'discrete',
+                    'ab_request_classes': ['follow', 'apply', 'suppress'],
+                    'ab_request_values': [0.0, -1.0, 1.0],
+                })
+            if self.follower_traction_handoff:
+                self.observation_schema.update({
+                    'follower_traction_handoff': True,
+                    'follower_traction_handoff_coef': self.follower_traction_handoff_coef,
+                })
             # 【ADR-074】loco_notch_incr：每机车 1 维（级位增量）；其它 decompose：2 维 [ed_mod, ab_mod]
             self.act_dim = 1 if self.decompose == 'loco_notch_incr' else 2
             self.observation_space = spaces.Box(
@@ -1834,6 +1922,12 @@ class TrainFleetEnv:
             raise ValueError(
                 f"decompose 动作形状应为 {(self.num_agents, _dec_act_dim)}, 实际 {actions.shape}"
             )
+        _discrete_ab = (getattr(self, 'ab_request_mode', 'continuous') == 'discrete')
+        if _discrete_ab:
+            # 延迟导入，避免 continuous 路径（以及未用 torch 的 env 单测）承担导入开销。
+            from src.algorithms.mappo_agent import (
+                AB_REQUEST_CLASSES, AB_REQUEST_VALUES, ab_values_to_class_indices,
+            )
         self._safety_events = 0
         ab_count = 0       # 本步激活的 AB 源总数（奖励塑形：AB 贵）
         ed_sum = 0.0       # 本步 ED 深度合计（ED 便宜，鼓励 ED 优先）
@@ -1844,6 +1938,8 @@ class TrainFleetEnv:
         # 【W4-v21 / ADR-072】切换幅度罚逐步累加从零开始（各 ctrl 循环内 +=）
         self._notch_smooth_pen = 0.0
         a = 0
+        # 【阶段 0.5 审计 2026-12-05】逐列车裁剪/请求记录；默认 None = 零开销。
+        audit_rows = [] if self.record_ed_audit else None
         # 【C 组 2026-11-08】编队级 ED/速度快照：本步决策前**一次采样**，供
         # ed_release_timing_guard 与 speed_convergence_share 共用。
         # 只用各列控制器上一步已提交的 ED 请求（_previous_ed）与本步起始队首速度，
@@ -1874,6 +1970,9 @@ class TrainFleetEnv:
         for ti, (tr, ctrl) in enumerate(zip(self.trains, self.multi_loco_controllers)):
             v_before = float(tr.dynamics.vel[0])
             n_loco = len(tr.loco_indices)
+            # 【阶段 0.5 审计】残差分支会回填规则基线；其余动作模式保持 None。
+            baseline_edab = None
+            ab_request_class_row = None
             rl = actions[a:a + n_loco]
             # 【A1-final 双向列距维持，2026-09-09。C3 铁证：长大下坡"位置→坡度→速度"
             # 正反馈——leader 先进深坡加速到 |v_max|，follower 在缓坡平衡低速，物理上
@@ -2071,7 +2170,17 @@ class TrainFleetEnv:
                     ctrl.cyclic_brake_trigger_kmh = float(trig)
                     ctrl.cyclic_release_kmh = float(rel)
                     rl_eff = np.zeros_like(rl)
-                final_edab, _ = ctrl.get_action_decomposed(
+                if _discrete_ab:
+                    # P3/A1：AB 列只接受规范离散值 0/-1/+1（FOLLOW/APPLY/SUPPRESS），
+                    # 先校验并记录原始请求类别，再以同一映射值送入既有控制器；
+                    # 控制器内部阈值、门控与分支逻辑原样保留。
+                    _rl_arr = np.asarray(rl, dtype=float).reshape(n_loco, 2)
+                    _classes = ab_values_to_class_indices(_rl_arr[:, 1])
+                    rl_eff = _rl_arr.copy()
+                    rl_eff[:, 1] = np.asarray(AB_REQUEST_VALUES, dtype=float)[_classes]
+                    ab_request_class_row = np.asarray(
+                        [AB_REQUEST_CLASSES[int(_ci)] for _ci in _classes], dtype='U16')
+                final_edab, baseline_edab = ctrl.get_action_decomposed(
                     tr, rl_eff, v_max=self.v_max, v_min=self.v_min,
                     v_max_adj=v_bound_max, v_min_adj=v_bound_min,
                 )
@@ -2083,16 +2192,74 @@ class TrainFleetEnv:
                 not self.traction_near_limit_guard
                 or float(np.max(tr.dynamics.vel))
                 < self._line_vmax_for(ti) - self.TRACTION_NEAR_LIMIT_MARGIN_MPS)
-            if (ti > 0 and coordination_traction > 0 and _traction_allowed
+            if self.follower_traction_handoff:
+                # ADR-129：跟随列追距牵引归策略所有。策略 ed_mod<0 在规则
+                # 可注入窗口内直接产生负 ED；规则不再补发或覆盖。ed_mod>=0
+                # 保持原 residual 映射（含微小正 ED），由策略自行决定。
+                if (ti > 0 and _traction_allowed and not ctrl._cyclic_braking):
+                    for k in range(final_edab.shape[0]):
+                        if final_edab[k, 0] <= 1e-9 and rl_eff[k, 0] < 0.0:
+                            em = float(np.clip(rl_eff[k, 0], -1.0, 1.0))
+                            final_edab[k, 0] = (
+                                self.follower_traction_handoff_coef * em)
+            elif (ti > 0 and coordination_traction > 0 and _traction_allowed
                     and not ctrl._cyclic_braking and self.action_mode != 'direct_ed_ab'):
                 for k in range(final_edab.shape[0]):
-                    if final_edab[k, 0] <= 1e-9:  # 本机车未在 ED 制动
+                    # 【阶段 0.5 修复候选】默认 True = 现行行为（<=1e-9 即注入）；
+                    # False = 只补零，不覆盖 RL 的负 ED（带符号 ED 修复用）。
+                    if (final_edab[k, 0] <= 1e-9
+                            and (self.coordination_overwrite_negative
+                                 or abs(float(final_edab[k, 0])) <= 1e-9)):
                         final_edab[k, 0] = -float(coordination_traction)
+            _audit_row = None
+            if (audit_rows is not None and baseline_edab is not None
+                    and ctrl.last_requested_edab is not None):
+                _audit_row = {
+                    'ti': int(ti),
+                    'baseline_ed': np.asarray(
+                        baseline_edab[:, 0], dtype=float).copy(),
+                    'requested_ed': np.asarray(
+                        ctrl.last_requested_edab[:, 0], dtype=float).copy(),
+                    'controller_final_ed': np.asarray(
+                        ctrl.last_final_edab[:, 0], dtype=float).copy(),
+                    'env_final_ed': np.asarray(
+                        final_edab[:, 0], dtype=float).copy(),
+                    'baseline_ab': np.asarray(
+                        baseline_edab[:, 1], dtype=float).copy(),
+                    'ab_branch': ctrl.last_ab_branch.copy(),
+                    'env_final_ab': np.asarray(
+                        final_edab[:, 1], dtype=float).copy(),
+                    'clip_mask': np.asarray(
+                        ctrl.last_ed_clip_mask, dtype=bool).copy(),
+                    'coord_traction': float(coordination_traction),
+                    'grade_permille': float(
+                        tr.dynamics._grade_profile.grade_at(float(tr.dynamics.pos[0])))
+                    if getattr(tr.dynamics, '_grade_profile', None) is not None else np.nan,
+                }
+                if _discrete_ab:
+                    _audit_row['ab_request_class'] = ab_request_class_row.copy()
+                    _audit_row['ab_request_value'] = np.asarray(
+                        rl[:, 1], dtype=float).copy()
+                audit_rows.append(_audit_row)
             self._executed_actions[a:a + n_loco] = final_edab
             a += n_loco
             ab_count += int(np.sum(final_edab[:, 1] < 0))
             ed_sum += float(np.sum(final_edab[:, 0]))
             _pt_info = tr.step(final_edab)[-1]
+            if _audit_row is not None and _discrete_ab:
+                # 安全层最终权限的留痕（规则分支见 ab_branch）：
+                # 车钩力/ATP 对 ED 投影的修改、AB 新源 veto 与最终实际 ED。
+                _audit_row['safety_actions_modified'] = bool(
+                    _pt_info.get('actions_modified', False))
+                _audit_row['safety_ab_vetoed'] = bool(
+                    _pt_info.get('ab_safety_vetoed', False))
+                _audit_row['actual_loco_ed'] = np.asarray(
+                    _pt_info.get('actual_loco_ed', np.full(n_loco, np.nan)),
+                    dtype=float).copy()
+                _ev_rules = [str(ev.get('rule', 'unknown'))
+                             for ev in getattr(tr.safety, 'last_events', [])]
+                _audit_row['safety_event_count'] = int(len(_ev_rules))
+                _audit_row['safety_rules'] = '|'.join(_ev_rules)
             feedback = getattr(ctrl, 'record_executed_ed', None)
             if feedback is not None and 'actual_loco_ed' in _pt_info:
                 feedback(_pt_info['actual_loco_ed'])
@@ -2174,6 +2341,8 @@ class TrainFleetEnv:
             'ab_safety_vetoed': ab_safety_vetoed_count,
             'formation_context': self.get_formation_context(),
         }
+        if audit_rows is not None:
+            info['ed_audit'] = audit_rows
         return obs, reward, terminated, truncated, info
 
     def _calculate_reward_decomposed(self, ab_count: int, ed_sum: float,
@@ -2291,16 +2460,25 @@ class TrainFleetEnv:
         #   ⇒ 两段无缝衔接（第一段管 [d_eff, 边界]，第二段管 (边界, ∞)）。
         #   ⚠️ 边界依赖 d_safe（逐列 ATP 同源），故在列循环内取每列的 d_eff。
         _spread_thr_override = float(self.gap_spread_threshold_m)
+        valid_count = 0
+        valid_error = fallback_error = 0.0
         if self.num_trains > 1:
             for i in range(1, self.num_trains):
                 lead_tail = float(self.trains[i - 1].dynamics.pos[-1])
                 actual_gap = lead_tail - float(self._train_heads[i])
                 d_safe = self._atp_safe_gap(i)
+                valid = d_safe is not None
+                valid_count += int(valid)
                 if d_safe is None:
                     d_safe = self._fallback_d_safe()   # 回退（无 ETCS 曲线等，物理同源简化模型）
                 d_eff = GAP_EFF_MARGIN * d_safe
                 # 效率项：gap ≥ d_eff 时，越接近 d_eff（间距越小）奖励越高；再大则衰减到 0。
-                if actual_gap >= d_eff:
+                if self.gap_eff_shape == 'valid_l1':
+                    if valid:
+                        valid_error += abs(actual_gap - d_eff)
+                    else:
+                        fallback_error += abs(actual_gap - d_eff)
+                elif actual_gap >= d_eff:
                     gap_eff_reward += self.gap_eff_w * max(
                         0.0, 1.0 - (actual_gap - d_eff) / float(self.gap_eff_scale_m))
                 _rew_mul_gap.append(
@@ -2332,6 +2510,13 @@ class TrainFleetEnv:
                         gap_spread_penalty -= self.gap_spread_w * _over
                 # 【ADR-043 删】追尾硬罚（-10, gap<5m）与趋势罚（-0.4·shrink）已删除：
                 # 危险项 -60·õ² 已不封顶、量级远大于二者；文献对碰撞的普遍处理 = 大罚 + 终止。
+
+        self.last_valid_gap_count = valid_count
+        if self.gap_eff_shape == 'valid_l1' and self.num_trains > 1:
+            # Use all fallback targets only if there are no computable pairs.
+            pairs = self.num_trains - 1
+            mae = valid_error / valid_count if valid_count else fallback_error / pairs
+            gap_eff_reward = -pairs * self.gap_eff_w * mae / self.gap_eff_scale_m
 
         # 【W4-v11】纵向制动缸压梯度罚（默认关 = 零回归）。
         # 归因：v4 12k 中陡梯度态占 6–8% 步数却贡献约 2/3 超限。此处给 RL 一个
@@ -2440,6 +2625,11 @@ class TrainFleetEnv:
                 + ab_cost
                 + ed_cost
             )
+        # Leader only, per m/s. Keep reference-based AB demand even at ref_w=0.
+        if self.speed_under_w:
+            speed_under = -self.speed_under_w * max(
+                0.0, self.v_min - float(self.trains[0].dynamics.vel[0]))
+            reward += speed_under
         # 【COVER】per-step 正项记录：只记录不参与 reward 计算（reward 已在上式定稿）。
         # 关闭时（默认）完全跳过 ⇒ 数值与语义逐位零回归。
         if self.cover_enabled:
@@ -2468,6 +2658,8 @@ class TrainFleetEnv:
             # （不进 total）；实际性能项记在 reward_perf。
             if self.reward_combine == 'mul':
                 terms['reward_perf'] = float(reward_perf)
+            if self.speed_under_w:
+                terms['speed_under'] = speed_under
             self._last_reward_terms = terms
             self._reward_term_steps = int(getattr(self, '_reward_term_steps', 0)) + 1
             for key, value in terms.items():
