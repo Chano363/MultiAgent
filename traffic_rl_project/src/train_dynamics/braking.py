@@ -214,6 +214,10 @@ BETA_C_TABLE_KPA = {
 }
 BETA_C_SATURATION_REDUCTION_KPA = 140.0   # 货车最大有效减压量（kPa）
 BETA_C_SATURATION = 0.75                  # 常用全制动饱和 β_c
+# 【性能 2026-12-14】查表键排序只与常量表有关：原实现每次调用都 sorted()
+# （位于 Newmark 内层，实测 145k 次/120 步、占 β_c 总耗时 55%）。排序结果缓存，
+# 数值路径与顺序不变。
+_BETA_C_KEYS = sorted(BETA_C_TABLE_KPA)
 
 # 各离散档位对应的减压量（kPa）。EMERGENCY 走独立全制动（β_c=1.0）。
 BRAKE_NOTCH_REDUCTION_KPA = {
@@ -241,7 +245,7 @@ def beta_c(reduction_kpa: float) -> float:
         return BETA_C_TABLE_KPA[50] * (r / 50.0)
     if r >= BETA_C_SATURATION_REDUCTION_KPA:
         return BETA_C_SATURATION
-    keys = sorted(BETA_C_TABLE_KPA)
+    keys = _BETA_C_KEYS
     if r <= keys[-1]:
         i = np.searchsorted(keys, r)
         lo_k, hi_k = keys[i - 1], keys[i]

@@ -24,7 +24,9 @@ from .tractive import tractive_force, throttle_coefficient
 from .braking import (
     braking_force, BrakeShoeType, AirBrakeNotch,
     air_brake_force_n, air_brake_force_real, electric_brake_force_n,
-    notch_from_throttle, cyclic_braking_degrade,
+    notch_from_throttle, cyclic_braking_degrade, beta_c,
+    BRAKE_NOTCH_REDUCTION_KPA, FREIGHT_CONVERTED_SHOE_FORCE_KN,
+    LOCO_CONVERTED_SHOE_FORCE_KN,
     tail_pressure_to_cyl_ratio, cylinder_pressure_gradient,
 )
 from .coupler import (
@@ -49,6 +51,13 @@ except Exception:  # noqa: BLE001  # pragma: no cover
     _HAS_NUMBA = False
 
 _NUMBA_DISABLED = _os.environ.get('TRAIN_RL_NO_NUMBA', '').strip().lower() in ('1', 'true', 'yes')
+# 【性能 2026-12-14】只回退 Newmark 内核（保留车钩 numba 路径）用于逐位对拍。
+_NEWMARK_NUMPY = _os.environ.get(
+    'TRAIN_RL_NEWMARK_NUMPY', '').strip().lower() in ('1', 'true', 'yes')
+# 【性能 A/B 2026-12-14】回到 2026-12-14 优化前的逐车/NumPy 路径，仅用于
+# 同机同时段对照测量；默认关闭，生产路径不受影响。
+_LEGACY_PERF = _os.environ.get(
+    'TRAIN_RL_LEGACY_PERF', '').strip().lower() in ('1', 'true', 'yes')
 
 
 if _HAS_NUMBA:
@@ -96,6 +105,107 @@ if _HAS_NUMBA:
                 f_imp = max_impulse[i]
             out[i] = se * (f_imp + rigid)
         return out
+
+    @_njit(cache=True)
+    def _newmark_step_kernel(
+        pos, vel, acc0, control, mass, grade, curve_radius,
+        davis_w, davis_unit_base, davis_air_coef,
+        coupler_gap, coupler_v_eps, coupler_rigid_k, coupler_stroke,
+        coupler_gain, coupler_max_impulse, xs, fl_tab, fu_tab,
+        free_length, gravity, dt, tol, max_iter,
+    ):
+        """单步 Picard-Newmark（β=1/4, γ=1/2）。
+
+        【性能 2026-12-14】与 `TrainDynamics._step_newmark` 的 NumPy 路径
+        逐项对应：同一公式、同一乘法次序、同一收敛判据、同一回退语义；
+        不使用 fastmath，车钩力复用 `_coupler_force_kernel`。
+        """
+        beta = 0.25
+        gamma = 0.5
+        alpha = 0.5
+        n = pos.shape[0]
+        x_n = pos.copy()
+        v_n = vel.copy()
+        a_n = acc0
+        x_p = x_n + dt * v_n + dt * dt * (0.5 - beta) * a_n
+        v_p = v_n + dt * (1.0 - gamma) * a_n
+        coupler = np.zeros(n)
+        state = np.empty(n)
+        x_final = x_p
+        v_final = v_p
+        a_p = a_n
+        x_new = x_p
+        v_new = v_p
+        converged = False
+        for _ in range(max_iter):
+            e = (x_p[1:] - x_p[:-1]) + free_length
+            dv = v_p[:-1] - v_p[1:]
+            f_adj = _coupler_force_kernel(
+                e, dv, coupler_gap, coupler_v_eps, coupler_rigid_k,
+                coupler_stroke, coupler_gain, coupler_max_impulse,
+                xs, fl_tab, fu_tab)
+            for i in range(n):
+                coupler[i] = 0.0
+            for i in range(n - 1):
+                coupler[i] += f_adj[i]
+                coupler[i + 1] -= f_adj[i]
+            for i in range(n):
+                sp = abs(v_p[i])
+                v_mph = sp * 2.23694
+                unit_r = davis_unit_base[i] + 0.03 * v_mph
+                # 结合次序必须与 NumPy 路径 `air_coef * v_mph ** 2` 一致：
+                # (coef * (v*v))，不能写成 ((coef*v)*v)（差 1 ULP）。
+                air_r = davis_air_coef[i] * (v_mph * v_mph)
+                r_lb = unit_r * davis_w[i] + air_r
+                res = r_lb * 4.44822
+                if sp > 1e-6:
+                    if v_p[i] > 0.0:
+                        res = res * 1.0
+                    elif v_p[i] < 0.0:
+                        res = res * -1.0
+                    else:
+                        res = 0.0
+                else:
+                    res = 0.0
+                cr = curve_radius[i]
+                if cr > 55.0:
+                    w_r = 600.0 / (cr - 55.0)
+                    curve = (mass[i] * gravity) * w_r / 1000.0
+                    av = abs(v_p[i])
+                    if av > 1e-6:
+                        if v_p[i] < 0.0:
+                            curve = curve * -1.0
+                    else:
+                        curve = 0.0
+                else:
+                    curve = 0.0
+                gf = -(mass[i] * gravity) * grade[i]
+                state[i] = ((-res - curve) + gf) + coupler[i]
+            a_p = (control + state) / mass
+            v_cand = v_n + dt * ((1.0 - gamma) * a_n + gamma * a_p)
+            x_cand = x_n + dt * v_n + dt * dt * (
+                (0.5 - beta) * a_n + beta * a_p)
+            v_new = v_p + alpha * (v_cand - v_p)
+            x_new = x_p + alpha * (x_cand - x_p)
+            maxdiff = 0.0
+            for i in range(n):
+                d = abs(x_new[i] - x_p[i])
+                if d > maxdiff:
+                    maxdiff = d
+            x_final = x_cand
+            v_final = v_cand
+            if maxdiff < tol:
+                converged = True
+                break
+            x_p = x_new
+            v_p = v_new
+        if not converged:  # 未收敛（刚性冲击等）：回退松弛值防爆炸
+            x_final = x_new
+            v_final = v_new
+        for i in range(n):
+            if v_final[i] < 0.0:
+                v_final[i] = 0.0
+        return x_final, v_final, a_p
 
 else:  # pragma: no cover
 
@@ -185,6 +295,12 @@ class TrainDynamics:
         self._cyl_gradient = None  # 缓存的每车平衡压系数（首次需要时计算）
 
         n = consist.num_vehicles
+        # 【性能 2026-12-14】机车索引/掩码缓存：consist 构造后不变。
+        # 原实现每步遍历全部 109 车做 is_locomotive 判断（在 Newmark 内层）。
+        self._loco_indices = np.array(
+            [i for i, v in enumerate(consist.vehicles) if v.is_locomotive], dtype=int)
+        self._loco_flags = np.zeros(n, dtype=bool)
+        self._loco_flags[self._loco_indices] = True
         self.pos = np.zeros(n)      # 每节车参考点位置（米）
         self.vel = np.zeros(n)      # 每节车速度（米/秒）
         self.grade = np.zeros(n)    # 每节车所在坡度
@@ -247,6 +363,14 @@ class TrainDynamics:
         # 仅制动力当量（beta_c 查表），不改档位选择、不改 EMERGENCY、不改升压时间。
         # 依据：长大下坡循环制动文献口径普遍 50–70 kPa，140 kPa 属"常用全制动"。
         self.service_reduction_kpa = None
+        # 【性能 2026-12-14】逐车 β_c 缓存。档位是 object 数组（枚举），逐子步
+        # 重建查表/去重占 `_air_braking_forces` 的一半以上。缓存按 notch 指针
+        # 快照增量失效：外部脚本直接改 `_air_brake_notch` 也会被检测到。
+        self._ab_bc = np.zeros(n)
+        self._ab_rise = np.zeros(n)
+        self._ab_notch_ptr = None
+        self._ab_cfg = (self._brake_reduction_override_kpa,
+                        self.service_reduction_kpa)
         self.brake_rise_time_s = 10.0        # 制动缸升压时间（秒，紧急制动 ~10s）
         # Newmark-β Picard 迭代参数（子步进后每控制步迭代 10×此值，是主要算力开销；
         # 设为可调属性，便于在精度/速度间权衡与实测调优）
@@ -328,6 +452,8 @@ class TrainDynamics:
         self._brake_segment = 0
         self._brake_was_active = False
         self._ab_delay_queue = []   # 【AD】episode 间不残留待发中源
+        # 档位整体重置 → 强制下一次 β_c 全量刷新
+        self._ab_notch_ptr = None
 
     def set_initial(self, pos: np.ndarray = None, vel: np.ndarray = None):
         """设置初始位置/速度（米, 米/秒）。"""
@@ -529,11 +655,23 @@ class TrainDynamics:
         约 40%）→ 改为构造后缓存一次，数值口径完全不变。
         """
         vs = self.consist.vehicles
+        mass_t = np.array([v.mass_t for v in vs], dtype=float)
+        axles = np.array([v.no_of_axles for v in vs], dtype=float)
+        area_m2 = np.array([v.frontal_area_m2 for v in vs], dtype=float)
+        drag = np.array([v.drag_coef for v in vs], dtype=float)
+        # 【性能 2026-12-14】单位换算与逐车常量预计算（consist 不变）。
+        # 乘法结合次序与 `_resistance_forces` 原式一致 ⇒ 逐位相同。
+        w = mass_t * 1.10231
+        axle_weight = w / np.maximum(axles, 1)
+        area_sqft = area_m2 * 10.7639
         return {
-            'mass_t': np.array([v.mass_t for v in vs], dtype=float),
-            'axles': np.array([v.no_of_axles for v in vs], dtype=float),
-            'area_m2': np.array([v.frontal_area_m2 for v in vs], dtype=float),
-            'drag': np.array([v.drag_coef for v in vs], dtype=float),
+            'mass_t': mass_t,
+            'axles': axles,
+            'area_m2': area_m2,
+            'drag': drag,
+            'w': w,
+            'unit_base': 1.5 + 18.0 / axle_weight,
+            'air_coef': 0.0018 * area_sqft * drag,
         }
 
     def _resistance_forces(self) -> np.ndarray:
@@ -543,18 +681,12 @@ class TrainDynamics:
         静态参数取自 `_davis_params` 缓存（不逐迭代重建数组）。
         """
         p = self._davis_params
-        mass_t, axles = p['mass_t'], p['axles']
-        area_m2, drag = p['area_m2'], p['drag']
+        w = p['w']
 
         speed = np.abs(self.vel)
-        # Davis 单位换算（与 resistance.py 的 _short_tons/_mph/_sqft 一致）
-        w = mass_t * 1.10231                    # 公吨 -> 短吨
         v_mph = speed * 2.23694                 # m/s -> mph
-        area_sqft = area_m2 * 10.7639           # m² -> ft²
-        axle_weight = w / np.maximum(axles, 1)
-
-        unit_resistance = 1.5 + 18.0 / axle_weight + 0.03 * v_mph
-        air_resistance = 0.0018 * area_sqft * drag * v_mph ** 2
+        unit_resistance = p['unit_base'] + 0.03 * v_mph
+        air_resistance = p['air_coef'] * v_mph ** 2
         r_lb = unit_resistance * w + air_resistance
         forces = r_lb * 4.44822                 # lb -> N
 
@@ -564,7 +696,7 @@ class TrainDynamics:
 
     def _grade_forces(self) -> np.ndarray:
         """坡度阻力（重力沿轨道分量），m*g*grade。"""
-        return -self.masses_kg * G * self.grade
+        return -(self.masses_kg * G) * self.grade
 
     def _curve_resistance_forces(self) -> np.ndarray:
         """曲线附加阻力（TB/T 1407 系）：w_r = 600/(R−55) N/kN，恒阻碍运行。
@@ -593,31 +725,52 @@ class TrainDynamics:
                 )
         return forces
 
-    def _air_braking_forces(self) -> np.ndarray:
-        """空气制动力（与速度方向相反），基于传播后生效的离散档位。
+    def _refresh_ab_bc(self) -> None:
+        """增量刷新逐车 β_c（档位/减压量变化才重算，纯查表无状态）。
 
-        【2026-09-02 P0-3 重标定】改用牵规 β_c 法（braking.py）：
-        常用制动 B_c = β_c(r)·φ_h(v)·K_h，C80 SERVICE(140kPa)≈31 kN/车、
-        紧急≈42 kN/车（50 km/h）—— 与赵紫宁表3-5/实测一致（原李蔚法偏强 2~4 倍）。
+        【性能 2026-12-14】`_air_brake_notch` 是 Object 数组；原实现每子步对
+        109 车做枚举查表 + 去重（实测占 air_braking 一半以上）。这里用指针
+        快照检测变化车辆，只对变化项调用标量 `beta_c`，数值与逐车调用
+        `air_brake_force_real` 完全一致。外部脚本直接改 notch 也会被检测。
+        """
+        cfg = (self._brake_reduction_override_kpa, self.service_reduction_kpa)
+        ptr = np.frombuffer(self._air_brake_notch.tobytes(), dtype=np.intp)
+        if (self._ab_notch_ptr is None or cfg != self._ab_cfg
+                or ptr.shape != self._ab_notch_ptr.shape):
+            changed = np.arange(self.num_vehicles)
+        else:
+            changed = np.flatnonzero(ptr != self._ab_notch_ptr)
+        if not changed.size:
+            return
+        override, service = cfg
+        table = BRAKE_NOTCH_REDUCTION_KPA
+        for i in changed:
+            notch = self._air_brake_notch[i]
+            if override is not None:
+                self._ab_bc[i] = beta_c(float(override))
+            elif service is not None and notch == AirBrakeNotch.SERVICE:
+                self._ab_bc[i] = beta_c(float(service))
+            elif notch == AirBrakeNotch.EMERGENCY:
+                self._ab_bc[i] = 1.0
+            else:
+                self._ab_bc[i] = beta_c(table.get(notch, 0.0))
+            self._ab_rise[i] = self.brake_rise_time_by_notch.get(
+                notch, self.brake_rise_time_s)
+        self._ab_notch_ptr = ptr.copy()
+        self._ab_cfg = cfg
 
-        【2026-09-03 B3】enable_cyclic_degrade=True 时，制动力乘段间衰减因子
-        cyclic_braking_degrade(self._brake_segment)（赵紫宁表5-5 C_β，段2→0.705、
-        段3→0.676，相对首段归一）。默认关闭，不影响既有数值。
+    def _air_braking_forces_legacy(self) -> np.ndarray:
+        """2026-12-14 优化前的逐车实现（仅 ``TRAIN_RL_LEGACY_PERF=1`` 对拍）。
 
-        【2026-09-03 L1】tail_pressure_kpa 给定列尾压强时，制动力乘沿列车平衡压
-        梯度（前部满压 → 后部按刘博阳 L6 比例衰减）。默认 None=无梯度。
+        保留目的：同机同时段 A/B 对照需要可切换的旧路径，且其数值必须与
+        优化前逐位一致（已由 400 步与整程 bitwise 对比验证）。
         """
         n = self.num_vehicles
         forces = np.zeros(n)
         override = self._brake_reduction_override_kpa
-        # 【循环制动减压量 2026-11-08】仅对非紧急的循环制动档（SERVICE）改用
-        # self.service_reduction_kpa 当量；None = 保持档位默认 140 kPa（零回归）。
-        # EMERGENCY 一律不参与该覆盖（安全兜底必须一步到位、按全制动 β=1.0）。
         service_kpa = self.service_reduction_kpa
-        # B3 段间衰减乘子（默认 1.0 = 不衰减，向后兼容）
         degrade = (cyclic_braking_degrade(self._brake_segment)
                    if self.enable_cyclic_degrade else 1.0)
-        # L1 平衡压梯度（默认 None → 全 1.0，向后兼容）
         if self.tail_pressure_kpa is not None and self._cyl_gradient is None:
             ratio = tail_pressure_to_cyl_ratio(self.tail_pressure_kpa)
             self._cyl_gradient = cylinder_pressure_gradient(n, ratio)
@@ -636,23 +789,89 @@ class TrainDynamics:
                           else None)
                 ),
             )
-            # E7：缓解制动力渐变衰减（真实缓解逐步排风，非瞬间释放），避免掉速
             f *= self._air_brake_release_frac[i]
-            # 【2026-08-30】制动缸升压渐入（~10s 上升至峰值，文献标准）
             f *= self._brake_pressure[i]
-            # 【2026-09-03 B3】循环制动段间衰减
             f *= degrade
-            # 【2026-09-03 L1】列尾压强平衡压梯度（后部制动力弱化）
             f *= cyl_grad[i]
             forces[i] = -f * np.sign(self.vel[i]) if abs(self.vel[i]) > 1e-6 else -f
+        return forces
+
+    def _air_braking_forces(self) -> np.ndarray:
+        """空气制动力（与速度方向相反），基于传播后生效的离散档位。
+
+        【2026-09-02 P0-3 重标定】改用牵规 β_c 法（braking.py）：
+        常用制动 B_c = β_c(r)·φ_h(v)·K_h，C80 SERVICE(140kPa)≈31 kN/车、
+        紧急≈42 kN/车（50 km/h）—— 与赵紫宁表3-5/实测一致（原李蔚法偏强 2~4 倍）。
+
+        【2026-09-03 B3】enable_cyclic_degrade=True 时，制动力乘段间衰减因子
+        cyclic_braking_degrade(self._brake_segment)（赵紫宁表5-5 C_β，段2→0.705、
+        段3→0.676，相对首段归一）。默认关闭，不影响既有数值。
+
+        【2026-09-03 L1】tail_pressure_kpa 给定列尾压强时，制动力乘沿列车平衡压
+        梯度（前部满压 → 后部按刘博阳 L6 比例衰减）。默认 None=无梯度。
+        """
+        n = self.num_vehicles
+        if _LEGACY_PERF:
+            return self._air_braking_forces_legacy()
+        # 【性能 2026-12-14】原实现逐车调用 `air_brake_force_real`（135 车 ×
+        # 30 气动子步 → 实测 37% env.step，cProfile tottime 第一）。改为只在
+        # 生效车辆上做等价的向量化运算：β_c 只对**不同减压量**调用标量实现
+        # （保证逐位一致），φ_h 与乘子按原顺序逐项相乘。
+        active = self._air_brake_active
+        if not active.any():
+            return np.zeros(n)
+        idx = np.flatnonzero(active)
+        # β_c 由档位/减压量决定，与速度无关 → 增量缓存（见 `_refresh_ab_bc`）。
+        self._refresh_ab_bc()
+        bc = self._ab_bc[idx]
+        # B3 段间衰减乘子（默认 1.0 = 不衰减，向后兼容）
+        degrade = (cyclic_braking_degrade(self._brake_segment)
+                   if self.enable_cyclic_degrade else 1.0)
+        # L1 平衡压梯度（默认 None → 全 1.0，向后兼容）
+        if self.tail_pressure_kpa is not None and self._cyl_gradient is None:
+            ratio = tail_pressure_to_cyl_ratio(self.tail_pressure_kpa)
+            self._cyl_gradient = cylinder_pressure_gradient(n, ratio)
+        cyl_grad = (self._cyl_gradient if self._cyl_gradient is not None
+                    else np.ones(n))
+        vel = self.vel[idx]
+        v_kmh = np.maximum(np.abs(vel) * 3.6, 0.0)
+        # 牵规换算摩擦系数 φ_h 与 K_h：与 braking.converted_friction_coeff /
+        # air_brake_force_real 同一表达式、同一乘法次序。
+        phi = 0.322 * (v_kmh + 150.0) / (2.0 * v_kmh + 150.0)
+        kh = np.where(self._loco_flags[idx], LOCO_CONVERTED_SHOE_FORCE_KN,
+                      FREIGHT_CONVERTED_SHOE_FORCE_KN)
+        f = bc * phi * kh * 1000.0
+        # E7：缓解制动力渐变衰减（真实缓解逐步排风，非瞬间释放），避免掉速
+        f = f * self._air_brake_release_frac[idx]
+        # 【2026-08-30】制动缸升压渐入（~10s 上升至峰值，文献标准）
+        f = f * self._brake_pressure[idx]
+        # 【2026-09-03 B3】循环制动段间衰减
+        f = f * degrade
+        # 【2026-09-03 L1】列尾压强平衡压梯度（后部制动力弱化）
+        f = f * cyl_grad[idx]
+        forces = np.zeros(n)
+        forces[idx] = np.where(np.abs(vel) > 1e-6, -f * np.sign(vel), -f)
         return forces
 
     def _electric_braking_forces(self, ed_throttle: np.ndarray) -> np.ndarray:
         """机车电制动力（连续，与速度方向相反）。ed_throttle 长度 = 车辆数。"""
         n = self.num_vehicles
         forces = np.zeros(n)
-        for i, v in enumerate(self.consist.vehicles):
-            if v.is_locomotive and ed_throttle[i] > 1e-6:
+        if _LEGACY_PERF:
+            for i, v in enumerate(self.consist.vehicles):
+                if v.is_locomotive and ed_throttle[i] > 1e-6:
+                    f = electric_brake_force_n(
+                        v.mass_t, abs(self.vel[i]), ed_throttle[i],
+                        v.max_power_kw, v.transmission_efficiency,
+                        self.friction_coef,
+                    )
+                    forces[i] = (-f * np.sign(self.vel[i])
+                                 if abs(self.vel[i]) > 1e-6 else -f)
+            return forces
+        # 【性能 2026-12-14】只遍历机车（consist 不变），跳过 106 节货车判断。
+        for i in self._loco_indices:
+            if ed_throttle[i] > 1e-6:
+                v = self.consist.vehicles[i]
                 f = electric_brake_force_n(
                     v.mass_t, abs(self.vel[i]), ed_throttle[i],
                     v.max_power_kw, v.transmission_efficiency,
@@ -876,10 +1095,16 @@ class TrainDynamics:
         # （真实制动缸充风升压，阶跃施加会产生远超真实的纵向冲击）。
         # 升压时间按档位区分（常用 ~18-20s 发散式，紧急 ~10s，李蔚2023）。
         rising = self._air_brake_active & (~self._air_brake_releasing)
-        rise_times = np.array([
-            self.brake_rise_time_by_notch.get(nh, self.brake_rise_time_s)
-            for nh in self._air_brake_notch
-        ])
+        # 【性能 2026-12-14】档位→升压时间查表改为增量缓存（与 β_c 同一快照），
+        # 原实现每子步 109 次枚举字典查询。
+        if _LEGACY_PERF:
+            rise_times = np.array([
+                self.brake_rise_time_by_notch.get(nh, self.brake_rise_time_s)
+                for nh in self._air_brake_notch
+            ])
+        else:
+            self._refresh_ab_bc()
+            rise_times = self._ab_rise
         self._brake_pressure = np.where(
             rising,
             np.minimum(1.0, self._brake_pressure + h / rise_times),
@@ -944,6 +1169,26 @@ class TrainDynamics:
         """
         max_iter = self.newmark_max_iter if max_iter is None else max_iter
         tol = self.newmark_tol if tol is None else tol
+        # 【性能 2026-12-14】NumPy 路径与 Numba 内核逐项等价（同一公式/次序/
+        # 判据/回退）。`TRAIN_RL_NO_NUMBA=1` 强制走下方 NumPy 路径做对拍。
+        # 诊断观察器（newmark_observer）需要 NumPy 路径的 _state_forces 回调；
+        # 激活时回退 NumPy，保证观测口径与原实现一致（生产路径不受影响）。
+        if (_HAS_NUMBA and not _NUMBA_DISABLED and not _NEWMARK_NUMPY
+                and not _LEGACY_PERF
+                and not getattr(self, '_newmark_observer_active', False)):
+            cp = self._cp
+            p = self._davis_params
+            x_final, v_final, a_p = _newmark_step_kernel(
+                self.pos, self.vel, self._acc0, control_forces,
+                self.masses_kg, self.grade, self.curve_radius,
+                p['w'], p['unit_base'], p['air_coef'],
+                cp['gap'], cp['friction_v_eps'], cp['rigid_stiffness_nm'],
+                cp['stroke_m'], cp['gain'], cp['max_impulse_n'],
+                RONG2025_X_M, RONG2025_FL_N, RONG2025_FU_N,
+                self.coupler.free_length_m, G, dt, tol, max_iter)
+            self.pos, self.vel, self._acc0 = x_final, v_final, a_p
+            self.time += dt
+            return
         m = self.masses_kg
         beta, gamma = 0.25, 0.5
         x_n, v_n, a_n = self.pos.copy(), self.vel.copy(), self._acc0
@@ -991,12 +1236,21 @@ class TrainDynamics:
         """每节车独立牵引力。throttle 数组长度 = 车辆数。"""
         n = self.num_vehicles
         forces = np.zeros(n)
-        for i, v in enumerate(self.consist.vehicles):
-            if v.is_locomotive:
-                forces[i] = tractive_force(
-                    v.max_power_kw, v.transmission_efficiency, throttle[i],
-                    abs(self.vel[i]), v.mass_t, self.friction_coef,
-                )
+        if _LEGACY_PERF:
+            for i, v in enumerate(self.consist.vehicles):
+                if v.is_locomotive:
+                    forces[i] = tractive_force(
+                        v.max_power_kw, v.transmission_efficiency, throttle[i],
+                        abs(self.vel[i]), v.mass_t, self.friction_coef,
+                    )
+            return forces
+        # 【性能 2026-12-14】只遍历机车（consist 不变）。
+        for i in self._loco_indices:
+            v = self.consist.vehicles[i]
+            forces[i] = tractive_force(
+                v.max_power_kw, v.transmission_efficiency, throttle[i],
+                abs(self.vel[i]), v.mass_t, self.friction_coef,
+            )
         return forces
 
     def _braking_forces_per_vehicle(self, brake_notch: np.ndarray) -> np.ndarray:
