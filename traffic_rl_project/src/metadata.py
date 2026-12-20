@@ -169,7 +169,7 @@ def build_metadata(project_root: str, case: str, world_cfg: dict, seed, entry: s
         meta.update(extra)
     # 【ADR-021 方向 B】新增两项溯源键（不改动既有任何键；γ/λ 仍随 hyperparameters.algo_params 落盘）
     meta["critic"] = _resolve_critic(extra)
-    meta["reward_schema"] = _resolve_reward_schema()
+    meta.setdefault("reward_schema", _resolve_reward_schema())
     # 【ADR-023】动作通道带宽（动作空间语义，换值即换策略含义）
     meta["ed_mod_coef"] = _resolve_ed_mod_coef()
     return meta

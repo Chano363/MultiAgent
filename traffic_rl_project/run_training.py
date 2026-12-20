@@ -11,7 +11,6 @@
 import argparse
 import logging
 import os
-import sys
 from pathlib import Path
 
 # 【2026-11-08 吞吐治本｜BLAS/OpenMP 线程必须钉成 1，且必须在 import numpy 之前】
@@ -61,6 +60,19 @@ def main():
         cfg.checkpoint_dir = args.checkpoint_dir
     if args.results_dir:
         cfg.results_dir = args.results_dir
+
+    # Early entry guard before any run.log/results-dir side effect: reject
+    # unknown stage, resume/stage contradictions, and synthetic acceptance dirs.
+    from src.trainer.dual_rate_e4 import (
+        assert_update_stage_allowed, dual_rate_entry_guard,
+    )
+    _stage, _is_dual, _synthetic = dual_rate_entry_guard(cfg)
+    if _synthetic:
+        # Only resume+update can reach here; still pass the shared update gate
+        # once before rejecting synthetic fixture directories.
+        assert_update_stage_allowed(Path(cfg.checkpoint_dir).parent)
+        raise RuntimeError(
+            'synthetic acceptance directory cannot enter real training')
 
     # 【2026-10-07 治本｜完整详细日志强制落盘】训练全程 stdout 同步写入 run.log，
     # 位于本次 run 的 results_dir（随产物归档，不污染 outputs/ 根级）。

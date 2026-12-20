@@ -40,7 +40,7 @@ TERM_KEYS = ('speed_band', 'rel_anchor', 'speed_over', 'gap_eff', 'gap_danger',
              #   "各分量之和"与 `total_sum` 有缺口（实测比值 0.993–1.010，非 1）。
              #   `pressure_gradient`（制动缸压梯度罚）——默认 0（恒零），但一旦有
              #   配置打开就同样会"算得出、看不见" ⇒ 一并补上。
-             'notch_smooth', 'pressure_gradient')
+             'notch_smooth', 'pressure_gradient', 'speed_under')
 
 
 class TrainingLogger:

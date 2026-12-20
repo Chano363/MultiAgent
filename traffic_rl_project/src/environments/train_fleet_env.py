@@ -56,6 +56,17 @@ from src.train_dynamics.etcs_braking import (
 # v8 = v7 + 超限项权重 6.0 → 15.0（2026-11-09，ADR-059）：梯度交换比修正，支撑 ADR-058
 # "峰值优化移交 RL"的 1000 kN 目标。项集/形态与 v7 完全相同，仅常量变化；v7 与 v8 结果不可比。
 REWARD_SCHEMA = 'v9-overlimit-w60'
+# ADR-132 B1: locked causal fast-chase observation fields (8 dims).
+FAST_CHASE_OBS_FIELDS = (
+    'lead_tail_minus_self_head_m',
+    'self_head_position_m',
+    'lead_head_speed_mps',
+    'self_head_speed_mps',
+    'target_effective_gap_m',
+    'target_valid',
+    'cyclic_before',
+    'follower_role_is_tail',
+)
 # 【ADR-043】领航列速度项权重（对齐 Zhang2024 式22 Rd=+5；v7 下为跟踪峰值）。
 SPEED_BAND_W = 5.0
 # 【速度带改形 2026-11-08】'ramp' 形态的凸指数：收益随接近上限**边际递增**（1 = 线性，>1 = 越靠上限挣得越快）。
@@ -328,6 +339,24 @@ class TrainFleetEnv:
             config.get('lean_chase_delta_mps', self.LEAN_CHASE_DELTA_MPS))
         self.lean_chase_deadband_m = float(
             config.get('lean_chase_deadband_m', self.LEAN_CHASE_DEADBAND_M))
+        # ADR-131 §4.14: frozen-policy single-factor validation.  When True,
+        # skip only the two follower columns' chase lift
+        #   v_bound_min = max(v_bound_min, chase_v - v_min)
+        # leaving coordination_adj bounds, upper-bound cap, leader
+        # accommodation, traction handoff, ED/AB, single-train control and
+        # safety protection untouched.  Default False = bit-identical path.
+        # ADR-132 B1/B2: dual-rate fast chase inventory (default OFF = legacy
+        # rule path bit-identical).  The fast supply mode is explicit:
+        # learned policy vs rule-expert control supply.
+        _fast_flag = config.get('follower_chase_fast_policy', False)
+        if not isinstance(_fast_flag, bool):
+            raise ValueError('follower_chase_fast_policy must be a boolean')
+        self.follower_chase_fast_policy = _fast_flag
+        self.follower_chase_fast_supply = str(
+            config.get('follower_chase_fast_supply', 'learned'))
+        self._fast_chase_callback = None
+        self.follower_chase_lift_ablation = bool(
+            config.get('follower_chase_lift_ablation', False))
         # 【ADR-080 待验证 2026-11-20：AB 释放迟滞带（诊断 §19.29.3）】
         # 已施加态下，若物理不足判据在最近 N 秒内曾成立 ⇒ 继续保持 AB
         # ⇒ 避免「物理需求一消失即释放」造成的反复施加-释放（相位差来源）。
@@ -590,6 +619,27 @@ class TrainFleetEnv:
         self.follower_traction_handoff = bool(
             config.get('follower_traction_handoff', False))
         self.follower_traction_handoff_coef = 0.5  # 与 ed_mod_coef 默认值一致
+        if self.follower_chase_fast_policy:
+            if self.decompose != 'loco_ed_ab' or self.action_mode != 'modulate':
+                raise ValueError(
+                    "follower_chase_fast_policy requires decompose='loco_ed_ab' and "
+                    "action_mode='modulate'")
+            if self.rule_param_probe:
+                raise ValueError(
+                    "follower_chase_fast_policy cannot be combined with rule_param_probe")
+            if self.mask_lever == 'ed':
+                raise ValueError(
+                    "follower_chase_fast_policy cannot be combined with mask_lever='ed'")
+            if self.follower_chase_lift_ablation:
+                raise ValueError(
+                    "follower_chase_fast_policy cannot be combined with "
+                    "follower_chase_lift_ablation (distinct modes)")
+            if self.follower_chase_fast_supply not in ('learned', 'rule'):
+                raise ValueError(
+                    "follower_chase_fast_supply must be 'learned' or 'rule'")
+            if self.num_trains < 2:
+                raise ValueError(
+                    "follower_chase_fast_policy requires num_trains >= 2 followers")
         if self.follower_traction_handoff:
             if self.decompose != 'loco_ed_ab' or self.action_mode != 'modulate':
                 raise ValueError(
@@ -1077,6 +1127,54 @@ class TrainFleetEnv:
                 self.observation_schema.update({
                     'follower_traction_handoff': True,
                     'follower_traction_handoff_coef': self.follower_traction_handoff_coef,
+                })
+            if self.follower_chase_lift_ablation:
+                self.observation_schema.update({
+                    'follower_chase_lift_ablation': True,
+                    'follower_chase_lift_ablation_scope': (
+                        'skip-follower-chase-vmin-lift; preserve coordination '
+                        'bounds, upper cap, leader accommodation, traction '
+                        'handoff, ED/AB and safety layer'
+                    ),
+                })
+            if self.follower_chase_fast_policy:
+                self.observation_schema.update({
+                    'follower_chase_fast_policy': True,
+                    'follower_chase_fast_supply': self.follower_chase_fast_supply,
+                    'follower_chase_fast_obs_dim': 8,
+                    'follower_chase_fast_obs_fields': list(FAST_CHASE_OBS_FIELDS),
+                    'follower_chase_fast_obs_units': {
+                        'lead_tail_minus_self_head_m': 'm',
+                        'self_head_position_m': 'm',
+                        'lead_head_speed_mps': 'm/s',
+                        'self_head_speed_mps': 'm/s',
+                        'target_effective_gap_m': 'm',
+                        'target_valid': 'bool',
+                        'cyclic_before': 'bool',
+                        'follower_role_is_tail': 'bool',
+                    },
+                    'follower_chase_fast_obs_timing': {
+                        'lead_tail_minus_self_head_m': 'lead_tail(post_t)-self_head(pre_t), float64 before float32',
+                        'self_head_position_m': 'self_head(pre_t)',
+                        'lead_head_speed_mps': 'lead_head_speed(post_t)',
+                        'self_head_speed_mps': 'self_head_speed(pre_t)',
+                        'target_effective_gap_m': 'control_time _formation_ref_gap(ti)',
+                        'target_valid': 'control_time _atp_safe_gap(ti) is not None',
+                        'cyclic_before': 'self controller _cyclic_braking before this step',
+                        'follower_role_is_tail': 'static follower role (middle=0, tail=1)',
+                    },
+                    'follower_chase_fast_obs_dtype': 'float32',
+                    'follower_chase_fast_position_transform': (
+                        'lead_tail_position_m = self_head_position_m + '
+                        'lead_tail_minus_self_head_m; relative gap computed '
+                        'in float64 before float32 policy obs'),
+                    'follower_chase_fast_action_schema': (
+                        'b in {0,1}; when b=1 v_req_mps in [v_min,v_max]; '
+                        'decode off=coord_vmin_adj, on=max(coord_vmin_adj, '
+                        'clip(v_req,v_min,v_max)-v_min)'),
+                    'follower_chase_fast_precision': (
+                        'expert/label/control float64; policy obs float32 after '
+                        'reversible relative transform'),
                 })
             # 【ADR-074】loco_notch_incr：每机车 1 维（级位增量）；其它 decompose：2 维 [ed_mod, ab_mod]
             self.act_dim = 1 if self.decompose == 'loco_notch_incr' else 2
@@ -1910,6 +2008,66 @@ class TrainFleetEnv:
                 errs.append(gap - GAP_EFF_MARGIN * d_safe)
         return (float(np.mean(errs)) if errs else 0.0), float(np.min(gaps))
 
+    def set_fast_chase_provider(self, provider):
+        """B2: register/list the external fast-chase action provider.
+
+        The environment never synthesizes a rule fallback in fast-policy mode.
+        For rule-supply control or expert collection the caller explicitly
+        passes a provider (e.g. RuleFastProvider).
+        """
+        if provider is not None and not callable(provider):
+            raise TypeError('fast chase provider must be callable or None')
+        if provider is not None and self.follower_chase_fast_policy:
+            psup = getattr(provider, 'supply', None)
+            if psup is not None and psup != self.follower_chase_fast_supply:
+                raise ValueError(
+                    'fast chase provider supply_mode=' + str(psup) +
+                    ' conflicts with env follower_chase_fast_supply=' +
+                    str(self.follower_chase_fast_supply) +
+                    '; no implicit rule fallback/ambiguous supplier allowed')
+        self._fast_chase_callback = provider
+
+    def _fast_chase_observation(self, ti: int):
+        """B1: causal observation at follower ti's control time.
+
+        Sequence: preceding column already stepped (post t), acting column
+        still pre-step t (state after t-1).  Positions are transformed to a
+        float64 relative gap before casting the policy vector to float32;
+        the transform is reversible and recorded in observation_schema.
+        """
+        if ti <= 0:
+            raise ValueError('fast chase observation only for follower trains')
+        lead_dyn = self.trains[ti - 1].dynamics
+        self_dyn = self.trains[ti].dynamics
+        lead_tail_pos = float(lead_dyn.pos[-1])
+        lead_head_speed = float(lead_dyn.vel[0])
+        self_head_pos = float(self_dyn.pos[0])
+        self_head_speed = float(self_dyn.vel[0])
+        gap_delta = lead_tail_pos - self_head_pos  # float64 before float32 obs
+        d_safe = self._atp_safe_gap(ti)
+        target_valid = d_safe is not None
+        target = GAP_EFF_MARGIN * (
+            float(d_safe) if target_valid else float(self._fallback_d_safe()))
+        cyclic_before = bool(self.multi_loco_controllers[ti]._cyclic_braking)
+        is_tail = bool(ti == 2)
+        obs = np.asarray([
+            gap_delta, self_head_pos, lead_head_speed, self_head_speed,
+            target, float(target_valid), float(cyclic_before), float(is_tail),
+        ], dtype=np.float32)
+        detail = {
+            'lead_tail_minus_self_head_m': gap_delta,
+            'lead_tail_position_m': lead_tail_pos,
+            'lead_head_speed_mps': lead_head_speed,
+            'self_head_position_m': self_head_pos,
+            'self_head_speed_mps': self_head_speed,
+            'target_effective_gap_m': float(target),
+            'target_valid_bool': bool(target_valid),
+            'cyclic_before_bool': bool(cyclic_before),
+            'follower_role_is_tail': bool(is_tail),
+            'gap_err_control_m': float(gap_delta - target),
+            'timestamp': 'lead post-step t / self pre-step t',
+        }
+        return obs, detail
     def _step_decomposed_fleet(self, actions: np.ndarray):
         """decompose 模式 step：逐机车动作 → 控制器 → 单列 _step_decomposed。
 
@@ -1940,6 +2098,12 @@ class TrainFleetEnv:
         a = 0
         # 【阶段 0.5 审计 2026-12-05】逐列车裁剪/请求记录；默认 None = 零开销。
         audit_rows = [] if self.record_ed_audit else None
+        raw_step_index = int(self.steps)
+        fast_events = []
+        if self.follower_chase_fast_policy and self._fast_chase_callback is None:
+            raise RuntimeError(
+                'follower_chase_fast_policy=True requires an external fast-chase '
+                'provider/callback; no rule fallback is allowed')
         # 【C 组 2026-11-08】编队级 ED/速度快照：本步决策前**一次采样**，供
         # ed_release_timing_guard 与 speed_convergence_share 共用。
         # 只用各列控制器上一步已提交的 ED 请求（_previous_ed）与本步起始队首速度，
@@ -1972,6 +2136,8 @@ class TrainFleetEnv:
             n_loco = len(tr.loco_indices)
             # 【阶段 0.5 审计】残差分支会回填规则基线；其余动作模式保持 None。
             baseline_edab = None
+            _fast_event = None
+            _pre_env_final_ed = None
             ab_request_class_row = None
             rl = actions[a:a + n_loco]
             # 【A1-final 双向列距维持，2026-09-09。C3 铁证：长大下坡"位置→坡度→速度"
@@ -2020,7 +2186,73 @@ class TrainFleetEnv:
                 # follower 仍明显落后（gap_err>死区）时，把缓解线(v_min)抬高到
                 # "仅比 lead 快一个小量"的目标速度，使 follower 在带内常态获得正向加速度，
                 # 持续缩距直到 gap_err 落入死区（进入死区后撤销 chase，防追过头压迫前列）。
-                if gap_err > self.lean_chase_deadband_m:
+                _fast_event = None
+                if self.follower_chase_fast_policy:
+                    if self._fast_chase_callback is None:
+                        raise RuntimeError(
+                            'follower_chase_fast_policy=True requires an external '
+                            'fast-chase provider/callback; no rule fallback is allowed')
+                    vmin_coord = float(v_bound_min)
+                    obs_fast, detail_fast = self._fast_chase_observation(ti)
+                    try:
+                        _fast_out = self._fast_chase_callback(
+                            self, ti, obs_fast, detail_fast, raw_step_index)
+                    except TypeError as exc:
+                        raise TypeError(
+                            'fast-chase callback signature must be '
+                            'provider(env, ti, obs_fast, detail, raw_step_index)') from exc
+                    if not isinstance(_fast_out, dict):
+                        raise ValueError(
+                            'fast-chase callback must return a dict with b and v_req_mps')
+                    if 'b' not in _fast_out or 'v_req_mps' not in _fast_out:
+                        raise ValueError(
+                            'fast-chase callback result missing required field(s) b/v_req_mps')
+                    _b_raw = _fast_out['b']
+                    if isinstance(_b_raw, (bool, np.bool_)):
+                        _b = int(_b_raw)
+                    elif isinstance(_b_raw, (int, np.integer)):
+                        _b = int(_b_raw)
+                    elif (isinstance(_b_raw, (float, np.floating))
+                          and np.isfinite(float(_b_raw))
+                          and float(_b_raw) in (0.0, 1.0)):
+                        _b = int(_b_raw)
+                    else:
+                        raise ValueError(
+                            f'fast-chase b must be 0/1, got {_b_raw!r}')
+                    if _b not in (0, 1):
+                        raise ValueError(f'fast-chase b must be 0/1, got {_fast_out["b"]!r}')
+                    _v_req_raw = float(_fast_out['v_req_mps'])
+                    if not np.isfinite(_v_req_raw):
+                        raise ValueError('fast-chase v_req_mps must be finite')
+                    if _b == 0:
+                        decoded_vmin = vmin_coord
+                    else:
+                        _v_req_clip = float(np.clip(_v_req_raw, self.v_min, self.v_max))
+                        decoded_vmin = max(vmin_coord, _v_req_clip - self.v_min)
+                    v_bound_min = float(decoded_vmin)
+                    _fast_aux = _fast_out.get('aux', None)
+                    _fast_event = {
+                        'step': raw_step_index, 'ti': int(ti),
+                        'column': 'middle' if ti == 1 else ('tail' if ti == 2 else f'train{ti}'),
+                        'obs': obs_fast.tolist(), 'obs_fields': list(FAST_CHASE_OBS_FIELDS),
+                        'obs_detail': detail_fast,
+                        'b': int(_b), 'v_req_mps': float(_v_req_raw),
+                        'v_req_clipped_mps': float(_v_req_clip) if _b == 1 else None,
+                        'coord_vmin_adj': float(vmin_coord),
+                        'decoded_v_bound_min': float(decoded_vmin),
+                        'log_prob': (float(_fast_aux.get('log_prob'))
+                                     if isinstance(_fast_aux, dict)
+                                     and _fast_aux.get('log_prob') is not None else None),
+                        'z': (float(_fast_aux.get('z'))
+                              if isinstance(_fast_aux, dict)
+                              and _fast_aux.get('z') is not None else None),
+                        'x': (float(_fast_aux.get('x'))
+                              if isinstance(_fast_aux, dict)
+                              and _fast_aux.get('x') is not None else None),
+                        'fast_aux': _fast_aux,
+                    }
+                elif (gap_err > self.lean_chase_deadband_m
+                        and not self.follower_chase_lift_ablation):
                     chase_v = float(np.clip(
                         lead_speed + self.lean_chase_delta_mps, self.v_min, self.v_max))
                     v_bound_min = max(v_bound_min, chase_v - self.v_min)
@@ -2184,6 +2416,8 @@ class TrainFleetEnv:
                     tr, rl_eff, v_max=self.v_max, v_min=self.v_min,
                     v_max_adj=v_bound_max, v_min_adj=v_bound_min,
                 )
+                if self.follower_chase_fast_policy:
+                    _pre_env_final_ed = np.asarray(final_edab, dtype=float).copy()
             # 【A1b 带内追逐】协调偏置的正 traction 注入 decompose 的 ed 通道（负 ed=牵引）：
             # 仅当本步规则在"带内非制动段"（_cyclic_braking==False）且不在电梯制动中
             # 才注入——制动/ED 段仍以安全为准，避免"边追边制"冲突。
@@ -2246,6 +2480,41 @@ class TrainFleetEnv:
             ab_count += int(np.sum(final_edab[:, 1] < 0))
             ed_sum += float(np.sum(final_edab[:, 0]))
             _pt_info = tr.step(final_edab)[-1]
+            if _fast_event is not None:
+                _fast_event['controller_baseline_ed'] = (
+                    np.asarray(baseline_edab, dtype=float)[:, 0].tolist()
+                    if baseline_edab is not None else None)
+                _fast_event['controller_baseline_ab'] = (
+                    np.asarray(baseline_edab, dtype=float)[:, 1].tolist()
+                    if baseline_edab is not None else None)
+                _fast_event['controller_final_ed'] = (
+                    _pre_env_final_ed[:, 0].tolist()
+                    if _pre_env_final_ed is not None else None)
+                _fast_event['env_final_ed'] = np.asarray(final_edab, dtype=float)[:, 0].tolist()
+                _fast_event['env_final_ab'] = np.asarray(final_edab, dtype=float)[:, 1].tolist()
+                _fast_event['actual_loco_ed'] = np.asarray(
+                    _pt_info.get('actual_loco_ed', np.full(n_loco, np.nan)),
+                    dtype=float).tolist()
+                _fast_event['actions_modified'] = bool(
+                    _pt_info.get('actions_modified', False))
+                _fast_event['ab_safety_vetoed'] = bool(
+                    _pt_info.get('ab_safety_vetoed', False))
+                _fast_event['safety_events'] = [
+                    str(ev.get('rule', 'unknown'))
+                    for ev in getattr(tr.safety, 'last_events', [])]
+                _fb = getattr(tr.dynamics, '_force_breakdown', None)
+                if isinstance(_fb, dict):
+                    _fast_event['actual_tractive_n'] = np.asarray(
+                        _fb.get('tractive_n', []), dtype=float).tolist()
+                    _fast_event['actual_ed_n'] = np.asarray(
+                        _fb.get('ed_n', []), dtype=float).tolist()
+                    _fast_event['actual_air_n'] = np.asarray(
+                        _fb.get('air_n', []), dtype=float).tolist()
+                else:
+                    _fast_event['actual_tractive_n'] = None
+                    _fast_event['actual_ed_n'] = None
+                    _fast_event['actual_air_n'] = None
+                fast_events.append(_fast_event)
             if _audit_row is not None and _discrete_ab:
                 # 安全层最终权限的留痕（规则分支见 ab_branch）：
                 # 车钩力/ATP 对 ED 投影的修改、AB 新源 veto 与最终实际 ED。
@@ -2277,6 +2546,9 @@ class TrainFleetEnv:
             iface = np.abs(tr.dynamics.coupler_interface_forces())
             iface_max = float(np.max(iface)) if iface.size else 0.0
             self._step_coupler_peak_n = max(self._step_coupler_peak_n, iface_max)
+            if _fast_event is not None:
+                _fast_event['actual_coupler_interface_n'] = np.asarray(
+                    iface, dtype=float).tolist()
             interface = iface
             if interface.size:
                 self._peak_coupler_n = max(self._peak_coupler_n, float(np.max(interface)))
@@ -2343,6 +2615,9 @@ class TrainFleetEnv:
         }
         if audit_rows is not None:
             info['ed_audit'] = audit_rows
+        if self.follower_chase_fast_policy:
+            info['fast_chase_events'] = fast_events
+            self._last_fast_chase_events = fast_events
         return obs, reward, terminated, truncated, info
 
     def _calculate_reward_decomposed(self, ab_count: int, ed_sum: float,

@@ -43,12 +43,8 @@ def _worker_init(cfg):
     # 固定单线程：① 避免 worker 间线程超订阅（每个 worker 已独占一核）；
     # ② 保证策略前向的浮点归约顺序确定 → 同 seed 多次运行逐位可复现。
     torch.set_num_threads(1)
-    env = _build_env(cfg)
-    agent = _build_agents(env, cfg, 'cpu')
-    num_agents = int(getattr(env, 'num_agents', 0)) or int(getattr(env, 'num_trains', 1))
-    act_dim = int(getattr(env, 'act_dim', 1)) or int(cfg.env_cfg.get('action_dim', 1))
-    inter = MappoFleetInteraction(agent, env, num_agents=num_agents, act_dim=act_dim,
-                                  decision_interval=cfg.decision_interval)
+    from src.trainer.registry import Registry
+    env, agent, inter = Registry.build(cfg, 'cpu')
     _W.update(env=env, agent=agent, inter=inter, cfg=cfg)
 
 
@@ -58,6 +54,9 @@ def _load_weights(agent, payload):
     只同步前向所需：policy/value 权重 + value_norm 的 mean/std（get_value 反归一化用）。
     优化器/value_norm.count 只归父进程（唯一 update 执行者），worker 无需。
     """
+    if hasattr(agent, 'load_weights_payload'):
+        agent.load_weights_payload(payload)
+        return
     agent.policy.load_state_dict(payload['policy'])
     agent.value.load_state_dict(payload['value'])
     agent.value_norm.mean = payload['vn_mean']
@@ -65,7 +64,9 @@ def _load_weights(agent, payload):
 
 
 def _weights_payload(agent) -> dict:
-    """父进程当前权重的可 pickle 快照（跨设备统一搬到 CPU）。"""
+    """父进程当前权重的可 pickle 快照（兼容双频 bundle）。"""
+    if hasattr(agent, 'weights_payload'):
+        return agent.weights_payload()
     payload = {
         'policy': {k: v.detach().cpu() for k, v in agent.policy.state_dict().items()},
         'value': {k: v.detach().cpu() for k, v in agent.value.state_dict().items()},
@@ -94,6 +95,8 @@ def _rollout_once(payload, init, max_steps, rand_seed):
     torch.manual_seed(rand_seed)
     np.random.seed(rand_seed % (2 ** 32))
     random.seed(rand_seed)
+    if hasattr(agent, 'reseed_fast_sampling'):
+        agent.reseed_fast_sampling((int(rand_seed) + 104729) % (2 ** 31 - 1))
     if getattr(env, '_start_rand', None) is not None:
         env._start_rand['rng'] = np.random.default_rng(rand_seed)
 
@@ -109,6 +112,10 @@ def _rollout_once(payload, init, max_steps, rand_seed):
 
     di = max(1, int(cfg.decision_interval))
     transitions = []
+    trace = None
+    if getattr(cfg, 'decision_trace', False):
+        from src.trainer.decision_trace import DecisionTrace
+        trace = DecisionTrace(env, rand_seed)
     ep_reward, ep_peak, ep_viol, step, done = 0.0, 0.0, 0, 0, False
     gap_err_sum, gap_min, gap_steps = 0.0, float('inf'), 0
     while not done and step < max_steps:
@@ -121,10 +128,15 @@ def _rollout_once(payload, init, max_steps, rand_seed):
         for _ in range(di):
             nxt, r_step, term, trunc, info = env.step(env_act)
             acc += r_step
+            if trace is not None:
+                trace.record(env, info)
             if cover_step_acc is not None and getattr(env, '_cover_step_terms', None):
                 for _k in cover_step_acc:
                     cover_step_acc[_k] += float(env._cover_step_terms.get(_k, 0.0))
             step += 1
+            _raw_done = bool(term or trunc or step >= max_steps)
+            if hasattr(inter, 'observe_raw_step'):
+                inter.observe_raw_step(r_step, _raw_done, info)
             if term or trunc or step >= max_steps:
                 break
         reward = acc
@@ -142,8 +154,12 @@ def _rollout_once(payload, init, max_steps, rand_seed):
             gap_steps += 1
         obs = nxt
 
+    fast_buffer = (agent.export_fast_buffer()
+                   if hasattr(agent, 'export_fast_buffer') else None)
     return {
         'transitions': transitions,
+        'fast_buffer': fast_buffer,
+        'decision_trace': trace.arrays(di) if trace is not None else None,
         'reward': float(ep_reward),
         'peak': float(ep_peak),
         'viol': int(ep_viol),

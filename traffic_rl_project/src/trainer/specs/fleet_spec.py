@@ -13,8 +13,10 @@ horizon >=1500 步时 on-policy 随机探索踩进"暴力 AB 吸态"且 value �
 - 与 ADR-013 分层（安全规则层确定性执行 + RL 只学编队协同）自洽。
 """
 
+import hashlib
 import json
 import logging
+import os
 import time
 from copy import deepcopy
 from datetime import datetime
@@ -23,6 +25,44 @@ from pathlib import Path
 import numpy as np
 
 from src.algorithms.mappo_agent import MAPPOAgent
+from src.trainer.specs.fast_chase_spec import (
+    expert_label_from_detail as fast_chase_expert_label_from_detail,
+    labels_from_fast_events as fast_chase_labels_from_fast_events,
+    fast_chase_bc_loss, fit_fast_chase_bc, fast_chase_bc_judge,
+    FAST_CHASE_BC_TRAIN_FRACTION,
+    fast_chase_bc_proposed_gate, rng_state_digests,
+    split_fast_chase_time_blocks,
+)
+
+
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _canonical_arrays_sha256(arrays: dict) -> str:
+    h = hashlib.sha256()
+    for key in sorted(arrays):
+        arr = np.asarray(arrays[key])
+        h.update(key.encode('utf-8'))
+        h.update(str(arr.dtype).encode('ascii'))
+        h.update(str(arr.shape).encode('ascii'))
+        h.update(np.ascontiguousarray(arr).tobytes())
+    return h.hexdigest()
+
+
+def _atomic_json(path: Path, payload) -> None:
+    path = Path(path)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False),
+                   encoding='utf-8')
+    os.replace(tmp, path)
+
+
+def _save_npz(path: Path, arrays: dict) -> None:
+    path = Path(path)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.npz')
+    np.savez_compressed(tmp, **arrays)
+    os.replace(tmp, path)
 
 logger = logging.getLogger('FleetSpec')
 
@@ -87,6 +127,7 @@ def warm_start_decompose_bc(
     init_speed: float = 80.0 / 3.6,
     save_dir: str = None,
     metadata: dict = None,
+    bc_weight_mode: str = 'none',
 ):
     """用规则基线 rollout 采集 (obs, [0,0]) 并预训练策略：mean→0 + std→~0.1。
 
@@ -144,6 +185,21 @@ def warm_start_decompose_bc(
     logger.info(f"[BC] 规则基线演示采集开始：{episodes} 集 × ≤{max_steps} 步/集"
                 f"（采集期间无进度条属正常，下面逐集打印）")
     bc_obs, bc_acts = [], []
+    _fast_mode = bool(getattr(env, 'follower_chase_fast_policy', False))
+    _fast_agent = getattr(agent, 'fast', None)
+    _fast_saved_provider = getattr(env, '_fast_chase_callback', None)
+    _fast_saved_supply = getattr(env, 'follower_chase_fast_supply', 'learned')
+    _fast_obs_list, _fast_b_list, _fast_x_list = [], [], []
+    _fast_step_ids, _fast_ti_list = [], []
+    _fast_vreq_list, _fast_gap_err_list, _fast_raw_vreq_list = [], [], []
+    _fast_clipped_high_list, _fast_clipped_low_list, _fast_target_valid_list = [], [], []
+    _fast_step_counter = 0
+    if _fast_mode:
+        from src.trainer.dual_rate import RuleFastProvider
+        # Expert collection explicitly uses rule supply; restore both mode and
+        # provider in finally so the learned policy arm cannot keep rule fallback.
+        env.follower_chase_fast_supply = 'rule'
+        env.set_fast_chase_provider(RuleFastProvider(env))
     _saved_audit = []
     if _handoff_mode:
         # 专家轨迹在完整规则模式下采集（规则正常注入牵引），标签从其
@@ -201,6 +257,28 @@ def warm_start_decompose_bc(
                     action = np.zeros((env.num_agents, 2), dtype=np.float32)  # [0,0]=复现规则基线
                 obs_row = np.asarray(obs, dtype=np.float32).reshape(env.num_agents, -1)
                 next_obs, r, term, trunc, info = env.step(action)
+                if _fast_mode and _fast_agent is not None:
+                    expected_followers = int(env.num_trains) - 1
+                    labels = fast_chase_labels_from_fast_events(
+                        info.get('fast_chase_events') or [],
+                        env.v_min, env.v_max,
+                        expected_followers=expected_followers)
+                    n_rows = int(labels['obs'].shape[0])
+                    for _j in range(n_rows):
+                        _det = labels['details'][_j]
+                        _fast_obs_list.append(
+                            np.asarray(labels['obs'][_j], dtype=np.float32))
+                        _fast_b_list.append(int(labels['b'][_j]))
+                        _fast_x_list.append(float(labels['x'][_j]))
+                        _fast_ti_list.append(int(labels['ti'][_j]))
+                        _fast_vreq_list.append(float(labels['v_req_mps'][_j]))
+                        _fast_gap_err_list.append(float(_det['gap_err_m']))
+                        _fast_raw_vreq_list.append(float(_det['raw_v_req_mps']))
+                        _fast_clipped_high_list.append(bool(_det['clipped_high']))
+                        _fast_clipped_low_list.append(bool(_det['clipped_low']))
+                        _fast_target_valid_list.append(bool(_det['target_valid']))
+                    _fast_step_ids.extend([_fast_step_counter] * n_rows)
+                    _fast_step_counter += 1
                 if _handoff_mode:
                     label = _handoff_expert_labels(
                         env, info, float(env.follower_traction_handoff_coef))
@@ -215,6 +293,9 @@ def warm_start_decompose_bc(
             logger.info(f"[BC] 采集 {ep + 1}/{episodes} 集完成：本集 {step} 步，"
                         f"累计 {len(bc_obs)} 步，已耗时 {time.time() - t_bc:.0f}s")
     finally:
+        if _fast_mode:
+            env.follower_chase_fast_supply = _fast_saved_supply
+            env.set_fast_chase_provider(_fast_saved_provider)
         if _handoff_mode:
             env.follower_traction_handoff = bool(
                 getattr(env, '_bc_saved_handoff', True))
@@ -226,6 +307,10 @@ def warm_start_decompose_bc(
     num_agents = int(env.num_agents)
     obs_arr = np.asarray(bc_obs, dtype=np.float32).reshape(-1, agent.obs_per_drone)
     act_arr = np.asarray(bc_acts, dtype=np.float32).reshape(-1, agent.act_per_drone)
+    if _fast_mode and _fast_agent is not None and not _fast_obs_list:
+        raise RuntimeError(
+            'learned fast chase BC collected no expert events; refusing to skip '
+            'the fast-side judge')
     if _handoff_mode:
         assert act_arr.shape[1] >= 2
         assert np.all(act_arr[:, 1] == 0), '追距牵引移交的 AB 标签必须为 0/FOLLOW'
@@ -243,6 +328,134 @@ def warm_start_decompose_bc(
     )
     obs_t = torch.as_tensor(obs_arr, dtype=torch.float32, device=agent.device)
     act_t = torch.as_tensor(act_arr, dtype=torch.float32, device=agent.device)
+    out = Path(save_dir) if save_dir else None
+    if out is not None:
+        out.mkdir(parents=True, exist_ok=True)
+
+    weight_t = None
+    weight_stats = {'mode': bc_weight_mode}
+    weights_arr = np.ones((obs_arr.shape[0],), dtype=np.float32)
+
+    # Fast labels and split are materialized before fitting so a collect-stage
+    # stop retains per-step/per-column labels, split and weight summaries.
+    fast_fit = None
+    fast_judge = None
+    fast_holdout_judge = None
+    fast_split_meta = None
+    fast_gate = None
+    fast_payload = None
+    _f_split = None
+    _f_obs = _f_b = _f_x = None
+    if _fast_agent is not None and _fast_obs_list:
+        _f_obs = np.stack(_fast_obs_list, axis=0).astype(np.float32)
+        _f_b = np.asarray(_fast_b_list, dtype=np.int64)
+        _f_x = np.asarray(_fast_x_list, dtype=np.float64)
+        _f_split = split_fast_chase_time_blocks(
+            _f_obs, _f_b, _f_x,
+            num_followers=int(env.num_trains) - 1,
+            raw_step_ids=np.asarray(_fast_step_ids))
+        holdout_start_step = int(len(_f_split['train']['step_indices']))
+        holdout_start_row = int(len(_f_split['train']['row_indices']))
+        total_steps = int(_f_split['train']['counts']['steps']
+                          + _f_split['holdout']['counts']['steps'])
+        total_rows = int(_f_split['train']['counts']['rows']
+                         + _f_split['holdout']['counts']['rows'])
+        total_top = int(np.sum((_f_x >= 1.0 - 1e-9) & (_f_b > 0)))
+        top_sum = int(_f_split['train']['counts']['top_endpoint']
+                      + _f_split['holdout']['counts']['top_endpoint'])
+        if top_sum != total_top:
+            raise RuntimeError('fast BC endpoint labels were altered during split')
+        holdout_top = int(_f_split['holdout']['counts']['top_endpoint'])
+        fast_split_meta = {
+            'schema': _f_split['schema'],
+            'num_followers': int(_f_split['num_followers']),
+            'block_steps': _f_split['block_steps'],
+            'n_blocks': int(_f_split['n_blocks']),
+            'split_block': int(_f_split['split_block']),
+            'train_fraction': float(FAST_CHASE_BC_TRAIN_FRACTION),
+            'total_steps': total_steps,
+            'total_rows': total_rows,
+            'holdout_start_step': holdout_start_step,
+            'holdout_start_row': holdout_start_row,
+            'train_step_slice': [0, holdout_start_step],
+            'holdout_step_slice': [holdout_start_step, total_steps],
+            'train_row_slice': [0, holdout_start_row],
+            'holdout_row_slice': [holdout_start_row, total_rows],
+            'train_counts': dict(_f_split['train']['counts']),
+            'holdout_counts': dict(_f_split['holdout']['counts']),
+            'endpoint_coverage': {
+                'train_top_endpoint': int(_f_split['train']['counts']['top_endpoint']),
+                'holdout_top_endpoint': holdout_top,
+                'total_top_endpoint': total_top,
+                'holdout_endpoint_samples': holdout_top,
+                'endpoint_generalization': (
+                    'untested' if holdout_top == 0 else 'tested'),
+            },
+        }
+        fast_payload = {
+            'step_id': np.asarray(_fast_step_ids, dtype=np.int64),
+            'ti': np.asarray(_fast_ti_list, dtype=np.int64),
+            'obs': _f_obs,
+            'b': _f_b,
+            'x': _f_x,
+            'v_req_mps': np.asarray(_fast_vreq_list, dtype=np.float64),
+            'gap_err_m': np.asarray(_fast_gap_err_list, dtype=np.float64),
+            'raw_v_req_mps': np.asarray(_fast_raw_vreq_list, dtype=np.float64),
+            'clipped_high': np.asarray(_fast_clipped_high_list, dtype=bool),
+            'clipped_low': np.asarray(_fast_clipped_low_list, dtype=bool),
+            'target_valid': np.asarray(_fast_target_valid_list, dtype=bool),
+        }
+
+    slow_payload = {'obs': obs_arr, 'acts': act_arr, 'weights': weights_arr}
+    slow_data_hash = _canonical_arrays_sha256(slow_payload)
+    weights_hash = _canonical_arrays_sha256({'weights': weights_arr})
+    artifact_hashes = {}
+    if out is not None:
+        _save_npz(out / 'bc_slow_data.npz', slow_payload)
+        _atomic_json(out / 'bc_weight_stats.json', {
+            'mode': bc_weight_mode,
+            'stats': weight_stats,
+            'weights_sha256': weights_hash,
+            'n_samples': int(obs_arr.shape[0]),
+            'obs_dim': int(agent.obs_per_drone),
+            'act_dim': int(agent.act_per_drone),
+        })
+        if fast_payload is not None:
+            _save_npz(out / 'bc_fast_labels.npz', fast_payload)
+            fast_labels_hash = _canonical_arrays_sha256(fast_payload)
+            fast_split_meta['fast_labels_sha256'] = fast_labels_hash
+            _atomic_json(out / 'bc_fast_split.json', fast_split_meta)
+        _atomic_json(out / 'bc_collect.done.json', {
+            'n_samples': int(obs_arr.shape[0]),
+            'obs_dim': int(agent.obs_per_drone),
+            'act_dim': int(agent.act_per_drone),
+            'slow_data_sha256': slow_data_hash,
+            'weights_sha256': weights_hash,
+            'episodes': int(episodes),
+            'max_steps': int(max_steps),
+            'fast_chase_collected': bool(fast_split_meta is not None),
+            'fast_chase_labels_sha256': (
+                fast_split_meta.get('fast_labels_sha256')
+                if fast_split_meta is not None else None),
+            'follower_chase_fast_policy': bool(_fast_mode),
+            'follower_chase_fast_supply': (
+                ('learned' if _fast_agent is not None else 'rule')
+                if _fast_mode else None),
+        })
+        artifact_names = ['bc_slow_data.npz', 'bc_weight_stats.json',
+                          'bc_collect.done.json']
+        if fast_payload is not None:
+            artifact_names += ['bc_fast_labels.npz', 'bc_fast_split.json']
+        artifact_hashes = {
+            name: _file_sha256(out / name) for name in artifact_names}
+
+    stage = os.environ.get('DUAL_RATE_STAGE', '').strip().lower()
+    if _fast_mode and stage == 'collect':
+        logger.info('[BC] DUAL_RATE_STAGE=collect: collection artifacts saved; '
+                    'stopping before fit')
+        return int(obs_arr.shape[0])
+
+    bc_pre_rng = rng_state_digests(_fast_agent)
 
     # BC has its own learning rate and policy-only optimizer. Leave the RL
     # optimizer's learning rate and moment estimates untouched.
@@ -307,9 +520,72 @@ def warm_start_decompose_bc(
         logger.info(f"[BC] A1 离散 AB 头保持先验={ab_head_preserved}，"
                     f"概率均值 {ab_probs_mean}（目标 {agent.policy.ab_prior_probs}）")
 
+    if _fast_agent is not None and _fast_obs_list:
+        fast_fit = fit_fast_chase_bc(
+            _fast_agent, _f_split['train']['obs'], _f_split['train']['b'],
+            _f_split['train']['x'],
+            epochs=int(bc_epochs), lr=float(lr), seed=int(getattr(env, 'seed', 0) or 0))
+        fast_judge = fast_chase_bc_judge(
+            _fast_agent, _f_split['train']['obs'], _f_split['train']['b'],
+            _f_split['train']['x'])
+        if _f_split['holdout']['counts']['rows'] > 0:
+            fast_holdout_judge = fast_chase_bc_judge(
+                _fast_agent, _f_split['holdout']['obs'], _f_split['holdout']['b'],
+                _f_split['holdout']['x'])
+        total_top = int(fast_split_meta['endpoint_coverage']['total_top_endpoint'])
+        fast_gate = fast_chase_bc_proposed_gate(
+            fast_fit, fast_judge, fast_holdout_judge,
+            {'train': fast_split_meta['train_counts'],
+             'holdout': fast_split_meta['holdout_counts']},
+            total_top_endpoint=total_top)
+        logger.info(f"[BC] fast chase fit={fast_fit} judge={fast_judge} "
+                    f"holdout={fast_holdout_judge} split={fast_split_meta} "
+                    f"draft_gate={fast_gate}")
+
+    bc_post_rng = rng_state_digests(_fast_agent)
+    bc_fit_rng = {
+        'pre_fit_rng_state': bc_pre_rng,
+        'post_fit_rng_state': bc_post_rng,
+        'rng_isolated': bool(bc_pre_rng == bc_post_rng),
+    }
+    if out is not None and fast_split_meta is not None:
+        fast_judge_doc = {
+            'kind': 'fast_chase_bc_draft_judgment',
+            'draft_only': True,
+            'approved': False,
+            'fit': fast_fit,
+            'train': fast_judge,
+            'holdout': fast_holdout_judge,
+            'split': fast_split_meta,
+            'proposed_gate': fast_gate,
+            'rng': {
+                'fast_fit_pre': (fast_fit or {}).get('pre_fit_rng_state'),
+                'fast_fit_post': (fast_fit or {}).get('post_fit_rng_state'),
+                'rng_isolated': (fast_fit or {}).get('rng_isolated'),
+                'bc_pre': bc_pre_rng,
+                'bc_post': bc_post_rng,
+                'bc_rng_isolated': bc_fit_rng['rng_isolated'],
+            },
+            'endpoint_generalization': (
+                fast_gate['endpoint_generalization'] if fast_gate else 'untested'),
+            'criterion': ('DRAFT ONLY - not an approved BC criterion; '
+                          'see proposed_gate'),
+        }
+        _atomic_json(out / 'bc_fast_judge.json', fast_judge_doc)
+        _atomic_json(out / 'bc_fit_rng.json', {
+            'bc_fit_rng': bc_fit_rng,
+            'fast_chase_bc_fit_rng': {
+                'pre_fit_rng_state': (fast_fit or {}).get('pre_fit_rng_state'),
+                'post_fit_rng_state': (fast_fit or {}).get('post_fit_rng_state'),
+                'rng_isolated': (fast_fit or {}).get('rng_isolated'),
+            },
+        })
+        artifact_hashes['bc_fast_judge.json'] = _file_sha256(
+            out / 'bc_fast_judge.json')
+        artifact_hashes['bc_fit_rng.json'] = _file_sha256(
+            out / 'bc_fit_rng.json')
+
     if save_dir:
-        out = Path(save_dir)
-        out.mkdir(parents=True, exist_ok=True)
         pt = out / 'bc_warmstart.pt'
         meta = {
             'kind': 'bc_warmstart',
@@ -328,6 +604,14 @@ def warm_start_decompose_bc(
             'policy_abs_mean': float(mean_s.abs().mean()),
             'policy_std_mean': std_mean,
             'policy_mean_abs_threshold': float(BC_MEAN_ABS_TOL),
+            'bc_slow_data_sha256': slow_data_hash,
+            'bc_slow_n_samples': int(obs_arr.shape[0]),
+            'bc_slow_obs_dim': int(agent.obs_per_drone),
+            'bc_slow_act_dim': int(agent.act_per_drone),
+            'bc_weight_stats': weight_stats,
+            'bc_weights_sha256': weights_hash,
+            'bc_fit_rng': bc_fit_rng,
+            'bc_artifacts': artifact_hashes,
             'label': ('direct 规则目标（ED + AB）'
                       if _direct_mode else
                       (f'级位增量跟踪规则基线（rate={_rate} notches/20级，目标 = 规则基线 ED）'
@@ -344,6 +628,30 @@ def warm_start_decompose_bc(
             meta.update({'follower_traction_handoff': True,
                          'follower_traction_handoff_coef': float(
                              getattr(env, 'follower_traction_handoff_coef', 0.5))})
+        if _fast_mode:
+            meta.update({
+                'follower_chase_fast_policy': True,
+                'follower_chase_fast_supply': (
+                    'learned' if _fast_agent is not None else 'rule'),
+                'draft_criteria_only': True,
+            })
+        if fast_judge is not None:
+            meta.update({'fast_chase_bc_fit': fast_fit,
+                         'fast_chase_bc_judge': fast_judge,
+                         'fast_chase_bc_judge_holdout': fast_holdout_judge,
+                         'fast_chase_bc_split': fast_split_meta,
+                         'fast_chase_bc_gate': fast_gate,
+                         'fast_chase_bc_rng': {
+                             'pre_fit_rng_state': fast_fit.get('pre_fit_rng_state'),
+                             'post_fit_rng_state': fast_fit.get('post_fit_rng_state'),
+                             'rng_isolated': fast_fit.get('rng_isolated'),
+                         },
+                         'fast_chase_bc_endpoint_generalization': (
+                             fast_gate['endpoint_generalization']
+                             if fast_gate else 'untested'),
+                         'fast_chase_bc_samples': int(
+                             fast_split_meta['train_counts']['rows']
+                             + fast_split_meta['holdout_counts']['rows'])})
         if _discrete_mode:
             meta.update({
                 'ab_request_mode': 'discrete',
@@ -355,21 +663,40 @@ def warm_start_decompose_bc(
             meta.update(metadata)
         agent.save(str(pt), metadata=meta)
         judge = dict(meta)
+        artifacts_ok = bool(all(
+            (out / name).is_file() and _file_sha256(out / name) == digest
+            for name, digest in artifact_hashes.items()))
         judge.update({
             'checkpoint_path': str(pt),
             'checkpoint_bytes': int(pt.stat().st_size),
+            'bc_artifacts_verified': artifacts_ok,
             # 判据：文件存在且非 0、样本充足、loss 有限；incr 模式标签非零，
             # 均值收敛判据不适用——改验"拟合优于恒均值平凡基线"（fit_mse < label_var，
             # 【2026-11-18 补】fail-closed：原判据只验 loss 有限，回归全零也放行，
             # 静默把策略预热成"永远不动"）；label_var==0（标签退化全零）时退回
             # loss 有限。非 incr 模式保留原判据；A1 额外要求离散 AB 头未被
             # BC 改动（保持预注册先验）。
+            # 双频 fast 侧另要求：采集/分割/权重/RNG 产物齐全、RNG 隔离、
+            # 有限 fit；holdout 判据记录在 fast_chase_bc_gate（draft_only），
+            # 由 E4 验证门单独检查，不冒充已批准判据。
             'pass': bool(pt.is_file() and pt.stat().st_size > 0
                          and obs_arr.shape[0] > 0
                          and np.isfinite(loss.item())
                          and (label_var == 0.0 or fit_mse < label_var)
                          and (_incr_mode or _direct_mode or _handoff_mode
                               or float(mean_s.abs().mean()) < BC_MEAN_ABS_TOL)
+                         and (not (_fast_mode and _fast_agent is not None)
+                              or (fast_judge is not None
+                                  and fast_judge['finite']
+                                  and fast_split_meta is not None
+                                  and fast_split_meta['total_rows'] > 0
+                                  and fast_gate is not None
+                                  and fast_gate.get('draft_only') is True
+                                  and fast_fit is not None
+                                  and fast_fit.get('rng_isolated') is True
+                                  and bc_fit_rng['rng_isolated'] is True
+                                  and artifacts_ok))
+                         and (not _fast_mode or bc_fit_rng['rng_isolated'])
                          and (not _discrete_mode or bool(ab_head_preserved))),
             'reuse': f"python run_training.py --experiment <yaml> --resume {pt} "
                      f"--resume-weights-only",

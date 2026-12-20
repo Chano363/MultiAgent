@@ -112,17 +112,57 @@ def resolve_decision_interval(args) -> int:
     return TRAIN_DEFAULT_DECISION_INTERVAL
 
 
+def _recorded_ab_request_mode(checkpoint, schema, config):
+    """Infer the AB request representation recorded in a checkpoint.
+
+    All available evidence (schema name, schema field, env_cfg, model_signature,
+    policy state-dict keys) must agree. Legacy checkpoints have no AB head and
+    no discrete marker, which maps to the original continuous representation.
+    """
+    schema = schema if isinstance(schema, dict) else {}
+    meta = checkpoint.get('metadata') or {}
+    candidates = {}
+    name = schema.get('name')
+    if name in ('loco_ed_ab_discrete_relative_speed_v1', 'loco_ed_ab_discrete_base12'):
+        candidates['observation_schema.name'] = 'discrete'
+    elif name in ('loco_ed_ab_relative_speed_v1', 'loco_ed_ab_base12'):
+        candidates['observation_schema.name'] = 'continuous'
+    for label, value in (
+        ('observation_schema.ab_request_mode', schema.get('ab_request_mode')),
+        ('env_cfg.ab_request_mode', config.get('ab_request_mode')),
+        ('metadata.ab_request_mode', meta.get('ab_request_mode')),
+        ('model_signature.ab_request_mode',
+         (checkpoint.get('model_signature') or {}).get('ab_request_mode')),
+    ):
+        if value is not None:
+            if value not in ('continuous', 'discrete'):
+                raise ValueError(f'Invalid {label}={value!r} in checkpoint')
+            candidates[label] = value
+    policy_state = checkpoint.get('policy_state_dict') or {}
+    if policy_state:
+        has_ab_head = any(str(k).startswith('ab_head.') for k in policy_state.keys())
+        candidates['policy_state_dict'] = 'discrete' if has_ab_head else 'continuous'
+    values = set(candidates.values())
+    if len(values) > 1:
+        raise ValueError(f'Conflicting AB request modes in checkpoint: {candidates}')
+    return next(iter(values), None)
+
+
 def resolve_policy_environment(args):
     """Resolve input schema/consist before constructing the evaluation env."""
     requested = getattr(args, 'formation_relative_speed_obs', None)
+    requested_ab_mode = getattr(args, 'ab_request_mode', None)
     if args.mode in ('all', 'decompose_m1') and os.path.isfile(args.checkpoint):
         checkpoint = torch.load(args.checkpoint, map_location='cpu', weights_only=False)
         metadata = checkpoint.get('metadata', {})
-        schema = metadata.get('observation_schema', {})
-        config = metadata.get('hyperparameters', {}).get('env_cfg', {})
+        schema = metadata.get('observation_schema') or {}
+        config = metadata.get('hyperparameters', {}).get('env_cfg', {}) or {}
         recorded = config.get('formation_relative_speed_obs')
-        if schema.get('name') in ('loco_ed_ab_relative_speed_v1', 'loco_ed_ab_base12'):
-            recorded = schema['name'] == 'loco_ed_ab_relative_speed_v1'
+        if schema.get('name') in ('loco_ed_ab_relative_speed_v1',
+                                  'loco_ed_ab_base12',
+                                  'loco_ed_ab_discrete_relative_speed_v1',
+                                  'loco_ed_ab_discrete_base12'):
+            recorded = schema['name'].endswith('relative_speed_v1')
         if recorded is not None:
             if requested is not None and requested != recorded:
                 raise ValueError('Requested observation schema differs from checkpoint metadata')
@@ -130,6 +170,12 @@ def resolve_policy_environment(args):
         elif requested is None and checkpoint.get('model_signature', {}).get('obs_dim') == 14:
             raise ValueError('14-dimensional checkpoint lacks observation schema; '
                              'specify --formation-relative-speed-obs explicitly')
+        recorded_ab_mode = _recorded_ab_request_mode(checkpoint, schema, config)
+        if recorded_ab_mode is not None:
+            if requested_ab_mode is not None and requested_ab_mode != recorded_ab_mode:
+                raise ValueError(
+                    'Requested AB request mode differs from checkpoint metadata')
+            requested_ab_mode = recorded_ab_mode
         recorded_consist = config.get('consist_preset')
         if recorded_consist:
             chosen = getattr(args, 'consist_preset', None)
@@ -137,6 +183,9 @@ def resolve_policy_environment(args):
                 raise ValueError('Requested consist differs from checkpoint metadata')
             args.consist_preset = recorded_consist
     args.formation_relative_speed_obs = bool(requested)
+    if requested_ab_mode is None:
+        requested_ab_mode = 'continuous'
+    args.ab_request_mode = requested_ab_mode
 
 
 # env 的默认初始速度（`train_fleet_env._reset_once`：options['speed'] 缺省 65 km/h）。
@@ -356,9 +405,31 @@ def make_env(mode, args):
     else:
         cfg['hierarchical'] = True
         cfg['adj_coef'] = 0.3
+    _ab_mode = getattr(args, 'ab_request_mode', None)
+    if _ab_mode is not None:
+        _yaml_ab = cfg.get('ab_request_mode')
+        if _yaml_ab is not None and _yaml_ab != _ab_mode:
+            raise ValueError(
+                f'Requested ab_request_mode={_ab_mode!r} differs from experiment YAML '
+                f'ab_request_mode={_yaml_ab!r}')
+        cfg['ab_request_mode'] = _ab_mode
+    # 【阶段 0.5 审计 2026-12-05】显式下发；默认 0.0/False = 与现状逐位一致。
+    cfg['ed_lower_clip'] = float(getattr(args, 'ed_lower_clip', 0.0))
+    cfg['record_ed_audit'] = bool(getattr(args, 'record_ed_audit', False))
     _report_start_conditions(cfg)
     _report_effective_grade(cfg)
     return TrainFleetEnv(cfg)
+
+
+def _reject_slow_only_replay(args, env_cfg):
+    """Reject --replay-actions for dual-rate envs (it only stores slow actions)."""
+    if not getattr(args, 'replay_actions', None):
+        return
+    env_cfg = env_cfg if isinstance(env_cfg, dict) else {}
+    if bool(env_cfg.get('follower_chase_fast_policy', False)):
+        raise SystemExit(
+            '--replay-actions 只含慢动作开环流，不能完整重放双频快追距动作；'
+            '拒绝以在线快推理补齐并冒充完整重放')
 
 
 def rollout(env, act_fn, args, rng, act_interval=1, run_idx=0, traj_tag=None):
@@ -401,6 +472,23 @@ def rollout(env, act_fn, args, rng, act_interval=1, run_idx=0, traj_tag=None):
     creep_steps = np.zeros(n_pairs, dtype=np.int64)
     creep_first_step = np.full(n_pairs, -1, dtype=np.int64)
     creep_closed_m = np.zeros(n_pairs)
+    # 【阶段 0.5 审计 2026-12-05】逐步记录；默认关。字段与 ANALYSIS 脚本约定：
+    # baseline/requested/final ED、裁剪掩码、协同牵引、gap、安全/峰值、RL 动作（开环重放用）。
+    _audit = None
+    _discrete_audit = bool(getattr(args, 'record_ed_audit', False)
+                           and getattr(env, 'ab_request_mode', 'continuous') == 'discrete')
+    if getattr(args, 'record_ed_audit', False):
+        _audit = {k: [] for k in (
+            'rl_actions', 'baseline_ed', 'requested_ed', 'controller_final_ed',
+            'env_final_ed', 'baseline_ab', 'env_final_ab', 'clip_mask',
+            'coord_traction', 'gap_err_mean', 'gap_min_m', 'mean_ed_frac',
+            'safety_events_cum', 'coupler_peak_kN', 'band', 'pos_head',
+            'grade_permille')}
+        if _discrete_audit:
+            for _k in ('ab_request_class', 'ab_request_value', 'ab_branch',
+                       'safety_actions_modified', 'safety_ab_vetoed',
+                       'actual_loco_ed', 'safety_event_count', 'safety_rules'):
+                _audit[_k] = []
     actions = None
     # 【W4-v3 2026-11-15】逐列超速/安全事件拆解：定位 ATP 过触发来自哪一列。
     # `safety_events` 只报总数，无法区分“哪一列超速”“是规则 C 还是 ETCS”。
@@ -538,6 +626,71 @@ def rollout(env, act_fn, args, rng, act_interval=1, run_idx=0, traj_tag=None):
                         creep_first_step[_gi] = n + 1   # 1 基步号（与其余"首步"字段一致）
                 creep_gap_prev[_gi] = _g
         n += 1
+        if _audit is not None:
+            _audit['rl_actions'].append(np.asarray(actions, dtype=float).copy())
+            _audit['gap_err_mean'].append(float(info.get('gap_err_mean', 0.0)))
+            _audit['gap_min_m'].append(float(info.get('gap_min_m', np.nan)))
+            _audit['mean_ed_frac'].append(float(info.get('mean_ed_frac', 0.0)))
+            _audit['safety_events_cum'].append(float(info.get('safety_events', 0)))
+            _audit['coupler_peak_kN'].append(
+                float(info.get('coupler_force_peak', 0.0)) / 1e3)
+            _audit['band'].append(int(env.v_min <= vel <= env.v_max))
+            _audit['pos_head'].append(
+                [float(tr.dynamics.pos[0]) for tr in env.trains])
+            _rows = info.get('ed_audit') or []
+            if _rows:
+                for _k in ('baseline_ed', 'requested_ed', 'controller_final_ed',
+                           'env_final_ed', 'baseline_ab', 'env_final_ab',
+                           'clip_mask'):
+                    _audit[_k].append(np.concatenate(
+                        [np.asarray(r[_k], dtype=float) for r in _rows]))
+                _audit['coord_traction'].append(np.asarray(
+                    [r['coord_traction'] for r in _rows], dtype=float))
+                _audit['grade_permille'].append(np.asarray(
+                    [r['grade_permille'] for r in _rows], dtype=float))
+                if _discrete_audit:
+                    _audit['ab_request_class'].append(np.concatenate(
+                        [np.asarray(r['ab_request_class'], dtype='U16') for r in _rows]))
+                    _audit['ab_request_value'].append(np.concatenate(
+                        [np.asarray(r['ab_request_value'], dtype=float) for r in _rows]))
+                    _audit['ab_branch'].append(np.concatenate(
+                        [np.asarray(r['ab_branch'], dtype='U16') for r in _rows]))
+                    _audit['safety_actions_modified'].append(np.concatenate(
+                        [np.full(len(r['baseline_ed']),
+                                 bool(r.get('safety_actions_modified', False)), dtype=bool)
+                         for r in _rows]))
+                    _audit['safety_ab_vetoed'].append(np.concatenate(
+                        [np.full(len(r['baseline_ed']),
+                                 bool(r.get('safety_ab_vetoed', False)), dtype=bool)
+                         for r in _rows]))
+                    _audit['actual_loco_ed'].append(np.concatenate(
+                        [np.asarray(r.get('actual_loco_ed',
+                                          np.full(len(r['baseline_ed']), np.nan)),
+                                    dtype=float) for r in _rows]))
+                    _audit['safety_event_count'].append(np.concatenate(
+                        [np.full(len(r['baseline_ed']),
+                                 int(r.get('safety_event_count', 0)), dtype=np.int64)
+                         for r in _rows]))
+                    _audit['safety_rules'].append(np.asarray(
+                        [str(r.get('safety_rules', '')) for r in _rows], dtype='U256'))
+            else:
+                _na = int(getattr(env, 'num_agents', 0))
+                _nt = int(getattr(env, 'num_trains', 1))
+                for _k in ('baseline_ed', 'requested_ed', 'controller_final_ed',
+                           'env_final_ed', 'baseline_ab', 'env_final_ab',
+                           'clip_mask'):
+                    _audit[_k].append(np.full(_na, np.nan))
+                _audit['coord_traction'].append(np.full(_nt, np.nan))
+                _audit['grade_permille'].append(np.full(_nt, np.nan))
+                if _discrete_audit:
+                    _audit['ab_request_class'].append(np.full(_na, '', dtype='U16'))
+                    _audit['ab_request_value'].append(np.full(_na, np.nan))
+                    _audit['ab_branch'].append(np.full(_na, '', dtype='U16'))
+                    _audit['safety_actions_modified'].append(np.zeros(_na, dtype=bool))
+                    _audit['safety_ab_vetoed'].append(np.zeros(_na, dtype=bool))
+                    _audit['actual_loco_ed'].append(np.full(_na, np.nan))
+                    _audit['safety_event_count'].append(np.zeros(_na, dtype=np.int64))
+                    _audit['safety_rules'].append(np.full(_nt, '', dtype='U256'))
         if (i + 1) % prog_every == 0:
             print(f"[progress] {i + 1}/{args.max_steps} 步 | 峰值车钩力 {peak / 1e3:.0f}kN | "
                   f"越限 {int(viol)} | 速度带 {band / max(n, 1):.1%} | 速度 {vel * 3.6:.1f}km/h",
@@ -646,12 +799,27 @@ def rollout(env, act_fn, args, rng, act_interval=1, run_idx=0, traj_tag=None):
         else:
             assert False, (
                 f"评估无效：实际列距≤0（物理穿透）{rear_end_steps} 步，该行结果作废")
+    if _audit is not None:
+        _tag = traj_tag or args.mode
+        _path = os.path.join(
+            RESULTS_DIR,
+            f"ed_audit_{_tag}_ms{args.max_steps}{args.out_suffix}_r{run_idx}.npz")
+        np.savez_compressed(
+            _path,
+            step_idx=np.arange(len(_audit['rl_actions']), dtype=np.int64),
+            **{k: np.asarray(v) for k, v in _audit.items()},
+        )
+        print(f"[ed-audit] 已保存: {_path} "
+              f"({len(_audit['rl_actions'])} 步)", flush=True)
     return out
 
 
-def eval_method(name, mode, act_fn, args, act_interval=1, traj_tag=None):
+def eval_method(name, mode, act_fn, args, act_interval=1, traj_tag=None,
+                fast_attach_fn=None):
     rng = np.random.default_rng(args.eval_seed)
     env = make_env(mode, args)
+    if fast_attach_fn is not None:
+        fast_attach_fn(env)
     rs = [rollout(env, act_fn, args, rng, act_interval=act_interval,
                   run_idx=idx, traj_tag=traj_tag)
           for idx in range(args.n_seed)]
@@ -666,6 +834,9 @@ def eval_method(name, mode, act_fn, args, act_interval=1, traj_tag=None):
         else:
             agg[k] = float(np.mean(vals))
     # per_seed：标量转 float（保持历史格式），非标量原样保留（不参与 float 强转）
+    if getattr(env, 'follower_chase_fast_policy', False):
+        agg['fast_chase_supply'] = str(
+            getattr(env, 'follower_chase_fast_supply', 'learned'))
     agg['per_seed'] = []
     for r in rs:
         row = {}
@@ -730,6 +901,8 @@ def main():
                         '不给则退回旧的 6 键最小 cfg（会缺标定参数，仅用于历史复现）。')
     p.add_argument('--formation-relative-speed-obs', action=argparse.BooleanOptionalAction,
                    default=None, help='Use 14D relative-speed observations; defaults to checkpoint schema')
+    p.add_argument('--ab-request-mode', choices=['continuous', 'discrete'], default=None,
+                   help='AB request representation; defaults to checkpoint metadata')
     p.add_argument('--consist-preset', default=None,
                    help='Explicit consist; RL evaluation defaults to checkpoint env_cfg')
     p.add_argument('--grade', default=None,
@@ -769,7 +942,18 @@ def main():
                         '列间距），供 H2 列间速度差指标离线复算；默认关 = 零回归')
     p.add_argument('--force-residual', type=str, default=None,
                    help='【2026-12-01 权限探针】忽略策略，施加常数残差。格式 "ed,ab" 广播到所有列，'
-                        '或 "ed0,ab0;ed1,ab1;ed2,ab2" 逐列指定。仅作诊断，不得当论文读数')
+                        '或 "ed0,ab0;ed1,ab1;ed2,ab2" 逐列指定。A1 离散 AB 只接受 '
+                        '0/-1/+1（FOLLOW/APPLY/SUPPRESS）。仅作诊断，不得当论文读数')
+    # 【阶段 0.5 审计 2026-12-05】残差映射裁剪审计：默认关 = 零回归。
+    p.add_argument('--ed-lower-clip', type=float, default=0.0,
+                   help='残差 ED 映射下界。0.0=现行行为（负调制在 baseline 低时裁到 0）；'
+                        '-1.0=反事实“不裁剪”。仅审计用，不得当论文读数')
+    p.add_argument('--record-ed-audit', action='store_true',
+                   help='逐步记录 baseline/请求/最终 ED、裁剪掩码、协同牵引、gap 与 RL 动作，'
+                        '落盘 ed_audit_*.npz；默认关')
+    p.add_argument('--replay-actions', type=str, default=None,
+                   help='开环重放：读取 ed_audit_*.npz 的 rl_actions，按记录动作逐步喂给 env；'
+                        '须配 --n_seed 1。用于 clip on/off 的同动作反事实')
     args = p.parse_args()
     resolve_policy_environment(args)
     # 【2026-11-28】剖面口径必须与起点/间隔同款在 build_metadata 之前固化为实际值：
@@ -782,6 +966,11 @@ def main():
     # 【2026-10-01 修复】RL 决策间隔必须在 build_metadata **之前**解析为实际值，
     # 否则 metadata.eval_args 记的是 None、实跑却用了具体间隔（与「静默缺行」修复同一纪律）。
     args.decision_interval = resolve_decision_interval(args)
+    _replay_env_cfg = None
+    if getattr(args, 'replay_actions', None) and getattr(args, 'experiment', None):
+        from src.trainer.config_schema import parse_experiment_yaml
+        _replay_env_cfg = parse_experiment_yaml(args.experiment).env_cfg
+    _reject_slow_only_replay(args, _replay_env_cfg)
 
     # 【治理】评估入口工况断言 + 元数据内嵌结果 JSON（评估一律 OFFICIAL，无调试物理）
     official_entry_guard(__file__)
@@ -828,22 +1017,55 @@ def main():
                         _ai += 1
                 return act
             return np.zeros((env.num_agents, 2))
+        def _m0_fast_attach(env):
+            if getattr(env, 'follower_chase_fast_policy', False):
+                from src.trainer.dual_rate import RuleFastProvider
+                env.follower_chase_fast_supply = 'rule'
+                env.set_fast_chase_provider(RuleFastProvider(env))
         results['decompose_M0_rule'] = eval_method(
             'decompose-M0 规则基线', 'decompose', _m0_actions, args,
-            traj_tag='decompose_M0_rule')
+            traj_tag='decompose_M0_rule', fast_attach_fn=_m0_fast_attach)
 
     if args.mode in ('all', 'decompose_m1'):
         env0 = make_env('decompose', args)
+        if getattr(args, 'replay_actions', None) and getattr(
+                env0, 'follower_chase_fast_policy', False):
+            env0.close()
+            _reject_slow_only_replay(args, {'follower_chase_fast_policy': True})
         _meta['observation_schema'] = dict(env0.observation_schema)
+        if getattr(env0, 'follower_chase_fast_policy', False):
+            _meta['fast_chase_supply'] = str(
+                getattr(env0, 'follower_chase_fast_supply', 'learned'))
         # 【ADR-021 方向 B】按 ckpt 内嵌 metadata 判定价值头形态，否则 per-agent 权重
         # 装不进标量头（load_state_dict 形状不匹配）→ 评估直接失败。
         _critic = probe_critic_mode(args.checkpoint)
         agent = MAPPOAgent(num_drones=env0.num_agents, obs_per_drone=env0.obs_dim,
                            act_per_drone=env0.act_dim, device='cpu',
                            critic=_critic, decision_interval=args.decision_interval,
-                           physics_dt=float(getattr(env0, 'dt', 0.1)))
-        agent.load(args.checkpoint)
+                           physics_dt=float(getattr(env0, 'dt', 0.1)),
+                           ab_request_mode=getattr(args, 'ab_request_mode', 'continuous'))
+        fast_bundle = None
+        if getattr(env0, 'follower_chase_fast_policy', False):
+            from src.algorithms.fast_chase_agent import FastChaseAgent
+            from src.trainer.dual_rate import DualRateFleetAgent
+            supply = str(getattr(env0, 'follower_chase_fast_supply', 'learned'))
+            fast = None
+            if supply == 'learned':
+                fast = FastChaseAgent(
+                    num_followers=int(env0.num_trains) - 1,
+                    obs_dim=8, v_min=float(env0.v_min), v_max=float(env0.v_max),
+                    device='cpu')
+            fast_bundle = DualRateFleetAgent(agent, fast, supply=supply)
+            fast_bundle.load(args.checkpoint)
+        else:
+            agent.load(args.checkpoint)
         env0.close()
+
+        def _fast_attach(env):
+            if fast_bundle is not None:
+                from src.trainer.dual_rate import attach_fast_provider
+                attach_fast_provider(env, fast_bundle, deterministic=True,
+                                     store=False)
 
         def policy_act(env):
             if getattr(args, 'force_residual', None):
@@ -860,10 +1082,28 @@ def main():
             # 【ADR-074】act_dim 从 env 取（loco_notch_incr=1，其它 decompose=2）
             return a.reshape(env.num_agents, env.act_dim)
 
+        if args.replay_actions:
+            # 【阶段 0.5 审计】开环重放：固定录制的 RL 动作，不重推理策略。
+            # clip on/off 两次重放用同一动作序列，隔离映射裁剪的后果。
+            if args.n_seed != 1:
+                raise SystemExit('--replay-actions 只支持 --n_seed 1')
+            _rec = np.load(args.replay_actions)
+            _rla = np.asarray(_rec['rl_actions'], dtype=float)
+            _call = {'i': 0}
+
+            def policy_act(env):
+                idx = _call['i'] * int(args.decision_interval)
+                _call['i'] += 1
+                if idx >= len(_rla):
+                    raise RuntimeError(
+                        f'--replay-actions 动作不足：需要 step {idx}，共 {len(_rla)} 步')
+                return _rla[idx]
+
         results['decompose_M1_rl'] = eval_method(
             f'decompose-M1 RL({os.path.basename(args.checkpoint)}, interval={args.decision_interval})',
             'decompose', policy_act, args, act_interval=args.decision_interval,
-            traj_tag='decompose_M1_rl')
+            traj_tag='decompose_M1_rl',
+            fast_attach_fn=None if fast_bundle is None else _fast_attach)
 
     # 单机单控(旧架构1+0)已从主对比中移除：它与 3列1+1 群组非同环境，无对比意义。
     # 仅 --mode single 时保留，供单独回测旧架构。

@@ -13,7 +13,58 @@ import numpy as np
 from typing import List, Dict, Tuple, Optional
 import logging
 
-from .base_agent import BaseRLAgent
+from .base_agent import (
+    BaseRLAgent, validate_adam_state_dict, validate_cuda_rng_state,
+    validate_np_rng_state, validate_py_rng_state, validate_state_dict_finite,
+    validate_torch_rng_state,
+)
+
+
+# P3 / ADR-116: discrete AB request classes. Class order is fixed by the
+# pre-registered prior: FOLLOW, APPLY, SUPPRESS.
+AB_REQUEST_MODES = ('continuous', 'discrete')
+AB_REQUEST_CLASSES = ('follow', 'apply', 'suppress')
+# Mapped to the existing controller's modulation interface (thresholds and
+# gates stay untouched): follow=0.0, apply=-1.0, suppress=+1.0.
+AB_REQUEST_VALUES = (0.0, -1.0, 1.0)
+# D0 (C reward, 12D, seed2) first update training action counts from ADR-119:
+# FOLLOW 32874 / APPLY 49 / SUPPRESS 41 in 32,964 agent decisions.
+AB_PRIOR_COUNTS = (32874, 49, 41)
+AB_PRIOR_PROBS = tuple(float(c) / float(sum(AB_PRIOR_COUNTS)) for c in AB_PRIOR_COUNTS)
+AB_PRIORS = {'matched': AB_PRIOR_PROBS, 'explore': (0.80, 0.10, 0.10)}
+_AB_REQUEST_VALUES_NP = np.asarray(AB_REQUEST_VALUES, dtype=np.float64)
+
+
+def ab_values_to_class_indices(values, tol: float = 1e-6) -> np.ndarray:
+    """Map canonical AB request values (0/-1/+1) to class indices (0/1/2)."""
+    arr = np.asarray(values, dtype=np.float64)
+    if arr.size and not np.all(np.isfinite(arr)):
+        raise ValueError(
+            f"discrete AB action values must be finite and one of {AB_REQUEST_VALUES}, "
+            f"got {arr!r}")
+    diffs = np.abs(arr[..., None] - _AB_REQUEST_VALUES_NP)
+    idx = diffs.argmin(axis=-1)
+    selected = np.take_along_axis(diffs, idx[..., None], axis=-1)[..., 0]
+    if selected.size and float(np.max(selected)) > tol:
+        raise ValueError(
+            f"discrete AB action values must be one of {AB_REQUEST_VALUES}, "
+            f"got {arr!r}")
+    return idx
+
+
+def _torch_ab_values_to_indices(values: torch.Tensor) -> torch.Tensor:
+    if values.numel() and not torch.isfinite(values).all():
+        raise ValueError(
+            f"discrete AB action values must be finite and one of {AB_REQUEST_VALUES}")
+    table = torch.as_tensor(AB_REQUEST_VALUES, dtype=values.dtype,
+                            device=values.device)
+    diffs = (values.unsqueeze(-1) - table).abs()
+    idx = diffs.argmin(dim=-1)
+    selected = diffs.gather(-1, idx.unsqueeze(-1)).squeeze(-1)
+    if selected.numel() and float(selected.max().item()) > 1e-6:
+        raise ValueError(
+            f"discrete AB action values must be one of {AB_REQUEST_VALUES}")
+    return idx
 
 
 class RunningMeanStd:
@@ -140,6 +191,80 @@ class ContinuousPolicyNetwork(nn.Module):
         return mean, log_std
 
 
+class HybridPolicyNetwork(nn.Module):
+    """P3/A1 policy: shared backbone + continuous ED head + discrete AB head.
+
+    The shared backbone/mean/log_std modules intentionally keep the same
+    layout, initialization order and RNG consumption as
+    ``ContinuousPolicyNetwork`` so that after the same BC warm start A0 and A1
+    share bit-identical backbone and ED weights. ``mean_layer``/``log_std_layer``
+    retain two output columns (A0 state-dict compatibility); A1 uses column 0
+    for the continuous ED residual only. The new ``ab_head`` is initialized to
+    the pre-registered FOLLOW/APPLY/SUPPRESS prior with zero weights, without
+    consuming additional RNG.
+    """
+
+    def __init__(
+        self,
+        state_dim: int,
+        action_dim: int,
+        hidden_sizes: List[int] = [256, 128],
+        use_layer_norm: bool = True,
+        log_std_min: float = -4.0,
+        log_std_max: float = 2.0,
+        ab_prior: str = 'matched',
+    ):
+        super(HybridPolicyNetwork, self).__init__()
+        if ab_prior not in AB_PRIORS:
+            raise ValueError(f'unknown ab_prior: {ab_prior!r}')
+        # Initialization only. Inference always uses the saved weight and bias.
+        self.ab_prior_probs = AB_PRIORS[ab_prior]
+        if action_dim != 2:
+            raise ValueError(
+                f"discrete AB hybrid policy requires action_dim=2, got {action_dim}")
+        self.use_layer_norm = use_layer_norm
+        self.log_std_min = float(log_std_min)
+        self.log_std_max = float(log_std_max)
+        layers = []
+        input_dim = state_dim
+        for hidden_size in hidden_sizes:
+            layers.append(nn.Linear(input_dim, hidden_size))
+            if use_layer_norm:
+                layers.append(nn.LayerNorm(hidden_size))
+            layers.append(nn.Tanh())
+            input_dim = hidden_size
+
+        self.backbone = nn.Sequential(*layers)
+        self.mean_layer = nn.Linear(input_dim, action_dim)
+        self.log_std_layer = nn.Linear(input_dim, action_dim)
+        # Match ContinuousPolicyNetwork initialization order exactly.
+        for module in (self.backbone, self.mean_layer, self.log_std_layer):
+            for m in module.modules():
+                if isinstance(m, nn.Linear):
+                    nn.init.orthogonal_(m.weight, gain=np.sqrt(2))
+                    nn.init.constant_(m.bias, 0)
+        # Adding the AB head must not consume RNG: the value network built
+        # afterwards must match the continuous arm under the same seed.
+        _rng_state = torch.get_rng_state()
+        try:
+            self.ab_head = nn.Linear(input_dim, len(AB_REQUEST_CLASSES))
+        finally:
+            torch.set_rng_state(_rng_state)
+        with torch.no_grad():
+            self.ab_head.weight.zero_()
+            self.ab_head.bias.copy_(torch.log(torch.tensor(
+                self.ab_prior_probs, dtype=self.ab_head.bias.dtype,
+                device=self.ab_head.bias.device)))
+
+    def forward(self, state: torch.Tensor):
+        features = self.backbone(state)
+        mean = torch.tanh(self.mean_layer(features))
+        log_std = torch.clamp(self.log_std_layer(features),
+                              min=self.log_std_min, max=self.log_std_max)
+        ab_logits = self.ab_head(features)
+        return mean, log_std, ab_logits
+
+
 class CentralizedValueNetwork(nn.Module):
     def __init__(
         self,
@@ -207,7 +332,21 @@ class MAPPOAgent(BaseRLAgent):
         cover_target_cov: float = 0.0,
         cover_up_factor: float = 1.05,
         cover_weight_max: float = 4.0,
+        ab_request_mode: str = 'continuous',
+        ab_prior: str = 'matched',
     ):
+        if ab_request_mode not in AB_REQUEST_MODES:
+            raise ValueError(
+                f"ab_request_mode must be one of {AB_REQUEST_MODES}, "
+                f"got {ab_request_mode!r}")
+        if ab_request_mode == 'discrete' and int(act_per_drone) != 2:
+            raise ValueError(
+                "ab_request_mode='discrete' requires act_per_drone=2 "
+                f"(continuous ED + discrete AB), got {act_per_drone}")
+        self.ab_request_mode = ab_request_mode
+        self._is_discrete_ab = ab_request_mode == 'discrete'
+        if not self._is_discrete_ab and ab_prior != 'matched':
+            raise ValueError('ab_prior override requires discrete AB requests')
         # 【ADR-021 方向 B】critic 必须为枚举字符串（禁止布尔开关）：
         #   'centralized_scalar' = 集中式单标量价值头（旧行为，零回归）
         #   'per_agent'          = 每 agent 一个价值头 → per-agent advantage（修复信用分配断裂）
@@ -256,11 +395,14 @@ class MAPPOAgent(BaseRLAgent):
                          f"up_factor={cover_up_factor} weight_max={cover_weight_max} "
                          f"正项={self.cover_controller.terms}")
 
-        self.policy = ContinuousPolicyNetwork(
+        _policy_cls = (HybridPolicyNetwork if self._is_discrete_ab
+                       else ContinuousPolicyNetwork)
+        self.policy = _policy_cls(
             obs_per_drone, act_per_drone,
             hidden_sizes=[256, 128],
             log_std_min=log_std_min,
             log_std_max=log_std_max,
+            **({'ab_prior': ab_prior} if self._is_discrete_ab else {}),
         ).to(self.device)
 
         self.value = CentralizedValueNetwork(
@@ -323,9 +465,57 @@ class MAPPOAgent(BaseRLAgent):
         act = np.asarray(actions, dtype=np.float32).reshape(self.num_drones, self.act_per_drone)
         return torch.FloatTensor(act).to(self.device)
 
+    def _hybrid_log_prob_and_entropy(self, flat_obs: torch.Tensor,
+                                     flat_act: torch.Tensor = None):
+        """A1 shared forward for hybrid ED/AB policy.
+
+        Returns ``(mean_ed, log_std_ed, ab_logits, log_prob, entropy)``.
+        When ``flat_act`` is given, the joint per-agent log-prob is
+        ``Normal(ed).log_prob + Categorical(ab).log_prob``. Entropy is the sum
+        of both component entropies (per agent). The stored AB action is its
+        canonical value in {0, -1, +1}; it is converted back to class index
+        exactly before evaluating the categorical log-prob.
+        """
+        mean, log_std, ab_logits = self.policy(flat_obs)
+        mean_ed = mean[:, :1]
+        log_std_ed = log_std[:, :1]
+        ed_dist = torch.distributions.Normal(mean_ed, torch.exp(log_std_ed))
+        ab_dist = torch.distributions.Categorical(logits=ab_logits)
+        log_prob = None
+        if flat_act is not None:
+            ed_act = flat_act[:, :1]
+            ab_idx = _torch_ab_values_to_indices(flat_act[:, 1])
+            log_prob = (ed_dist.log_prob(ed_act).squeeze(-1)
+                        + ab_dist.log_prob(ab_idx))
+        entropy = (ed_dist.entropy().squeeze(-1) + ab_dist.entropy())
+        return mean_ed, log_std_ed, ab_logits, log_prob, entropy
+
     def select_actions(self, global_state: np.ndarray, deterministic: bool = False) -> Tuple[np.ndarray, np.ndarray]:
         # 整批一次前向（[num_drones, obs_per_drone]），替代 101 次 batch=1 循环
         obs_batch = self._batch_obs(global_state)
+        if self._is_discrete_ab:
+            mean, log_std, ab_logits = self.policy(obs_batch)
+            ed_mean = mean[:, :1]
+            ed_std = torch.exp(log_std[:, :1])
+            ed_dist = torch.distributions.Normal(ed_mean, ed_std)
+            ab_dist = torch.distributions.Categorical(logits=ab_logits)
+            if deterministic:
+                ed_action = torch.clamp(ed_mean, -1.0, 1.0)
+                ab_class = torch.argmax(ab_logits, dim=-1)
+            else:
+                ed_action = torch.clamp(ed_dist.sample(), -1.0, 1.0)
+                ab_class = ab_dist.sample()
+            # Keep the stored log_prob identical to get_log_prob/update semantics:
+            # ED log_prob is evaluated at the clamped action, AB at the sampled class.
+            log_prob = (ed_dist.log_prob(ed_action).squeeze(-1)
+                        + ab_dist.log_prob(ab_class))
+            ab_values = torch.as_tensor(
+                AB_REQUEST_VALUES, dtype=ed_action.dtype,
+                device=ed_action.device)[ab_class]
+            action = torch.cat([ed_action, ab_values.unsqueeze(-1)], dim=-1)
+            return (action.detach().cpu().numpy().flatten(),
+                    log_prob.detach().cpu().numpy().astype(np.float32))
+
         mean, log_std = self.policy(obs_batch)  # [num_drones, act_per_drone]
 
         if deterministic:
@@ -353,10 +543,14 @@ class MAPPOAgent(BaseRLAgent):
         obs_batch = self._batch_obs(global_state)
         act_batch = self._batch_actions(actions)
         with torch.no_grad():
-            mean, log_std = self.policy(obs_batch)
-            std = torch.exp(log_std)
-            dist = torch.distributions.Normal(mean, std)
-            log_prob = dist.log_prob(act_batch).sum(dim=-1)
+            if self._is_discrete_ab:
+                _mean_ed, _log_std_ed, _ab_logits, log_prob, _entropy = (
+                    self._hybrid_log_prob_and_entropy(obs_batch, act_batch))
+            else:
+                mean, log_std = self.policy(obs_batch)
+                std = torch.exp(log_std)
+                dist = torch.distributions.Normal(mean, std)
+                log_prob = dist.log_prob(act_batch).sum(dim=-1)
         return log_prob.cpu().numpy().astype(np.float32)
 
     def get_value(self, global_state: np.ndarray) -> "float | np.ndarray":
@@ -427,6 +621,8 @@ class MAPPOAgent(BaseRLAgent):
             advantages.insert(0, last_gae)
 
         advantages = np.array(advantages)
+        if getattr(self, 'trace_update', None) is not None:
+            self.trace_update['gae_raw'] = advantages.copy()
         returns = advantages + values
         # E22 长轨迹数值稳定：returns 可能巨大（3000步累积），clip 防 value_loss 爆炸
         # （实测长距离多列 loss 4.7e12）。clip 到合理范围，保留正常 returns，只限极端。
@@ -518,6 +714,9 @@ class MAPPOAgent(BaseRLAgent):
             return self._zero_stats()
         # value 目标归一化（PopArt 简化版）：value 网络拟合 O(1) 尺度的 returns，
         # 避免 |returns| ~ 1e4~1e5 时 value_loss ~1e8 导致数值爆炸 / 阈值误杀 / 梯度被 clip 吞没
+        if getattr(self, 'trace_update', None) is not None:
+            self.trace_update.update(value=values, advantage=advantages, target=returns,
+                                     reward=rewards, done=dones, action=np.array(self.buffer_actions))
         self.value_norm.update(returns)
         returns_norm = self.value_norm.normalize(returns)
 
@@ -554,18 +753,30 @@ class MAPPOAgent(BaseRLAgent):
                 flat_obs = batch_states.view(-1, self.obs_per_drone)       # [batch*N, obs_dim]
                 flat_act = batch_actions.view(-1, self.act_per_drone)     # [batch*N, act_dim]
 
-                mean, log_std = self.policy(flat_obs)                      # [batch*N, act_dim]
-                # E4 稳健性防御：策略输出 NaN 时跳过（防止权重被推到 NaN 后崩溃，
-                # 观测到 Ep60 后 policy 输出全部 NaN）
-                if not torch.isfinite(mean).all() or not torch.isfinite(log_std).all():
-                    logging.warning("策略输出含 NaN，跳过本次更新")
-                    self._clear_buffer()
-                    return self._zero_stats()
-                std = torch.exp(log_std)
-                dist = torch.distributions.Normal(mean, std)
+                if self._is_discrete_ab:
+                    (mean_ed, log_std_ed, ab_logits,
+                     log_prob_flat, entropy_flat) = self._hybrid_log_prob_and_entropy(
+                        flat_obs, flat_act)
+                    # E4 稳健性防御：任一策略头输出 NaN 时跳过。
+                    if (not torch.isfinite(mean_ed).all()
+                            or not torch.isfinite(log_std_ed).all()
+                            or not torch.isfinite(ab_logits).all()):
+                        logging.warning("策略输出含 NaN，跳过本次更新")
+                        self._clear_buffer()
+                        return self._zero_stats()
+                else:
+                    mean, log_std = self.policy(flat_obs)                      # [batch*N, act_dim]
+                    # E4 稳健性防御：策略输出 NaN 时跳过（防止权重被推到 NaN 后崩溃，
+                    # 观测到 Ep60 后 policy 输出全部 NaN）
+                    if not torch.isfinite(mean).all() or not torch.isfinite(log_std).all():
+                        logging.warning("策略输出含 NaN，跳过本次更新")
+                        self._clear_buffer()
+                        return self._zero_stats()
+                    std = torch.exp(log_std)
+                    dist = torch.distributions.Normal(mean, std)
 
-                log_prob_flat = dist.log_prob(flat_act).sum(dim=-1)        # [batch*N]
-                entropy_flat = dist.entropy().sum(dim=-1)                  # [batch*N]
+                    log_prob_flat = dist.log_prob(flat_act).sum(dim=-1)        # [batch*N]
+                    entropy_flat = dist.entropy().sum(dim=-1)                  # [batch*N]
 
                 new_log_probs = log_prob_flat.view(len(batch_indices), self.num_drones)  # [batch, N]
                 entropy = entropy_flat.mean()
@@ -718,10 +929,11 @@ class MAPPOAgent(BaseRLAgent):
     # -- checkpoint 钩子（save/load 协议在 BaseRLAgent） ------------------
     def _checkpoint_payload(self) -> dict:
         import random as _random
-        return {
+        payload = {
             'model_signature': {'num_agents': self.num_drones,
                                 'obs_dim': self.obs_per_drone,
-                                'act_dim': self.act_per_drone},
+                                'act_dim': self.act_per_drone,
+                                'ab_request_mode': self.ab_request_mode},
             'policy_state_dict': self.policy.state_dict(),
             'value_state_dict': self.value.state_dict(),
             'optimizer_state_dict': self.optimizer.state_dict(),
@@ -737,11 +949,40 @@ class MAPPOAgent(BaseRLAgent):
             'np_rng_state': np.random.get_state(),
             'py_rng_state': _random.getstate(),
             'torch_rng_state': torch.get_rng_state(),
+            'torch_rng_device': self.device.type,
         }
+        if self.device.type == 'cuda':
+            # Slow sampling draws from the policy-device CUDA generator, not
+            # the CPU global generator.  Store the actual sampling stream so a
+            # CUDA resume reproduces the next stochastic action.
+            payload['torch_cuda_rng_state'] = torch.cuda.get_rng_state(self.device)
+        return payload
 
-    def _restore_checkpoint(self, checkpoint: dict) -> None:
-        import random as _random
-        signature = checkpoint.get('model_signature', {})
+    def _validate_checkpoint(self, checkpoint: dict, *,
+                             weights_only: bool = False,
+                             require_complete: bool = False,
+                             require_signature: bool = False) -> None:
+        """Validate a checkpoint without mutating weights, optimizers or RNG."""
+        if not isinstance(checkpoint, dict):
+            raise ValueError('checkpoint payload must be a dict')
+        if (checkpoint.get('fast_chase') is not None
+                or checkpoint.get('dual_rate_signature') is not None):
+            raise ValueError(
+                'dual-rate composite checkpoint must be loaded with '
+                'DualRateFleetAgent; refusing to ignore fast policy payload')
+        if 'policy_state_dict' not in checkpoint or 'value_state_dict' not in checkpoint:
+            raise ValueError('checkpoint missing required policy_state_dict/value_state_dict')
+        signature = checkpoint.get('model_signature')
+        if signature is None:
+            if require_signature:
+                raise ValueError('checkpoint missing required model_signature')
+            signature = {}
+        if not isinstance(signature, dict):
+            raise ValueError('checkpoint model_signature must be a dict')
+        if require_signature:
+            for key in ('num_agents', 'obs_dim', 'act_dim', 'ab_request_mode'):
+                if key not in signature:
+                    raise ValueError(f'checkpoint model_signature missing field {key}')
         expected = {'num_agents': self.num_drones, 'obs_dim': self.obs_per_drone,
                     'act_dim': self.act_per_drone}
         for key, value in expected.items():
@@ -749,16 +990,138 @@ class MAPPOAgent(BaseRLAgent):
                 raise ValueError(f'Checkpoint {key}={signature[key]} does not match '
                                  f'environment {key}={value}; use the matching observation '
                                  'configuration or train a new model; no automatic padding')
-        first_weight = checkpoint['policy_state_dict'].get('backbone.0.weight')
-        if first_weight is not None and first_weight.shape[1] != self.obs_per_drone:
-            raise ValueError(f'Checkpoint obs_dim={first_weight.shape[1]} does not match '
-                             f'environment obs_dim={self.obs_per_drone}; no automatic padding')
+        signature_mode = signature.get('ab_request_mode')
+        if signature_mode is not None and signature_mode != self.ab_request_mode:
+            raise ValueError(
+                f"Checkpoint ab_request_mode={signature_mode!r} does not match "
+                f"agent ab_request_mode={self.ab_request_mode!r}; use the matching "
+                "action representation")
+        policy_state = checkpoint['policy_state_dict']
+        value_state = checkpoint['value_state_dict']
+        if not isinstance(policy_state, dict) or not isinstance(value_state, dict):
+            raise ValueError('checkpoint policy/value state must be dicts')
+        has_ab_head = any(k.startswith('ab_head.') for k in policy_state.keys())
+        if self._is_discrete_ab and not has_ab_head:
+            raise ValueError(
+                "Checkpoint policies have no discrete AB head; load it with "
+                "ab_request_mode='continuous' or train a discrete (A1) checkpoint")
+        if (not self._is_discrete_ab) and has_ab_head:
+            raise ValueError(
+                "Checkpoint policy contains a discrete AB head; load it with "
+                "ab_request_mode='discrete'")
+        first_weight = policy_state.get('backbone.0.weight')
+        if first_weight is not None:
+            if not torch.is_tensor(first_weight):
+                raise ValueError('checkpoint policy first weight must be a tensor')
+            if first_weight.shape[1] != self.obs_per_drone:
+                raise ValueError(f'Checkpoint obs_dim={first_weight.shape[1]} does not match '
+                                 f'environment obs_dim={self.obs_per_drone}; no automatic padding')
+        for label, module, state in (
+            ('policy', self.policy, policy_state),
+            ('value', self.value, value_state),
+        ):
+            current = module.state_dict()
+            if set(current.keys()) != set(state.keys()):
+                raise ValueError(f'checkpoint {label} state keys do not match model')
+            for key, ref in current.items():
+                val = state[key]
+                if not torch.is_tensor(val):
+                    raise ValueError(f'checkpoint {label}.{key} must be a tensor')
+                if tuple(val.shape) != tuple(ref.shape):
+                    raise ValueError(
+                        f'checkpoint {label}.{key} shape {tuple(val.shape)} '
+                        f'does not match model shape {tuple(ref.shape)}')
+            validate_state_dict_finite(state, f'checkpoint {label} state')
+        if any(k in checkpoint for k in ('value_norm_mean', 'value_norm_std')):
+            if not all(k in checkpoint for k in ('value_norm_mean', 'value_norm_std')):
+                raise ValueError('checkpoint has incomplete value_norm fields')
+        if any(k in checkpoint for k in ('reward_rms_mean', 'reward_rms_var')):
+            if not all(k in checkpoint for k in ('reward_rms_mean', 'reward_rms_var')):
+                raise ValueError('checkpoint has incomplete reward_rms fields')
+        if not weights_only:
+            if any(k in checkpoint for k in
+                   ('value_norm_mean', 'value_norm_std')):
+                for key in ('value_norm_mean', 'value_norm_std',
+                            'reward_rms_mean', 'reward_rms_var'):
+                    if key not in checkpoint:
+                        continue
+                    try:
+                        val = float(checkpoint[key])
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f'{key} must be numeric') from exc
+                    if not np.isfinite(val):
+                        raise ValueError(f'{key} must be finite')
+            if 'training_step' in checkpoint:
+                try:
+                    int(checkpoint['training_step'])
+                except (TypeError, ValueError) as exc:
+                    raise ValueError('training_step must be an integer') from exc
+            for key in ('value_norm_count', 'reward_rms_count'):
+                if key in checkpoint:
+                    try:
+                        int(checkpoint[key])
+                    except (TypeError, ValueError) as exc:
+                        raise ValueError(f'{key} must be an integer') from exc
+            if 'optimizer_state_dict' in checkpoint:
+                validate_adam_state_dict(
+                    checkpoint['optimizer_state_dict'], self.optimizer,
+                    list(self.policy.parameters()) + list(self.value.parameters()),
+                    'optimizer_state_dict')
+            if 'np_rng_state' in checkpoint:
+                validate_np_rng_state(checkpoint['np_rng_state'], 'np_rng_state')
+            if 'py_rng_state' in checkpoint:
+                validate_py_rng_state(checkpoint['py_rng_state'], 'py_rng_state')
+            if 'torch_rng_state' in checkpoint:
+                validate_torch_rng_state(
+                    checkpoint['torch_rng_state'], 'torch_rng_state')
+            rng_device = checkpoint.get('torch_rng_device')
+            if rng_device is not None and rng_device not in ('cpu', 'cuda'):
+                raise ValueError('checkpoint torch_rng_device invalid')
+            if 'torch_cuda_rng_state' in checkpoint:
+                if self.device.type == 'cuda':
+                    validate_cuda_rng_state(
+                        checkpoint['torch_cuda_rng_state'], self.device,
+                        'torch_cuda_rng_state')
+                else:
+                    st = checkpoint['torch_cuda_rng_state']
+                    if not torch.is_tensor(st) or \
+                            st.detach().cpu().dtype != torch.uint8 or \
+                            st.detach().cpu().ndim != 1:
+                        raise ValueError(
+                            'torch_cuda_rng_state must be a 1-D uint8 tensor')
+            if require_complete:
+                required = (
+                    'optimizer_state_dict', 'training_step', 'value_norm_mean',
+                    'value_norm_std', 'value_norm_count', 'reward_rms_mean',
+                    'reward_rms_var', 'reward_rms_count', 'np_rng_state',
+                    'py_rng_state', 'torch_rng_state',
+                )
+                missing = [k for k in required if k not in checkpoint]
+                if missing:
+                    raise ValueError(f'complete checkpoint missing fields: {missing}')
+                if self.device.type == 'cuda' and rng_device == 'cuda' and \
+                        'torch_cuda_rng_state' not in checkpoint:
+                    raise ValueError(
+                        'complete CUDA checkpoint missing torch_cuda_rng_state')
+
+    def _restore_checkpoint(self, checkpoint: dict, *,
+                            weights_only: bool = False,
+                            require_complete: bool = False,
+                            require_signature: bool = False) -> None:
+        import random as _random
+        self._validate_checkpoint(
+            checkpoint, weights_only=weights_only,
+            require_complete=require_complete,
+            require_signature=require_signature)
         self.policy.load_state_dict(checkpoint['policy_state_dict'])
         self.value.load_state_dict(checkpoint['value_state_dict'])
+        if weights_only:
+            self.training_step = 0
+            return
         # weights_only 续训时不含优化器状态（见 BaseRLAgent._WEIGHTS_ONLY_STRIP）
         if 'optimizer_state_dict' in checkpoint:
             self.optimizer.load_state_dict(checkpoint['optimizer_state_dict'])
-        self.training_step = checkpoint.get('training_step', 0)
+        self.training_step = int(checkpoint.get('training_step', 0))
         if 'value_norm_mean' in checkpoint:
             self.value_norm.mean = checkpoint['value_norm_mean']
             self.value_norm.std = checkpoint['value_norm_std']
@@ -769,11 +1132,19 @@ class MAPPOAgent(BaseRLAgent):
             self.reward_rms.count = checkpoint.get('reward_rms_count', 0)
         # RNG 状态恢复（旧版 checkpoint 无此键 → 跳过，保持 set_seed 后的状态）
         if 'np_rng_state' in checkpoint:
-            np.random.set_state(checkpoint['np_rng_state'])
+            np.random.set_state(validate_np_rng_state(
+                checkpoint['np_rng_state'], 'np_rng_state'))
         if 'py_rng_state' in checkpoint:
-            _random.setstate(checkpoint['py_rng_state'])
+            _random.setstate(validate_py_rng_state(
+                checkpoint['py_rng_state'], 'py_rng_state'))
         if 'torch_rng_state' in checkpoint:
             # torch.load(map_location=device) 会把该 ByteTensor 也搬到 GPU，
-            # 而 set_rng_state 只接受 CPU ByteTensor → 显式 .cpu()
-            st = checkpoint['torch_rng_state']
-            torch.set_rng_state(st.cpu() if torch.is_tensor(st) else st)
+            # 而 set_rng_state 只接受 CPU ByteTensor → 统一写入 CPU 克隆。
+            st = validate_torch_rng_state(
+                checkpoint['torch_rng_state'], 'torch_rng_state')
+            torch.set_rng_state(st)
+        if 'torch_cuda_rng_state' in checkpoint and self.device.type == 'cuda':
+            st = validate_cuda_rng_state(
+                checkpoint['torch_cuda_rng_state'], self.device,
+                'torch_cuda_rng_state')
+            torch.cuda.set_rng_state(st, self.device)

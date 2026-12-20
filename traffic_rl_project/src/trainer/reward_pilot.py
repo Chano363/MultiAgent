@@ -14,6 +14,13 @@ import yaml
 from src.algorithms.mappo_agent import AB_PRIORS
 from src.environments.train_fleet_env import GAP_EFF_MARGIN
 from src.trainer.config_schema import cfg_to_dict, parse_experiment_yaml
+from src.trainer.dual_rate_e4 import (
+    DUAL_RATE_ARMS, DUAL_RATE_PREFIX,  # noqa: F401 (re-exported)
+    audit_dual_rate_eval, check_eval_protocol, guard_dispatch,
+    supervise_process, verify_dual_rate_bc_arm, verify_dual_rate_bc_group,
+    verify_dual_rate_eval, write_eval_markers,
+)
+from src.trainer.dual_rate_e4 import dual_rate_pair
 
 BASE = Path('configs/experiments/formation_ed_ab_3train_1plus108_w7edab20.yaml')
 COLLECTOR = Path('scripts/probes/paired_reward_collector.py')
@@ -25,7 +32,8 @@ PRIOR_ARMS = ('A1', 'A1-E')
 P3_ALL = ('A0', 'A1', 'A1-E')
 HANDOFF_ARMS = ('H0', 'H1')
 HANDOFF_PREFIX = 'handoff_traction_s2_'
-ALL_ARMS = LEGACY_ARMS + OBS_ARMS + P3_ALL + HANDOFF_ARMS
+DUAL_RATE_TAG_PATTERN = DUAL_RATE_PREFIX + r'\d{8}_\d{6}'
+ALL_ARMS = LEGACY_ARMS + OBS_ARMS + P3_ALL + HANDOFF_ARMS + DUAL_RATE_ARMS
 
 
 def p3_pair(root):
@@ -39,6 +47,9 @@ def handoff_pair(root):
 
 
 def pilot_pair(root):
+    dual = dual_rate_pair(root)
+    if dual is not None:
+        return dual
     arms = handoff_pair(root)
     return arms if arms is not None else p3_pair(root)
 
@@ -53,6 +64,12 @@ def _serialized_eval_pair(root):
 
 def require_prior_launch(root):
     """Preparation alone is not a launch receipt, even via run_training.py."""
+    root = Path(root)
+    if dual_rate_pair(root) == DUAL_RATE_ARMS:
+        for flag in ('gate.ok', 'launched', 'launch_anchor.json'):
+            if not (root / flag).is_file():
+                raise RuntimeError(f'missing launch receipt: {flag}')
+        return
     if p3_pair(root) != PRIOR_ARMS:
         return
     for flag in ('gate.ok', 'launched', 'review.json'):
@@ -76,7 +93,17 @@ def design(root, arm, *, parallel=False):
                device='cpu', omp_num_threads=1, dirs=dict(
                    checkpoint_dir=str(path), results_dir=str(path / 'results'),
                    figures_dir=str(path / 'figures')))
-    if arm in OBS_ARMS:
+    if arm in DUAL_RATE_ARMS:
+        if dual_rate_pair(root) != DUAL_RATE_ARMS:
+            raise ValueError(f'{arm} requires dual_rate_e_pair_s2_ pair root')
+        raw['env_cfg'].update(
+            record_ed_audit=True, speed_under_w=10.0, speed_ref_w=0.0,
+            gap_eff_shape='valid_l1', gap_eff_scale_m=150.0, gap_eff_w=24.0,
+            reward_combine='add', formation_relative_speed_obs=False,
+            ab_request_mode='continuous', follower_traction_handoff=True,
+            follower_chase_fast_policy=True,
+            follower_chase_fast_supply=('learned' if arm == 'F' else 'rule'))
+    elif arm in OBS_ARMS:
         if parallel:
             raise ValueError('observation pilot uses independent fresh BC per arm')
         raw['env_cfg'].update(
@@ -119,17 +146,29 @@ def validate_config(cfg):
         raise ValueError('frozen observation pilot requires reward_pilot_parallel=false')
     if arm in P3_ALL and not cfg.reward_pilot_parallel:
         raise ValueError('paired AB pilot requires reward_pilot_parallel=true for the BC gate')
+    if arm in DUAL_RATE_ARMS and dual_rate_pair(path.parent) != DUAL_RATE_ARMS:
+        raise ValueError('dual-rate arm requires dual_rate_e_pair_s2_ pair root')
     raw_cfg = parse_experiment_yaml(experiment)
     cfg_dict, raw_dict = cfg_to_dict(cfg), cfg_to_dict(raw_cfg)
-    paired_resume = P3_ALL + HANDOFF_ARMS
+    paired_resume = P3_ALL + HANDOFF_ARMS + DUAL_RATE_ARMS
     if cfg.resume:
         if arm not in paired_resume:
-            raise ValueError('only paired pilots support same-run resume')
-        if cfg.resume_weights_only or cfg.start_ep != -1:
-            raise ValueError('paired pilot resume requires full checkpoint without overrides')
+            raise ValueError('only paired pilots support same-run frozen-checkpoint resume')
+        if cfg.start_ep != -1:
+            raise ValueError('paired pilot resume forbids start_ep override')
         target = Path(cfg.resume).resolve()
         if target.parent != path.resolve() or not target.is_file():
             raise ValueError('paired pilot resume must reference its own arm checkpoint')
+        if arm in DUAL_RATE_ARMS:
+            if cfg.resume_weights_only:
+                if target.name != 'bc_warmstart.pt':
+                    raise ValueError(
+                        'dual-rate weights-only resume must start from own bc_warmstart.pt')
+            elif target.name == 'bc_warmstart.pt':
+                raise ValueError(
+                    'dual-rate BC update start requires --resume-weights-only')
+        elif cfg.resume_weights_only:
+            raise ValueError('paired pilot resume requires full checkpoint without overrides')
         cfg_dict['resume'] = raw_dict.get('resume', '')
         cfg_dict['resume_weights_only'] = raw_dict.get('resume_weights_only', False)
         cfg_dict['start_ep'] = raw_dict.get('start_ep', -1)
@@ -142,6 +181,24 @@ def validate_config(cfg):
             or cfg.random_init_speed or cfg.env_cfg['max_steps'] != 31500
             or cfg.curriculum != '31500:0' or cfg.env_cfg['route_end_m'] != 49600):
         raise ValueError('pilot requires the frozen design without overrides')
+    if arm in DUAL_RATE_ARMS:
+        if bool(cfg.env_cfg.get('formation_relative_speed_obs')):
+            raise ValueError('dual-rate pair requires the 12D observation')
+        if cfg.env_cfg.get('ab_request_mode') != 'continuous':
+            raise ValueError('dual-rate pair requires continuous AB residual')
+        if cfg.algo_params.get('ab_prior') is not None:
+            raise ValueError('dual-rate pair has no discrete AB prior')
+        if bool(cfg.env_cfg.get('follower_traction_handoff', False)) is not True:
+            raise ValueError('dual-rate pair requires follower_traction_handoff=true')
+        if bool(cfg.env_cfg.get('follower_chase_fast_policy', False)) is not True:
+            raise ValueError('dual-rate arm requires follower_chase_fast_policy=true')
+        expected_supply = 'learned' if arm == 'F' else 'rule'
+        if cfg.env_cfg.get('follower_chase_fast_supply') != expected_supply:
+            raise ValueError(f'{arm} dual-rate arm/supply mismatch')
+        if not cfg.reward_pilot_parallel:
+            raise ValueError('dual-rate pair requires reward_pilot_parallel=true')
+        if str(cfg.name) != f'{path.parent.name}_{arm}':
+            raise ValueError(f'{arm} dual-rate arm name mismatch')
     if arm in OBS_ARMS and bool(cfg.env_cfg.get('formation_relative_speed_obs')) != (arm == 'D1'):
         raise ValueError('frozen observation pilot mismatch')
     if arm in HANDOFF_ARMS:
@@ -316,9 +373,33 @@ def _wait_for_group(root, stem, timeout_s=3600, arms='ABC'):
 
 
 def synchronize_bc(cfg):
-    """Cross-arm BC gate: fresh checkpoints must agree before any BC eval or RL."""
+    """Cross-arm BC gate: fresh checkpoints must agree before any BC eval or RL.
+
+    Dual-rate F/R arms are produced serially and must never wait for a peer
+    that is not running: each arm publishes its own ready/verified markers
+    immediately.  The dual-side equality check runs only when both arm
+    checkpoints/judges exist; evaluation itself re-verifies both sides.
+    """
     root = Path(cfg.checkpoint_dir).parent
     arm = Path(cfg.checkpoint_dir).name
+    ckpt = Path(cfg.checkpoint_dir) / 'bc_warmstart.pt'
+    if arm in DUAL_RATE_ARMS:
+        if dual_rate_pair(root) != DUAL_RATE_ARMS:
+            raise ValueError('parallel BC gate requires a valid dual-rate pair root')
+        if not ckpt.is_file():
+            raise RuntimeError(f'BC checkpoint missing: {ckpt}')
+        own = verify_dual_rate_bc_arm(root, arm)
+        _atomic_json(root / f'bc_ready.{arm}.json', {
+            'arm': arm, 'file_size': ckpt.stat().st_size})
+        _atomic_json(root / f'bc_verified.{arm}.json', {
+            'arm': arm, 'digests': own})
+        peer = 'R' if arm == 'F' else 'F'
+        if ((root / peer / 'bc_warmstart.pt').is_file()
+                and (root / peer / 'bc_warmstart_judge.json').is_file()):
+            full = verify_dual_rate_bc_group(root)
+            _atomic_json(root / 'bc_pair_verified.json', full)
+            return full['digests']
+        return own
     if arm in LEGACY_ARMS:
         arms, verify = LEGACY_ARMS, verify_bc_group
     elif arm in HANDOFF_ARMS:
@@ -327,7 +408,6 @@ def synchronize_bc(cfg):
         arms, verify = p3_pair(root), verify_p3_bc_group
     else:
         raise ValueError('parallel BC gate requires a valid pilot arm')
-    ckpt = Path(cfg.checkpoint_dir) / 'bc_warmstart.pt'
     _atomic_json(root / f'bc_ready.{arm}.json', {
         'arm': arm, 'file_size': ckpt.stat().st_size})
     _wait_for_group(root, 'bc_ready', arms=arms)
@@ -339,6 +419,9 @@ def synchronize_bc(cfg):
 
 def check_bc(path):
     path = Path(path)
+    if path.name in DUAL_RATE_ARMS:
+        verify_dual_rate_bc_group(path.parent)
+        return None
     if path.name in P3_ALL:
         verify_p3_bc_group(path.parent)
         return None
@@ -383,21 +466,29 @@ def summarize(out, env_cfg):
     for k in range(3):
         mask = counts == k
         strata[k] = dict(steps=int(mask.sum()), sums=dict(zip(names, terms[mask].sum(axis=0))))
+    endpoint_m = float(payload['endpoint_m'])
+    route_end_m = float(payload.get('route_end_m', env_cfg.get('route_end_m', 49600)))
+    smoke = bool(payload.get('smoke', False))
     return dict(
         results={'decompose_M1_rl': m}, source=str(out), steps=n, time_s=n * 0.1,
-        endpoint_m=payload['endpoint_m'], terms_by_valid_pair_count=strata,
+        endpoint_m=endpoint_m, route_end_m=route_end_m, smoke=smoke,
+        route_complete=bool(endpoint_m >= route_end_m and not smoke),
+        terms_by_valid_pair_count=strata,
         pair_missing_steps=(~valid).sum(axis=0).tolist(),
         pair_mae_m=(np.abs(err).sum(axis=0) / valid.sum(axis=0)).tolist(),
         relative_speed_mae_mps=np.abs(np.diff(vel, axis=1)).mean(axis=0).tolist(),
         checkpoint_sha256=meta['checkpoint_sha256'], policy_mode=meta['policy_mode'],
-        completed=bool(payload['endpoint_m'] >= 49600 and n <= 31500))
+        completed=bool(endpoint_m >= 49600 and n <= 31500))
 
 
 def evaluate_checkpoint(cfg, ep, filename):
     # External process avoids consuming training RNG; workers idle during evaluation.
     path = Path(cfg.checkpoint_dir)
     arm = path.name
-    if ep == 0 and arm in P3_ALL:
+    is_dual = arm in DUAL_RATE_ARMS and dual_rate_pair(path.parent) == DUAL_RATE_ARMS
+    if ep == 0 and is_dual:
+        verify_dual_rate_bc_group(path.parent)
+    elif ep == 0 and arm in P3_ALL:
         verify_p3_bc_group(path.parent)
     elif ep == 0 and arm in HANDOFF_ARMS:
         verify_handoff_bc_group(path.parent)
@@ -413,23 +504,63 @@ def evaluate_checkpoint(cfg, ep, filename):
     # The observation pilot evaluates the shared rule once from D0 and does not force
     # 12D/14D BC weights or deterministic traces to be identical. The paired AB pilot
     # evaluates the shared rule once from the control arm; handoff pair H0 is control.
+    # Dual-rate F/R: each arm evaluates its own frozen BC under the same protocol; no
+    # rule-only overlay is allowed on F (learned) and arms never wait for each other.
     control = pilot_pair(path.parent)[0]
-    order = [False, True] if ep == 0 and arm in ('A', 'D0', control) else [False]
+    if is_dual:
+        order = [False]
+    else:
+        order = [False, True] if ep == 0 and arm in ('A', 'D0', control) else [False]
     for rule in order:
         name = 'rule' if rule else ('bc' if ep == 0 else f'fixed_ep{ep:02d}')
         out = path / 'eval' / name
         cmd = [sys.executable, str(COLLECTOR), '--experiment', str(path / 'experiment.yaml'),
                '--checkpoint', str(path / filename), '--eval-seed', '0', '--fixed-speed', '60',
                '--max-steps', '45000', '--out-dir', str(out)]
-        subprocess.run(cmd + (['--rule-only'] if rule else []), check=True)
+        if is_dual:
+            guard_dispatch(path.parent)
+            supervise_process(
+                cmd, root=path.parent, label=f'collector {arm}/{name}')
+        else:
+            subprocess.run(cmd + (['--rule-only'] if rule else []), check=True)
         summary = summarize(out, cfg.env_cfg)
         report = out.with_suffix('.json')
-        _atomic_json(report, summary)
         m = summary['results']['decompose_M1_rl']
-        if not (summary['completed'] and 0 < m['peak_coupler_kN'] <= 1500
+        if is_dual:
+            protocol = check_eval_protocol(
+                out / 'result.json', arm, env_cfg=cfg.env_cfg)
+            if not protocol.get('ok'):
+                raise RuntimeError(
+                    f'dual-rate eval protocol mismatch {arm}/{name}: {protocol}')
+            try:
+                audit = audit_dual_rate_eval(
+                    out, arm,
+                    v_min=float(cfg.env_cfg.get('v_min', 11.111)),
+                    v_max=float(cfg.env_cfg.get('v_max', 20.833333333333332)))
+            except Exception as exc:
+                raise RuntimeError(
+                    f'dual-rate request-to-output audit failed {arm}/{name}: {exc}') from exc
+            summary['request_to_output_audit'] = audit
+            summary['protocol'] = protocol
+            _atomic_json(report, summary)
+            safety_ok = bool(
+                summary['route_complete']
+                and 0 < m['peak_coupler_kN'] <= 1500
                 and m['band_rate'] >= 0.90 and m['rear_end_steps'] == 0
-                and m['gap_min_m'] > 0):
+                and m['gap_min_m'] > 0)
+        else:
+            _atomic_json(report, summary)
+            safety_ok = bool(
+                summary['completed'] and 0 < m['peak_coupler_kN'] <= 1500
+                and m['band_rate'] >= 0.90 and m['rear_end_steps'] == 0
+                and m['gap_min_m'] > 0)
+        if not safety_ok:
             raise RuntimeError(f'Fixed-60 safety/completion stop: {report}')
+        if is_dual:
+            evidence = verify_dual_rate_eval(
+                path.parent, arm, name, env_cfg=cfg.env_cfg,
+                require_marker=False)
+            write_eval_markers(path.parent, arm, name, evidence)
         if not rule and ep == 0 and arm in LEGACY_ARMS and arm != 'A':
             ref_path = path.parent / 'A/eval/bc.json'
             if cfg.reward_pilot_parallel:
@@ -475,5 +606,10 @@ def input_hashes(root):
         paths.extend([Path('scripts/local/handoff_pair.py'),
                       Path('scripts/local/handoff_pair.ps1'),
                       Path('scripts/local/handoff_pair.vbs'),
+                      Path('scripts/local/hidden_task.vbs')])
+    if any((Path(root) / arm).exists() for arm in DUAL_RATE_ARMS):
+        paths.extend([Path('scripts/local/dual_rate_pair.py'),
+                      Path('scripts/local/dual_rate_pair.ps1'),
+                      Path('scripts/local/dual_rate_pair.vbs'),
                       Path('scripts/local/hidden_task.vbs')])
     return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}

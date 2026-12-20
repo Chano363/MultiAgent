@@ -44,6 +44,12 @@ class MultiLocoController:
         enforce_coupler: bool = True,
         ed_priority: bool = True,
         mask_lever: str = 'none',
+        # 【阶段 0.5 审计 2026-12-05】残差 ED 映射的下界。默认 0.0 = 现行行为
+        # （负调制=牵引请求在 baseline 低时被裁到 0）；-1.0 = 反事实“不裁剪”。
+        # 仅用于审计/反事实运行，不得作为论文读数口径。
+        ed_lower_clip: float = 0.0,
+        # 记录每步 baseline / 请求 / 最终 ED 与裁剪掩码；默认关 = 零开销。
+        audit_ed_requests: bool = False,
         ab_min_refill_s: float = 222.0,
         ab_min_hold_s: float = 0.0,
         ed_recovery_rate_per_s: float = 0.0,
@@ -241,6 +247,20 @@ class MultiLocoController:
         # 训练与评估须用同一 mask（train_fleet --mask_lever / evaluate_decompose
         # --mask_lever），否则策略与掩码失配。
         self.mask_lever = mask_lever
+        # 【阶段 0.5 审计 2026-12-05】映射下界与审计缓冲。默认 0.0/False = 零回归。
+        self.ed_lower_clip = float(ed_lower_clip)
+        if not (-1.0 <= self.ed_lower_clip <= 0.0):
+            raise ValueError(
+                f'ed_lower_clip 必须在 [-1, 0]，得 {self.ed_lower_clip!r}')
+        self.audit_ed_requests = bool(audit_ed_requests)
+        self.last_baseline_edab = None
+        self.last_requested_edab = None
+        self.last_ab_branch = None
+        self.last_final_edab = None
+        self.last_ed_clip_mask = None
+        # 【P3/ADR-116】AB 请求表达方式（env 侧逐列下发；'continuous'=旧行为）。
+        # 该属性只作口径留痕/配置生效校验，get_action_decomposed 的阈值与门控不变。
+        self.ab_request_mode = 'continuous'
         # 【ADR-021 决策1 2026-10-01】AB「最小充风时间 / 最小保持时间」进动作空间（文献 Zhang2024）。
         # - ab_min_refill_s：AB 源释放后到下一次允许**新增/保持**该源的"最短充风时间"（秒）。
         #   出处：docs/VALIDATION_BASELINE.md:201（张二田 S6：困难区段 5 次循环制动，最短充风
@@ -1086,6 +1106,9 @@ class MultiLocoController:
         # 【ADR-021 决策1】AB 计时：本方法每个原始 dt 步调用一次（见 __init__ 前提说明）。
         self._ab_step += 1
         final = baseline.copy()
+        # 【阶段 0.5 审计】请求值 = baseline + 0.5*ed_mod（裁剪前）；掩码按最终下界判定。
+        requested = baseline.copy()
+        clip_mask = np.zeros((self.num_locomotives,), dtype=bool)
         vel = float(train_env.dynamics.vel[0])
         max_vel = float(np.max(train_env.dynamics.vel))
         rl = np.asarray(rl_actions, dtype=float).reshape(self.num_locomotives, 2)
@@ -1110,6 +1133,8 @@ class MultiLocoController:
                 train_env.safety.ab_new_source_veto(train_env._state_snapshot()))
         # 【2026-09-26 治本-滞后峰值防护】单步新增 AB 源并发计数（>1 禁止 → 防多车钩压缩波同步叠加）
         added_ab_sources = 0
+        if self.audit_ed_requests:
+            self.last_ab_branch = np.full(self.num_locomotives, 'neutral', dtype='U16')
         for i in range(self.num_locomotives):
             ed_mod = float(np.clip(rl[i, 0], -1.0, 1.0))
             ab_mod = float(np.clip(rl[i, 1], -1.0, 1.0))
@@ -1118,14 +1143,22 @@ class MultiLocoController:
                 ed_mod = 0.0   # 仅 AB 杠杆生效（ab_mod-only）
             elif self.mask_lever == 'ab':
                 ab_mod = 0.0   # 仅 ED 杠杆生效（ed_mod-only）
-            final[i, 0] = float(np.clip(baseline[i, 0] + ed_mod_coef * ed_mod, 0.0, 1.0))
+            requested[i, 0] = float(baseline[i, 0] + ed_mod_coef * ed_mod)
+            clip_mask[i] = bool(requested[i, 0] < self.ed_lower_clip)
+            final[i, 0] = float(np.clip(
+                requested[i, 0], self.ed_lower_clip, 1.0))
+            branch = 'baseline_match' if abs(ab_mod) > 0.15 else 'neutral'
             if baseline[i, 1] < 0 and ab_mod > 0.15:
+                branch = 'speed_veto'
                 # 抑制本机车 AB 源：仅当远离超速裕量才生效（保住"AB 兜底"安全性）
                 if max_vel < ab_suppress_ceiling - self.AB_SUPPRESS_MARGIN_MPS:
                     # 【ADR-021 决策1】释放该源需过"最小保持时间"门
                     # （ab_min_hold_s>0 时才可能拒绝；默认 0.0 恒允许=零回归）。
                     if self._ab_gate(i, False):
                         final[i, 1] = 0.0
+                        branch = 'suppress'
+                    else:
+                        branch = 'hold_veto'
             elif baseline[i, 1] >= 0 and ab_mod < -0.15:
                 # 提前触发 SERVICE 档兜底（RL 学"何时/哪台机车引入 AB"）
                 # 【2026-09-10 安全层源头门控：防暴力 AB 吸态】车钩力由安全层兜底（SSOT），
@@ -1137,13 +1170,21 @@ class MultiLocoController:
                 # 长时程坍塌，主因正是探索踩进"高耦合器力下叠加新 AB 源"的暴力吸态。
                 # 【2026-09-26 治本】阈值 0.6 + 单步并发 ≤1：感知式安全层兜不住 5s 滞后峰值，
                 # 故更早封新增源 + 限并发，避免多机车同步 AB 压缩波叠加。
-                if (cur_coupler_ratio < self.AB_ADD_SOURCE_MAX_RATIO
-                        and added_ab_sources < self.AB_MAX_CONCURRENT_ADD
-                        and not ab_add_vetoed
-                        and self._ab_gate(i, True)):
+                if not cur_coupler_ratio < self.AB_ADD_SOURCE_MAX_RATIO:
+                    branch = 'coupler_veto'
+                elif added_ab_sources >= self.AB_MAX_CONCURRENT_ADD:
+                    branch = 'concurrent_veto'
+                elif ab_add_vetoed:
+                    branch = 'source_veto'
+                elif not self._ab_gate(i, True):
+                    branch = 'refill_veto'
+                else:
+                    branch = 'apply'
                     final[i, 1] = self.AB_FALLBACK_NOTCH
                     added_ab_sources += 1
                 # 否则高力下/已限并发时禁止新增源（final[i,1] 保持 baseline 的 0 → 不引入新 AB）
+            if self.audit_ed_requests:
+                self.last_ab_branch[i] = branch
         # Single mode uses a nominal baseline and one final ED projection.
         # Legacy mode retains the original baseline protection as well, for
         # isolated replay of its effect on coupler forces.
@@ -1324,6 +1365,13 @@ class MultiLocoController:
             elif (not new_on) and self._ab_on[i]:
                 self._ab_last_release_step[i] = self._ab_step
             self._ab_on[i] = new_on
+        if self.audit_ed_requests:
+            # 【阶段 0.5 审计 2026-12-05】请求值/最终值/裁剪掩码。只在审计开启时复制，
+            # 默认路径零额外分配。
+            self.last_baseline_edab = baseline.copy()
+            self.last_requested_edab = requested
+            self.last_final_edab = final.copy()
+            self.last_ed_clip_mask = clip_mask
         return final, baseline
 
     # ------------------------------------------------------------------ #

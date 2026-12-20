@@ -97,6 +97,9 @@ class ExperimentConfig:
     ckpt_policy: str = "fleet"              # 'l1'|'fleet'|'coor_dqn'|'dqn_cyclic'
     simcase: str = "official"
     log_interval: int = 10
+    decision_trace: bool = False
+    reward_pilot: bool = False
+    reward_pilot_parallel: bool = False
     dirs: CkptDirs = field(default_factory=CkptDirs)
 
     # 便捷访问

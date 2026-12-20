@@ -70,7 +70,18 @@ class MappoFleetInteraction(InteractionPolicy):
     """platoon/decompose：多列 MAPPO。obs=env per-train obs；reshape 到 (num_agents, act_dim)。"""
 
     def __init__(self, agent: MAPPOAgent, env, num_agents, act_dim, interaction_action='continuous',
-                 decision_interval=1, reward_fn=None):
+                 decision_interval=1, reward_fn=None, ab_request_mode=None):
+        env_mode = getattr(env, 'ab_request_mode', 'continuous')
+        agent_mode = getattr(agent, 'ab_request_mode', 'continuous')
+        if ab_request_mode is not None and ab_request_mode != env_mode:
+            raise ValueError(
+                f"interaction ab_request_mode={ab_request_mode!r} conflicts with "
+                f"env ab_request_mode={env_mode!r}")
+        if agent_mode != env_mode:
+            raise ValueError(
+                f"agent ab_request_mode={agent_mode!r} conflicts with "
+                f"env ab_request_mode={env_mode!r}")
+        self.ab_request_mode = env_mode
         self.agent = agent
         self.env = env
         self.num_agents = num_agents

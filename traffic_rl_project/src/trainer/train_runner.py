@@ -25,7 +25,7 @@ from src.trainer.config_schema import cfg_to_dict
 from src.trainer.registry import Registry
 from src.trainer.ckpt_policy import make_namer
 from src.trainer.artifacts import save_training_artifacts
-from src.trainer.specs.cyclic_spec import cyclic_obs, cyclic_reward, quantize_to_notch, set_cyclic_limits
+from src.trainer.specs.cyclic_spec import cyclic_obs, cyclic_reward, set_cyclic_limits
 from src.environments.train_fleet_env import TrainFleetEnv
 
 logger = logging.getLogger('TrainRunner')
@@ -40,6 +40,24 @@ class TrainRunner:
     # ------------------------------------------------------------------
     def run(self) -> dict:
         cfg = self.cfg
+        from src.trainer.dual_rate_e4 import (
+            assert_update_stage_allowed, dual_rate_entry_guard,
+        )
+        dual_stage, is_dual, synthetic = dual_rate_entry_guard(cfg)
+        if synthetic:
+            # Only resume+update reaches here; still never enter real side effects.
+            assert_update_stage_allowed(Path(cfg.checkpoint_dir).parent)
+            raise RuntimeError(
+                'synthetic acceptance directory cannot enter real training')
+        if cfg.reward_pilot:
+            from src.trainer.reward_pilot import (
+                evaluate_checkpoint, require_prior_launch, validate_config,
+            )
+            validate_config(cfg)
+            require_prior_launch(Path(cfg.checkpoint_dir).parent)
+            if cfg.reward_pilot_parallel:
+                from src.trainer.reward_pilot import synchronize_bc
+                logger.info('[reward-pilot] parallel mode: BC sync gate enabled')
         os.makedirs(cfg.results_dir, exist_ok=True)
         os.makedirs(cfg.checkpoint_dir, exist_ok=True)
 
@@ -103,8 +121,22 @@ class TrainRunner:
         # 【续训】base metadata 为静态部分；训练进度（done_ep/best_reward/long_eval_best）
         # 由 _ckpt_meta_now() 在每次落盘时动态追加。
         meta_extra = {"hyperparameters": cfg_to_dict(cfg)}
+        if cfg.reward_pilot:
+            meta_extra['reward_runtime'] = {k: getattr(env, k) for k in (
+                'speed_band_shape', 'speed_ref_w', 'speed_under_w', 'gap_eff_shape',
+                'gap_eff_w', 'gap_eff_scale_m', 'reward_combine')}
+            meta_extra['reward_schema'] = env.reward_schema
+            if any(cfg.env_cfg[k] != v for k, v in meta_extra['reward_runtime'].items()):
+                raise RuntimeError('reward configuration mismatch')
         if hasattr(env, 'observation_schema'):
             meta_extra['observation_schema'] = dict(env.observation_schema)
+        if getattr(env, 'follower_chase_fast_policy', False):
+            meta_extra['fast_chase_supply'] = str(
+                getattr(env, 'follower_chase_fast_supply', 'learned'))
+        if getattr(env, 'ab_request_mode', 'continuous') == 'discrete':
+            meta_extra['ab_request_mode'] = 'discrete'
+            if cfg.reward_pilot:
+                meta_extra['ab_prior_probs'] = list(agents.policy.ab_prior_probs)
         self._resume_info = None
         if resume_plan is not None:
             self._resume_info = {'source': resume_plan.source_pt,
@@ -155,14 +187,36 @@ class TrainRunner:
                     max_steps=int(getattr(cfg, 'bc_max_steps', 1500)),
                     init_speed=cfg.env_cfg.get('init_speed_kmh', cfg.init_speed_kmh) / 3.6,
                     save_dir=cfg.checkpoint_dir,
+                    metadata=self._base_ckpt_meta if cfg.reward_pilot else None,
+                    bc_weight_mode=getattr(cfg, 'bc_weight_mode', 'none'),
                 )
                 # BC 采集也算 env.step，会把奖励分量统计混进来；清零以只统计 RL 段
                 env.reward_term_sums = {}
                 env._reward_term_steps = 0
                 self._hb.update(phase='bc_done')
+                if cfg.reward_pilot:
+                    if is_dual and dual_stage == 'collect':
+                        self._hb.stop(phase='bc_collected', episode=0)
+                        return {'stopped_after': 'collect'}
+                    if cfg.reward_pilot_parallel:
+                        synchronize_bc(cfg)
+                        self._hb.update(phase='bc_verified')
+                    if is_dual and dual_stage == 'fit':
+                        self._hb.stop(phase='bc_fitted', episode=0)
+                        return {'stopped_after': 'fit'}
+                    evaluate_checkpoint(cfg, 0, 'bc_warmstart.pt')
+
+            if is_dual and dual_stage in ('collect', 'fit'):
+                raise RuntimeError(
+                    f'dual-rate stage {dual_stage!r} did not exit at its stage '
+                    'boundary; refusing to reach training loop')
 
             # 【续训】--episodes = 总目标集数 → 实跑 = 总目标 - 已训。
             # 非续训路径保持 --episodes = 实跑集数（行为不变）。
+            if is_dual and dual_stage not in ('collect', 'fit'):
+                assert_update_stage_allowed(
+                    Path(cfg.checkpoint_dir).parent)
+
             cur_plan = self._parse_curriculum()
             total_episodes = int(cfg.episodes)
             if resume_plan is not None:
@@ -247,6 +301,8 @@ class TrainRunner:
             start = time.time()
             # 【2026-11-10 判据③】奖励分量全程累计（供训练结束的占比日志；逐集明细见 CSV）
             term_cum, term_cum_steps = {}, 0
+            if cfg.decision_trace and parallel is None:
+                raise ValueError('decision_trace requires parallel fleet rollouts')
             for ep in range(run_episodes):
                 global_ep += 1
                 # 【2026-11-08 修复】逐集墙钟起点：CSV 的 time_s 旧实现写的是 time.time()
@@ -307,6 +363,9 @@ class TrainRunner:
                                 nxt, r_step, term, trunc, info = env.step(env_act)
                                 acc += r_step
                                 step += 1
+                                _raw_done = bool(term or trunc or step >= parallel_len)
+                                if hasattr(inter, 'observe_raw_step'):
+                                    inter.observe_raw_step(r_step, _raw_done, info)
                                 if term or trunc or step >= parallel_len:
                                     break
                             reward = acc
@@ -318,6 +377,8 @@ class TrainRunner:
                             next_obs, r_step, term, trunc, info = env.step(env_act)
                             step += 1
                             done = term or trunc or step >= parallel_len
+                            if hasattr(inter, 'observe_raw_step'):
+                                inter.observe_raw_step(r_step, done, info)
                             reward = self._reward_override(env, inter, r_step)
                             inter.observe(obs, env_act, value, next_obs, reward, done, info, aux)
                             next_obs = self._next_obs(env, next_obs)
@@ -364,6 +425,9 @@ class TrainRunner:
                             init = cfg.init_speed_kmh / 3.6
                         inits.append(init)
                     results = parallel.run_episode(agents, parallel_len, global_ep, inits)
+                    if cfg.reward_pilot and any(not r['route_end'] or r['gap_min'] <= 0
+                                                for r in results):
+                        raise RuntimeError('Incomplete or penetrating rollout: refusing update')
                     for res in results:
                         for trans in res['transitions']:
                             # 【COVER】7 元组（末位=本 decision 步正项 reward dict）兼容旧 6 元组。
@@ -374,6 +438,8 @@ class TrainRunner:
                                 step_terms = None
                             agents.store_transition(flat, actions, reward, log_prob, done,
                                                     value, step_terms=step_terms)
+                        if hasattr(agents, 'import_fast_buffer') and res.get('fast_buffer'):
+                            agents.import_fast_buffer(res['fast_buffer'])
                         self._traj_reward.append(res['reward'])
                         self._traj_peak.append(res['peak'])
                         self._traj_viol.append(res['viol'])
@@ -393,7 +459,13 @@ class TrainRunner:
                                 + int(res.get('term_steps', 0)))
 
                 # 并行 n_env 条轨迹跑完后统一 update，聚合指标取平均
+                if cfg.decision_trace:
+                    agents.trace_update = {}
                 metrics = inter.end_episode() or {}
+                if cfg.decision_trace:
+                    from src.trainer.decision_trace import save_trace
+                    save_trace(cfg, global_ep + 1, results, agents.trace_update)
+                    agents.trace_update = None
                 ep_reward = float(np.mean(self._traj_reward))
                 ep_peak = float(np.max(self._traj_peak))
                 ep_viol = int(np.sum(self._traj_viol))
@@ -487,6 +559,9 @@ class TrainRunner:
                         self._tlog.save_last(global_ep + 1, namer.best_path(cfg.seed))
                     self._periodic(inter, agents, namer, episode_rewards, peak_coupler, violations,
                                    global_ep, best_reward)
+                    if cfg.reward_pilot and (global_ep + 1) % 5 == 0:
+                        evaluate_checkpoint(cfg, global_ep + 1,
+                                            namer.periodic_path(global_ep, cfg.seed))
 
             # 收尾：关闭并行进程池 / tqdm / TensorBoard writer
             if parallel is not None:
@@ -615,6 +690,9 @@ class TrainRunner:
         env = None
         try:
             env = TrainFleetEnv(eval_cfg)
+            if getattr(env, 'follower_chase_fast_policy', False):
+                from src.trainer.dual_rate import attach_fast_provider
+                attach_fast_provider(env, agents, deterministic=True, store=False)
             obs, _ = env.reset(options={'speed': init_kmh / 3.6})
             ep_r = peak = viol = band = 0.0
             prev_viol = 0.0   # env 的 viol 计数器为 episode 级单调累计，须取每步增量

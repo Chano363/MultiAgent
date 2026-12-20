@@ -53,8 +53,49 @@ def _build_agents(env, cfg, device):
         nt = int(getattr(env, 'num_agents', 0)) or int(getattr(env, 'num_trains', cfg.num_trains))
         params = dict(num_drones=nt, obs_per_drone=od, act_per_drone=act_dim,
                       learning_rate=3e-4, decision_interval=di, physics_dt=dt)
-        params.update(p)
-        return MAPPOAgent(device=device, **params)
+        _ab_mode = getattr(env, 'ab_request_mode', None)
+        if _ab_mode is not None:
+            if 'ab_request_mode' in p and p['ab_request_mode'] != _ab_mode:
+                raise ValueError(
+                    f"algo_params.ab_request_mode={p['ab_request_mode']!r} conflicts "
+                    f"with env ab_request_mode={_ab_mode!r}")
+            p['ab_request_mode'] = _ab_mode
+        # fast_learning_rate is a dual-rate-only parameter; never pass it to
+        # MAPPOAgent (which has no such constructor argument).
+        _fast_learning_rate = p.get('fast_learning_rate', None)
+        _slow_params = {k: v for k, v in p.items() if k != 'fast_learning_rate'}
+        params.update(_slow_params)
+        fast_lr = (_fast_learning_rate if _fast_learning_rate is not None
+                   else p.get('learning_rate', 3e-4))
+        slow = MAPPOAgent(device=device, **params)
+        if getattr(env, 'follower_chase_fast_policy', False):
+            from src.algorithms.fast_chase_agent import (
+                FastChaseAgent, derive_fast_discounts,
+            )
+            from src.trainer.dual_rate import DualRateFleetAgent
+            supply = str(getattr(env, 'follower_chase_fast_supply', 'learned'))
+            if supply == 'learned':
+                disc = derive_fast_discounts(
+                    float(slow.gamma), float(slow.gae_lambda), int(di),
+                    float(dt), fast_dt=float(getattr(env, 'dt', dt)))
+                fast = FastChaseAgent(
+                    num_followers=int(getattr(env, 'num_trains', 2)) - 1,
+                    obs_dim=8, v_min=float(env.v_min), v_max=float(env.v_max),
+                    gamma=float(disc['fast_gamma']),
+                    gae_lambda=float(disc['fast_gae_lambda']),
+                    learning_rate=float(fast_lr),
+                    epochs=int(p.get('epochs', 10)),
+                    batch_size=int(p.get('batch_size', 128)),
+                    clip_epsilon=float(p.get('clip_epsilon', 0.15)),
+                    entropy_coef=float(p.get('entropy_coef', 0.005)),
+                    value_coef=float(p.get('value_coef', 0.5)),
+                    max_grad_norm=float(p.get('max_grad_norm', 0.5)),
+                    device=device, decision_interval=1, physics_dt=float(dt),
+                    rng_seed=int(getattr(cfg, 'seed', 0) or 0) + 1000003)
+            else:
+                fast = None
+            return DualRateFleetAgent(slow, fast, supply=supply)
+        return slow
     if cfg.algorithm == 'dqn':
         params = dict(obs_dim=4, num_actions=4)
         params.update(p)
@@ -76,8 +117,15 @@ def _build_interaction(env, agents, cfg):
                                       action_kind=cfg.action)
     if cfg.interaction == 'mappo_fleet':
         act_dim = int(getattr(env, 'act_dim', 1))
-        return MappoFleetInteraction(agents, env, num_agents=nt, act_dim=act_dim,
-                                     decision_interval=cfg.decision_interval)
+        if getattr(env, 'follower_chase_fast_policy', False):
+            from src.trainer.dual_rate import DualRateFleetInteraction
+            return DualRateFleetInteraction(
+                agents, env, num_agents=nt, act_dim=act_dim,
+                decision_interval=cfg.decision_interval)
+        return MappoFleetInteraction(
+            agents, env, num_agents=nt, act_dim=act_dim,
+            decision_interval=cfg.decision_interval,
+            ab_request_mode=getattr(env, 'ab_request_mode', 'continuous'))
     if cfg.interaction == 'dqn_single':
         return DqnSingleInteraction(agents, num_vehicles=env.num_vehicles)
     if cfg.interaction == 'coor_dqn_fleet':

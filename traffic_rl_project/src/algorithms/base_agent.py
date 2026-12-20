@@ -12,6 +12,7 @@ load() 返回完整 checkpoint 字典，调用方可按需读取 metadata。
 - _checkpoint_payload(): 返回要落盘的状态字典（权重/优化器/统计量等）
 - _restore_checkpoint(ckpt): 从 checkpoint 恢复内部状态（需兼容旧版裸存档）
 """
+import copy
 import logging
 import random
 from collections import deque
@@ -22,14 +23,165 @@ import torch
 import torch.nn as nn
 
 
+def validate_torch_rng_state(state, label='torch_rng_state'):
+    if not torch.is_tensor(state):
+        raise ValueError(f'{label} must be a torch tensor')
+    st = state.detach().cpu()
+    if st.dtype != torch.uint8 or st.ndim != 1:
+        raise ValueError(f'{label} must be a 1-D uint8 tensor')
+    try:
+        gen = torch.Generator(device='cpu')
+        gen.set_state(st.clone())
+    except Exception as exc:
+        raise ValueError(f'{label} is not a valid torch RNG state') from exc
+    return st.clone()
+
+
+def validate_cuda_rng_state(state, device, label='torch_cuda_rng_state'):
+    """Validate a CUDA generator state; return a CPU byte clone for writing."""
+    if not torch.is_tensor(state):
+        raise ValueError(f'{label} must be a torch tensor')
+    st = state.detach().cpu()
+    if st.dtype != torch.uint8 or st.ndim != 1:
+        raise ValueError(f'{label} must be a 1-D uint8 tensor')
+    try:
+        gen = torch.Generator(device=device)
+        gen.set_state(st.clone())
+    except Exception as exc:
+        raise ValueError(f'{label} is not a valid CUDA RNG state') from exc
+    return st.clone()
+
+
+def validate_np_rng_state(state, label='np_rng_state'):
+    try:
+        copied = copy.deepcopy(state)
+        rng = np.random.RandomState()
+        rng.set_state(copied)
+    except Exception as exc:
+        raise ValueError(f'{label} is not a valid numpy RNG state') from exc
+    return copied
+
+
+def validate_py_rng_state(state, label='py_rng_state'):
+    try:
+        copied = copy.deepcopy(state)
+        rng = random.Random()
+        rng.setstate(copied)
+    except Exception as exc:
+        raise ValueError(f'{label} is not a valid Python RNG state') from exc
+    return copied
+
+
+def validate_state_dict_finite(state, label):
+    """Reject non-finite floating/complex tensors in a model state dict."""
+    if not isinstance(state, dict):
+        raise ValueError(f'{label} must be a dict')
+    for key, val in state.items():
+        if not torch.is_tensor(val):
+            raise ValueError(f'{label}.{key} must be a tensor')
+        if val.is_floating_point() or val.is_complex():
+            if not bool(torch.isfinite(val.detach().cpu()).all()):
+                raise ValueError(f'{label}.{key} contains non-finite values')
+
+
+def validate_adam_state_dict(opt_state, optimizer, params, label):
+    if not isinstance(opt_state, dict):
+        raise ValueError(f'{label} must be a dict')
+    state = opt_state.get('state')
+    groups = opt_state.get('param_groups')
+    if not isinstance(state, dict) or not isinstance(groups, list):
+        raise ValueError(f'{label} missing state/param_groups')
+    if len(groups) != len(optimizer.param_groups):
+        raise ValueError(f'{label} param_groups count mismatch')
+    live_params = []
+    seen_ids = set()
+    for group_index, (saved_group, live_group) in enumerate(
+            zip(groups, optimizer.param_groups)):
+        if not isinstance(saved_group, dict) or \
+                not isinstance(saved_group.get('params'), list):
+            raise ValueError(f'{label} malformed param_group')
+        saved_ids = saved_group['params']
+        live_group_params = list(live_group['params'])
+        if len(saved_ids) != len(live_group_params):
+            raise ValueError(
+                f'{label} parameter count mismatch in group {group_index}')
+        for saved_id, param in zip(saved_ids, live_group_params):
+            if not isinstance(saved_id, (int, np.integer)) or \
+                    isinstance(saved_id, bool):
+                raise ValueError(f'{label} malformed parameter id')
+            saved_id = int(saved_id)
+            if saved_id in seen_ids:
+                raise ValueError(f'{label} duplicate parameter id {saved_id}')
+            seen_ids.add(saved_id)
+            live_params.append(param)
+            if saved_id not in state:
+                # Initial package before the first optimizer step: no momentum.
+                continue
+            entry = state[saved_id]
+            if not isinstance(entry, dict):
+                raise ValueError(f'{label} state for param {saved_id} must be a dict')
+            for moment_key in ('exp_avg', 'exp_avg_sq'):
+                if moment_key not in entry:
+                    raise ValueError(
+                        f'{label} state for param {saved_id} missing {moment_key}')
+                moment = entry[moment_key]
+                if not torch.is_tensor(moment):
+                    raise ValueError(
+                        f'{label} param {saved_id} {moment_key} must be a tensor')
+                if tuple(moment.shape) != tuple(param.shape):
+                    raise ValueError(
+                        f'{label} param {saved_id} {moment_key} shape '
+                        f'{tuple(moment.shape)} != {tuple(param.shape)}')
+                if moment.is_floating_point() or moment.is_complex():
+                    if not bool(torch.isfinite(moment.detach().cpu()).all()):
+                        raise ValueError(
+                            f'{label} param {saved_id} {moment_key} non-finite')
+            max_moment = entry.get('max_exp_avg_sq')
+            if max_moment is not None:
+                if not torch.is_tensor(max_moment):
+                    raise ValueError(
+                        f'{label} param {saved_id} max_exp_avg_sq must be a tensor')
+                if tuple(max_moment.shape) != tuple(param.shape):
+                    raise ValueError(
+                        f'{label} param {saved_id} max_exp_avg_sq shape mismatch')
+                if max_moment.is_floating_point() and \
+                        not bool(torch.isfinite(max_moment.detach().cpu()).all()):
+                    raise ValueError(
+                        f'{label} param {saved_id} max_exp_avg_sq non-finite')
+            step = entry.get('step')
+            if step is not None:
+                if torch.is_tensor(step):
+                    if step.numel() != 1:
+                        raise ValueError(
+                            f'{label} param {saved_id} step must be scalar')
+                    if step.is_floating_point() and \
+                            not bool(torch.isfinite(step.detach().cpu()).all()):
+                        raise ValueError(
+                            f'{label} param {saved_id} step non-finite')
+                elif not isinstance(step, (int, float, np.number)) or \
+                        isinstance(step, bool) or not np.isfinite(float(step)):
+                    raise ValueError(
+                        f'{label} param {saved_id} step invalid')
+    stray = {key for key in state if key not in seen_ids}
+    if stray:
+        raise ValueError(f'{label} state has unknown parameter ids: {sorted(stray)}')
+    try:
+        tmp = torch.optim.Adam(
+            live_params, lr=float(optimizer.param_groups[0]['lr']))
+        tmp.load_state_dict(copy.deepcopy(opt_state))
+    except Exception as exc:
+        raise ValueError(f'{label} is malformed') from exc
+
+
 # weights_only=True 续训时从 checkpoint 剥离的"训练状态"键：只保留网络权重，
 # 优化器动量 / value_norm 统计 / RNG 全部重置（用于跨物理版本迁移续训）。
 # metadata 不剥离（调用方仍可读溯源信息）。
 _WEIGHTS_ONLY_STRIP = frozenset({
-    'optimizer_state_dict',
+    'optimizer_state_dict', 'training_step',
     'value_norm_mean', 'value_norm_std', 'value_norm_count',
     'reward_rms_mean', 'reward_rms_var', 'reward_rms_count',
     'np_rng_state', 'py_rng_state', 'torch_rng_state',
+    'torch_cuda_rng_state', 'torch_rng_device',
 })
 
 
