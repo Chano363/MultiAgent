@@ -485,7 +485,15 @@ def evaluate_checkpoint(cfg, ep, filename):
     # External process avoids consuming training RNG; workers idle during evaluation.
     path = Path(cfg.checkpoint_dir)
     arm = path.name
+    from src.trainer.dual_rate_e4 import (
+        DISPATCH_ENV as DUAL_RATE_DISPATCH_ENV,
+        validate_dual_evaluation_authorization,
+    )
+    dispatch = validate_dual_evaluation_authorization(
+        cfg=cfg, ep=ep, checkpoint=path / filename, clock=None)
     is_dual = arm in DUAL_RATE_ARMS and dual_rate_pair(path.parent) == DUAL_RATE_ARMS
+    if is_dual and not isinstance(dispatch, dict):
+        raise RuntimeError('dual-rate evaluation missing dispatch authorization')
     if ep == 0 and is_dual:
         verify_dual_rate_bc_group(path.parent)
     elif ep == 0 and arm in P3_ALL:
@@ -519,8 +527,11 @@ def evaluate_checkpoint(cfg, ep, filename):
                '--max-steps', '45000', '--out-dir', str(out)]
         if is_dual:
             guard_dispatch(path.parent)
+            child_env = os.environ.copy()
+            child_env[DUAL_RATE_DISPATCH_ENV] = dispatch['collector_token']
             supervise_process(
-                cmd, root=path.parent, label=f'collector {arm}/{name}')
+                cmd, root=path.parent, label=f'collector {arm}/{name}',
+                env=child_env)
         else:
             subprocess.run(cmd + (['--rule-only'] if rule else []), check=True)
         summary = summarize(out, cfg.env_cfg)

@@ -5,11 +5,13 @@ runs ``env.step``, performs fitting, launches training or registers tasks.
 Judgment outputs are explicitly ``DRAFT_ONLY_NOT_APPROVED``; fixture
 ``draft_pass`` fields or proposed thresholds are never an official criterion.
 """
+import copy
 import hashlib
 import json
 import math
 import os
 import re
+import secrets
 import signal
 import subprocess
 import time
@@ -25,9 +27,20 @@ DUAL_RATE_EVAL_POINTS = ('bc', 'fixed_ep05', 'fixed_ep10', 'fixed_ep15', 'fixed_
 DUAL_RATE_UPDATE_POINTS = (5, 10, 15, 20)
 DUAL_RATE_STAGE_ENV = 'DUAL_RATE_STAGE'
 DUAL_RATE_ALLOWED_STAGES = ('', 'collect', 'fit', 'update')
+DISPATCH_FILE = 'dispatch.json'
+DISPATCH_ENV = 'DUAL_RATE_DISPATCH_TOKEN'
+_DISPATCH_FIELDS = (
+    'version', 'tag', 'kind', 'arm', 'stage', 'eval_point', 'ep',
+    'checkpoint', 'token', 'created_epoch', 'created_at', 'coordinator_pid')
+_DISPATCH_LAYERS = {}
 SLOW_DECISION_INTERVAL = 10
 FAST_V_MIN_MPS = 11.111
 FAST_V_MAX_MPS = 20.833333333333332
+_STAGE_ORDER = {'collect': 0, 'fit': 1, 'bc_eval': 2, 'full': 3}
+_APPROVAL_STAGE_ALIASES = {
+    'collect': 'collect', 'fit': 'fit', 'bc_eval': 'bc_eval',
+    'full': 'full', 'update': 'full',
+}
 _EVAL_FILES = ('result.json', 'trajectory.npz', 'intervals.json')
 _POINT_RE = re.compile(r'^fixed_ep(\d+)$')
 SLOW_REQUIRED_ARTIFACTS = (
@@ -46,6 +59,419 @@ def _read_json(path):
 
 def _sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class DualRateContractError(ValueError, RuntimeError):
+    """Reject a dual-rate launch/entry before side effects."""
+
+
+class DualRateStopError(RuntimeError):
+    """STOP or cumulative-time limit blocks a launch/resume."""
+
+
+class DualRateTimeoutError(DualRateStopError):
+    """Cumulative wall-time cap exceeded."""
+
+
+def _valid_commit(value):
+    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{40}', value) is not None
+
+
+def _actual_git_head(project_root):
+    root = Path(project_root)
+    try:
+        res = subprocess.run(
+            ['git', '-C', str(root), 'rev-parse', '--verify', 'HEAD'],
+            capture_output=True, text=True, timeout=20)
+    except Exception:
+        return ''
+    value = (res.stdout or '').strip().lower()
+    return value if res.returncode == 0 and _valid_commit(value) else ''
+
+
+def _frozen_git_paths_clean(project_root):
+    root = Path(project_root)
+    try:
+        res = subprocess.run(
+            ['git', '-C', str(root), 'status', '--porcelain=v1',
+             '--untracked-files=normal', '--', 'src', 'scripts',
+             'configs', 'run_training.py'],
+            capture_output=True, text=True, timeout=30)
+    except Exception:
+        return False
+    return res.returncode == 0 and not (res.stdout or '').strip()
+
+
+def collect_runtime_version(project_root=None):
+    """Collect actual Git HEAD, authoritative metadata.git_commit and cleanliness.
+
+    This is the single source used by prepare/launch/entry checks.  It never
+    writes or prioritizes a different metadata source; src.metadata.git_commit
+    keeps its global priority (.git_commit first, then Git HEAD).
+    """
+    root = Path(project_root) if project_root is not None else Path(PROJECT_ROOT)
+    root = root.resolve()
+    actual = _actual_git_head(root)
+    try:
+        from src.metadata import git_commit as metadata_git_commit
+        meta = str(metadata_git_commit(str(root)) or '').strip().lower()
+    except Exception:
+        meta = ''
+    clean = bool(actual) and _frozen_git_paths_clean(root)
+    return {
+        'deployment_root': str(root),
+        'git_commit': actual,
+        'metadata_git_commit': meta,
+        'frozen_source_clean': clean,
+    }
+
+
+def runtime_version_problem(info, expected_commit=None):
+    """Return a concise problem string, or None when version evidence is valid."""
+    if not isinstance(info, dict):
+        return 'runtime version evidence missing'
+    actual = str(info.get('git_commit') or '').strip().lower()
+    meta = str(info.get('metadata_git_commit') or '').strip().lower()
+    if not actual:
+        return 'actual Git HEAD commit is empty'
+    if not _valid_commit(actual):
+        return f'actual Git HEAD commit invalid: {actual!r}'
+    if not meta:
+        return 'metadata.git_commit is empty'
+    if meta != actual:
+        return (f'metadata.git_commit={meta} does not match actual Git HEAD '
+                f'{actual} (stale/wrong provenance stamp)')
+    if info.get('frozen_source_clean') is False:
+        return 'frozen runtime paths have uncommitted or untracked changes'
+    if expected_commit is not None:
+        exp = str(expected_commit or '').strip().lower()
+        if not _valid_commit(exp):
+            return f'approved commit missing/invalid: {expected_commit!r}'
+        if exp != actual:
+            return f'approved commit {exp} does not match actual Git HEAD {actual}'
+    return None
+
+
+def _normalize_stage_scope(value):
+    if isinstance(value, str):
+        key = value.strip().lower()
+        if key in _APPROVAL_STAGE_ALIASES:
+            return _APPROVAL_STAGE_ALIASES[key]
+        raise DualRateContractError(f'invalid approved stop stage: {value!r}')
+    raise DualRateContractError(f'invalid approved stop stage: {value!r}')
+
+
+def _unique_approval_scalar(approval, keys, label):
+    vals = []
+    for key in keys:
+        if key in approval and approval.get(key) is not None:
+            vals.append((key, approval.get(key)))
+    if not vals:
+        return None
+    canonical = []
+    for key, val in vals:
+        if isinstance(val, bool):
+            raise DualRateContractError(f'{label} invalid boolean: {val!r}')
+        if isinstance(val, (int, float)):
+            canonical.append((key, float(val)))
+        elif isinstance(val, str):
+            text = val.strip()
+            if not text:
+                raise DualRateContractError(f'{label} is empty')
+            canonical.append((key, text))
+        else:
+            raise DualRateContractError(f'{label} must be scalar, got {type(val).__name__}')
+    first = canonical[0][1]
+    for key, val in canonical[1:]:
+        if isinstance(first, float) or isinstance(val, float):
+            if not (isinstance(first, (int, float)) and isinstance(val, (int, float))
+                    and math.isclose(float(first), float(val), rel_tol=0, abs_tol=1e-9)):
+                raise DualRateContractError(f'contradictory {label} fields')
+        elif str(first).lower() != str(val).lower():
+            raise DualRateContractError(f'contradictory {label} fields')
+    return first
+
+
+def parse_launch_approval(root, approval):
+    """Validate a launch approval artifact (tag/arms/commit/stage/cap).
+
+    Fit-only permission never requires PPO criteria; full/update keeps the
+    existing approval_status criteria gate in validate_stage_authorization.
+    """
+    root = Path(root)
+    if not isinstance(approval, dict):
+        raise DualRateContractError('owner_approval.json must be a JSON object')
+    if approval.get('owner_approved') is not True:
+        raise DualRateContractError('owner_approval.json owner_approved is not true')
+    if approval.get('draft_only') is True:
+        raise DualRateContractError('owner_approval.json is marked draft_only')
+    status = approval.get('status')
+    if status is not None and 'DRAFT' in str(status).upper():
+        raise DualRateContractError('owner_approval.json status is DRAFT')
+    tag = _unique_approval_scalar(approval, ('tag', 'run_tag'), 'approved tag')
+    if not isinstance(tag, str) or tag != root.name:
+        raise DualRateContractError(
+            f'owner_approval.json tag mismatch: {tag!r} != {root.name!r}')
+    arms = approval.get('arms')
+    if (not isinstance(arms, list) or len(arms) != len(DUAL_RATE_ARMS)
+            or [str(x) for x in arms] != list(DUAL_RATE_ARMS)):
+        raise DualRateContractError(
+            f'owner_approval.json arms must be exactly {list(DUAL_RATE_ARMS)}')
+    commit = _unique_approval_scalar(
+        approval, ('approved_commit', 'git_commit', 'commit', 'approved_git_commit'),
+        'approved commit')
+    if not isinstance(commit, str) or not _valid_commit(commit.lower()):
+        raise DualRateContractError(
+            f'owner_approval.json approved commit missing/invalid: {commit!r}')
+    scalar_stages = []
+    for key in ('stop_after', 'stage', 'approved_stage', 'approved_stop_after'):
+        if key in approval and approval.get(key) is not None:
+            val = approval[key]
+            if isinstance(val, (list, tuple, dict)):
+                raise DualRateContractError(
+                    f'owner_approval.json {key} must be one scalar stage')
+            scalar_stages.append(_normalize_stage_scope(val))
+    if len(set(scalar_stages)) > 1:
+        raise DualRateContractError(
+            'owner_approval.json contradictory scalar stage fields')
+    listed = None
+    if 'approved_stages' in approval and approval.get('approved_stages') is not None:
+        raw_list = approval['approved_stages']
+        if not isinstance(raw_list, list) or not raw_list:
+            raise DualRateContractError(
+                'owner_approval.json approved_stages must be a non-empty list')
+        listed = [_normalize_stage_scope(x) for x in raw_list]
+    if scalar_stages:
+        scalar_stage = scalar_stages[0]
+        if listed is not None:
+            listed_max = max(listed, key=lambda x: _STAGE_ORDER[x])
+            if listed_max != scalar_stage:
+                raise DualRateContractError(
+                    'owner_approval.json scalar stage disagrees with approved_stages')
+        approved_max = scalar_stage
+    elif listed is not None:
+        approved_max = max(listed, key=lambda x: _STAGE_ORDER[x])
+    else:
+        raise DualRateContractError(
+            'owner_approval.json approved stage/stop_after missing')
+    cap = _unique_approval_scalar(
+        approval, ('wall_cap_hours', 'approved_wall_cap_hours', 'max_wall_hours'),
+        'approved wall_cap_hours')
+    cap_s = None
+    if approval.get('wall_cap_s') is not None:
+        sec = approval.get('wall_cap_s')
+        if (isinstance(sec, bool) or not isinstance(sec, (int, float))
+                or not math.isfinite(float(sec)) or float(sec) <= 0):
+            raise DualRateContractError('owner_approval.json wall_cap_s invalid')
+        cap_s = float(sec)
+    if cap is None:
+        if cap_s is None:
+            raise DualRateContractError('owner_approval.json wall_cap_hours missing')
+        cap = cap_s / 3600.0
+    else:
+        if isinstance(cap, str):
+            try:
+                cap = float(cap)
+            except Exception as exc:
+                raise DualRateContractError(
+                    'owner_approval.json wall_cap_hours invalid') from exc
+        if (isinstance(cap, bool) or not isinstance(cap, (int, float))
+                or not math.isfinite(float(cap)) or float(cap) <= 0):
+            raise DualRateContractError('owner_approval.json wall_cap_hours invalid')
+        if cap_s is not None and not math.isclose(
+                float(cap) * 3600.0, cap_s, rel_tol=0, abs_tol=1e-6):
+            raise DualRateContractError(
+                'owner_approval.json wall_cap_s disagrees with wall_cap_hours')
+    if (isinstance(cap, bool) or not isinstance(cap, (int, float))
+            or not math.isfinite(float(cap)) or float(cap) <= 0):
+        raise DualRateContractError('owner_approval.json wall_cap_hours invalid')
+    return {
+        'tag': root.name,
+        'arms': list(DUAL_RATE_ARMS),
+        'approved_commit': commit.lower(),
+        'approved_stop_after': approved_max,
+        'wall_cap_hours': float(cap),
+    }
+
+
+def collected_input_hashes(root):
+    """Hash frozen dual-rate inputs including speed metadata/preflight/entry/configs."""
+    from src.trainer.reward_pilot import BASE, input_hashes as base_input_hashes
+    import yaml
+    project = Path(PROJECT_ROOT)
+    root_abs = Path(root)
+    if not root_abs.is_absolute():
+        root_abs = (project / root_abs).resolve()
+    old_cwd = os.getcwd()
+    try:
+        os.chdir(str(project))
+        result = dict(base_input_hashes(root_abs))
+        base_cfg = yaml.safe_load((project / BASE).read_text(encoding='utf-8'))
+        speed_table = str((base_cfg.get('env_cfg') or {}).get('speed_ref_table') or '')
+        if not speed_table:
+            raise DualRateContractError('base config speed_ref_table missing')
+        extra = [
+            Path(speed_table).with_name('ref_speed_meta.json').as_posix(),
+            'scripts/check_start_conditions.py',
+            'scripts/check_env_cfg_effectiveness.py',
+            'scripts/probes/collect_env_fingerprint.py',
+            '.git_commit',
+        ]
+        for rel in extra:
+            p = Path(rel)
+            disk = p if p.is_absolute() else (project / p)
+            if rel == '.git_commit' and not disk.is_file():
+                continue
+            if not disk.is_file():
+                raise DualRateContractError(f'frozen runtime input missing: {rel}')
+            result[p.as_posix()] = hashlib.sha256(disk.read_bytes()).hexdigest()
+        return dict(sorted(result.items()))
+    finally:
+        os.chdir(old_cwd)
+
+
+def validate_stage_authorization(root, requested_stage, *,
+                                 require_prepared=True, require_inputs=True,
+                                 runtime_info=None):
+    """Validate version, frozen inputs, approval tag/arms/commit/stage/cap.
+
+    Fit-only approval does not require PPO criteria.  Full/update keeps the
+    existing criteria.json/absolute_gate approval check.
+    """
+    root = Path(root)
+    if not root.is_absolute():
+        root = (Path(PROJECT_ROOT) / root).resolve()
+    if requested_stage == 'update':
+        requested_stage = 'full'
+    if requested_stage not in _STAGE_ORDER:
+        raise DualRateContractError(
+            f'unknown/unsupported dual-rate requested stage: {requested_stage!r}')
+    info = runtime_info if runtime_info is not None else collect_runtime_version()
+    problem = runtime_version_problem(info)
+    if problem:
+        raise DualRateContractError(f'runtime version check failed: {problem}')
+    if str(info.get('deployment_root')) != str(Path(PROJECT_ROOT).resolve()):
+        raise DualRateContractError(
+            'runtime deployment root does not match this deployment')
+    prepared = None
+    if require_prepared:
+        ppath = root / 'prepared.json'
+        if not ppath.is_file():
+            raise DualRateContractError('missing prepared.json; run prepare first')
+        try:
+            prepared = _read_json(ppath)
+        except Exception as exc:
+            raise DualRateContractError('invalid prepared.json') from exc
+        if not isinstance(prepared, dict):
+            raise DualRateContractError('prepared.json must be a JSON object')
+        if prepared.get('tag') != root.name:
+            raise DualRateContractError('prepared.json tag mismatch')
+        prep_ver = prepared.get('runtime_version')
+        if not isinstance(prep_ver, dict):
+            raise DualRateContractError('prepared.json missing runtime_version')
+        if (prep_ver.get('deployment_root') != info.get('deployment_root')
+                or prep_ver.get('git_commit') != info.get('git_commit')
+                or prep_ver.get('metadata_git_commit') != info.get('metadata_git_commit')):
+            raise DualRateContractError(
+                'prepared runtime version differs from current deployment version')
+    if require_inputs:
+        ipath = root / 'inputs.json'
+        if not ipath.is_file():
+            raise DualRateContractError('missing inputs.json; run prepare first')
+        try:
+            stored = _read_json(ipath)
+        except Exception as exc:
+            raise DualRateContractError('invalid inputs.json') from exc
+        if not isinstance(stored, dict):
+            raise DualRateContractError('inputs.json must be a JSON object')
+        try:
+            current = collected_input_hashes(root)
+        except Exception as exc:
+            raise DualRateContractError(f'frozen inputs unavailable: {exc}') from exc
+        if stored != current:
+            raise DualRateContractError('frozen pilot inputs changed since prepare')
+    apath = root / 'owner_approval.json'
+    if not apath.is_file():
+        raise DualRateContractError('missing owner_approval.json')
+    try:
+        approval = _read_json(apath)
+    except Exception as exc:
+        raise DualRateContractError('invalid owner_approval.json') from exc
+    parsed = parse_launch_approval(root, approval)
+    if parsed['approved_commit'] != str(info.get('git_commit')).lower():
+        raise DualRateContractError(
+            'approved commit does not match current actual/metadata Git version')
+    if _STAGE_ORDER[requested_stage] > _STAGE_ORDER[parsed['approved_stop_after']]:
+        raise DualRateContractError(
+            f'requested stop_after={requested_stage!r} exceeds approved stage '
+            f'{parsed["approved_stop_after"]!r}')
+    if requested_stage == 'full':
+        status = approval_status(root)
+        if not status.get('ok'):
+            raise DualRateContractError(
+                'missing approval/criteria artifacts: '
+                + '; '.join(status.get('problems') or []))
+    return {
+        'runtime_version': info,
+        'prepared': prepared,
+        'approval': parsed,
+        'approved_commit': parsed['approved_commit'],
+        'approved_stop_after': parsed['approved_stop_after'],
+        'wall_cap_hours': parsed['wall_cap_hours'],
+        'requested_stage': requested_stage,
+    }
+
+
+def validate_anchor_authorization(anchor, auth):
+    """Resume may not reset the anchor, extend time, or expand permission."""
+    if not isinstance(anchor, dict):
+        raise DualRateContractError('launch_anchor.json must be a JSON object')
+    if anchor.get('tag') != auth['approval']['tag']:
+        raise DualRateContractError('launch_anchor.json tag mismatch')
+    if anchor.get('approved_commit') != auth['approved_commit']:
+        raise DualRateContractError(
+            'launch_anchor approved commit differs from current approval/version')
+    if anchor.get('approved_stop_after') != auth['approved_stop_after']:
+        raise DualRateContractError(
+            'refusing resume with changed/expanded approved stage')
+    created_epoch = anchor.get('created_epoch')
+    if (isinstance(created_epoch, bool)
+            or not isinstance(created_epoch, (int, float))
+            or not math.isfinite(float(created_epoch))
+            or float(created_epoch) <= 0):
+        raise DualRateContractError('launch_anchor created_epoch invalid')
+    created_at = anchor.get('created_at')
+    if created_at is not None:
+        try:
+            from datetime import datetime as _dt
+            parsed = _dt.fromisoformat(str(created_at))
+            if not math.isclose(parsed.timestamp(), float(created_epoch),
+                                rel_tol=0, abs_tol=1.0):
+                raise ValueError('created_at epoch mismatch')
+        except Exception as exc:
+            raise DualRateContractError(
+                'launch_anchor created_at/created_epoch inconsistent') from exc
+    if (not isinstance(anchor.get('wall_cap_hours'), (int, float))
+            or isinstance(anchor.get('wall_cap_hours'), bool)
+            or not math.isclose(float(anchor.get('wall_cap_hours')),
+                                float(auth['wall_cap_hours']),
+                                rel_tol=0, abs_tol=1e-9)):
+        raise DualRateContractError(
+            'refusing resume with changed/expanded wall-time cap')
+    cap_s = anchor.get('wall_cap_s')
+    if not isinstance(cap_s, (int, float)) or isinstance(cap_s, bool) or \
+            not math.isclose(
+                float(cap_s), float(auth['wall_cap_hours']) * 3600.0,
+                rel_tol=0, abs_tol=1e-6):
+        raise DualRateContractError('launch_anchor wall_cap_s inconsistent with approval')
+    if anchor.get('deployment_root') != auth['runtime_version'].get('deployment_root'):
+        raise DualRateContractError('launch_anchor deployment root mismatch')
+    if list(anchor.get('arms') or []) != list(DUAL_RATE_ARMS):
+        raise DualRateContractError('launch_anchor arms mismatch')
+    return True
 
 
 def canonical_arrays_sha256(arrays: dict) -> str:
@@ -123,30 +549,35 @@ def _own_arm_resume_problem(cfg, arm_dir):
     return None
 
 
-def dual_rate_entry_guard(cfg, env=None):
-    """Pre-side-effect TrainRunner/CLI guard from actual dual-rate config.
+def _abs_project_path(path):
+    p = Path(path)
+    return p.resolve() if p.is_absolute() else (PROJECT_ROOT / p).resolve()
 
-    Detection does not trust the overridable ``reward_pilot`` switch or only
-    the pair directory prefix: any F/R arm, fast-policy key, or pair tag enters
-    the shared strict contract.  Frozen design, arm/supply, directory layout,
-    resume/stage contradictions, and own-arm update resume sources are checked
-    before logs, environment construction, BC collection or fitting.
-    Returns ``(stage, is_dual, synthetic)`` for legal dual paths.
-    """
-    stage = normalize_dual_rate_stage(env)
+
+def _looks_dual_cfg(cfg):
     root = Path(cfg.checkpoint_dir).parent
     arm = Path(cfg.checkpoint_dir).name
     env_cfg = getattr(cfg, 'env_cfg', {}) or {}
-    looks_dual = (
+    return (
         root.name.startswith(DUAL_RATE_PREFIX)
         or arm in DUAL_RATE_ARMS
         or 'follower_chase_fast_policy' in env_cfg
         or 'follower_chase_fast_supply' in env_cfg
         or bool(env_cfg.get('follower_chase_fast_policy')))
-    if not looks_dual:
-        return stage, False, False
 
-    synthetic = is_synthetic_acceptance_dir(root)
+
+def _is_dual_pair_context(cfg):
+    """Evaluation/collector guard scope: dual pair tag/root or F/R arm only."""
+    root = Path(cfg.checkpoint_dir).parent
+    arm = Path(cfg.checkpoint_dir).name
+    return root.name.startswith(DUAL_RATE_PREFIX) or arm in DUAL_RATE_ARMS
+
+
+def validate_dual_config_contract(cfg):
+    """Shared frozen F/R design contract used by training and eval entries."""
+    root = Path(cfg.checkpoint_dir).parent
+    arm = Path(cfg.checkpoint_dir).name
+    env_cfg = getattr(cfg, 'env_cfg', {}) or {}
     if not re.fullmatch(DUAL_RATE_TAG_RE, root.name):
         raise ValueError(
             'dual-rate configuration requires dual_rate_e_pair_s2_<timestamp> '
@@ -185,7 +616,626 @@ def dual_rate_entry_guard(cfg, env=None):
         raise ValueError('dual-rate results directory escapes frozen arm layout')
     if Path(cfg.figures_dir) != root / arm / 'figures':
         raise ValueError('dual-rate figures directory escapes frozen arm layout')
+    return root, arm
 
+
+def _strict_json_equal(left, right):
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return (left.keys() == right.keys()
+                and all(_strict_json_equal(left[k], right[k]) for k in left))
+    if isinstance(left, (list, tuple)):
+        return (len(left) == len(right)
+                and all(_strict_json_equal(a, b)
+                        for a, b in zip(left, right)))
+    return left == right
+
+
+def validate_pair_marker(root, group=None, *, require=True):
+    """Existing bc_pair_verified.json must equal the recomputed full group."""
+    root = Path(root)
+    if group is None:
+        group = verify_dual_rate_bc_group(root)
+    marker = root / 'bc_pair_verified.json'
+    if not marker.is_file():
+        if require:
+            raise RuntimeError(
+                'missing bc_pair_verified.json before evaluation/update')
+        return None
+    try:
+        old = _read_json(marker)
+    except Exception as exc:
+        raise RuntimeError('invalid bc_pair_verified.json') from exc
+    if not isinstance(old, dict) or not _strict_json_equal(old, group):
+        raise RuntimeError(
+            'bc_pair_verified.json does not match recomputed full BC group; '
+            'refusing success marker/continuation')
+    return old
+
+
+def dual_arm_artifact_state(root, arm):
+    """Classify one arm's persisted BC/collect artifacts (read-only)."""
+    root = Path(root)
+    arm_dir = root / arm
+    names = set(SLOW_REQUIRED_ARTIFACTS) | set(FAST_REQUIRED_ARTIFACTS) | {
+        'bc_slow_data.npz', 'bc_weight_stats.json', 'bc_collect.done.json',
+        'bc_fast_labels.npz', 'bc_fast_split.json', 'bc_fast_judge.json',
+        'bc_fit_rng.json', 'bc_warmstart.pt', 'bc_warmstart_judge.json'}
+    present = sorted(n for n in names if (arm_dir / n).is_file())
+    collect_marker = (root / f'arm_collect_done.{arm}.json').is_file()
+    fit_marker = (root / f'arm_bc_verified.{arm}.json').is_file()
+    ckpt = (arm_dir / 'bc_warmstart.pt').is_file()
+    judge = (arm_dir / 'bc_warmstart_judge.json').is_file()
+    results_dir = arm_dir / 'results'
+    results_files = (sorted(str(p.relative_to(arm_dir)) for p in results_dir.rglob('*')
+                            if p.is_file() and p.name != 'run.log')
+                     if results_dir.is_dir() else [])
+    if collect_marker and (ckpt or judge or fit_marker):
+        state = 'contradictory'
+    elif fit_marker:
+        state = 'fit_marked' if (ckpt and judge) else 'partial'
+    elif collect_marker:
+        state = 'collect_marked'
+    elif ckpt and judge:
+        state = 'fit_complete'
+    elif present or results_files:
+        state = 'partial'
+    else:
+        state = 'clean'
+    return {
+        'arm': arm, 'state': state, 'present': present,
+        'collect_marker': collect_marker, 'fit_marker': fit_marker,
+        'has_checkpoint': ckpt, 'has_judge': judge,
+        'results_files': results_files,
+    }
+
+
+def _read_active_dispatch(root):
+    root = Path(root)
+    path = root / DISPATCH_FILE
+    if not path.is_file():
+        raise DualRateContractError(
+            'missing active dispatch credential; refusing entry')
+    try:
+        record = _read_json(path)
+    except Exception as exc:
+        raise DualRateContractError('invalid active dispatch record') from exc
+    return _validate_dispatch_record(root, record)
+
+
+def _validate_dispatch_record(root, record):
+    root = Path(root)
+    if not isinstance(record, dict) or set(record.keys()) != set(_DISPATCH_FIELDS):
+        raise DualRateContractError('invalid active dispatch record fields')
+    if isinstance(record.get('version'), bool) or record.get('version') != 1:
+        raise DualRateContractError('invalid active dispatch version')
+    if record.get('tag') != root.name:
+        raise DualRateContractError('active dispatch tag mismatch')
+    kind = record.get('kind')
+    if kind not in ('worker', 'eval'):
+        raise DualRateContractError('invalid active dispatch kind')
+    if record.get('arm') not in DUAL_RATE_ARMS:
+        raise DualRateContractError('invalid active dispatch arm')
+    token = record.get('token')
+    if not isinstance(token, str) or re.fullmatch(r'[0-9a-f]{48}', token) is None:
+        raise DualRateContractError('invalid active dispatch token')
+    created = record.get('created_epoch')
+    if (isinstance(created, bool) or not isinstance(created, (int, float))
+            or not math.isfinite(float(created)) or float(created) <= 0):
+        raise DualRateContractError('invalid active dispatch created_epoch')
+    if not isinstance(record.get('created_at'), str) or not record.get('created_at'):
+        raise DualRateContractError('invalid active dispatch created_at')
+    pid = record.get('coordinator_pid')
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        raise DualRateContractError('invalid active dispatch coordinator_pid')
+    stage = record.get('stage')
+    point = record.get('eval_point')
+    ep = record.get('ep')
+    ckpt = record.get('checkpoint')
+    if kind == 'worker':
+        if (stage not in ('collect', 'fit', 'update')
+                or point is not None or ep is not None or ckpt is not None):
+            raise DualRateContractError('invalid worker dispatch fields')
+    else:
+        if point not in DUAL_RATE_EVAL_POINTS:
+            raise DualRateContractError('invalid eval dispatch point')
+        if point == 'bc':
+            expected_ep, expected_stage = 0, 'bc_eval'
+            expected_re = r'^bc_warmstart\.pt$'
+        else:
+            expected_ep, expected_stage = int(point[8:]), 'full'
+            expected_re = rf'^mappo_fleet_(?:last_)?ep{expected_ep}_[^/]+\.pt$'
+        if (isinstance(ep, bool) or not isinstance(ep, int)
+                or ep != expected_ep or stage != expected_stage
+                or not isinstance(ckpt, str)
+                or re.fullmatch(expected_re, ckpt) is None):
+            raise DualRateContractError(
+                'invalid eval dispatch point/stage/checkpoint')
+    return record
+
+
+def _coordinator_lock_held(root):
+    lock = Path(root) / 'run.lock'
+    if not lock.is_file():
+        return False
+    try:
+        import fcntl
+    except ImportError:
+        return False
+    try:
+        fd = os.open(str(lock), os.O_RDWR)
+    except OSError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        return False
+    finally:
+        os.close(fd)
+
+
+def _claim_dispatch(root, record, slot, layer):
+    root = Path(root)
+    token = record['token']
+    if layer in _DISPATCH_LAYERS.get(token, set()):
+        raise DualRateContractError(
+            f'duplicate dispatch entry rejected: {layer!r}')
+    claim = root / f'dispatch_claim.{token}.{slot}.json'
+    pid = os.getpid()
+    payload = {'token': token, 'slot': slot, 'pid': int(pid)}
+    if claim.exists():
+        try:
+            current = _read_json(claim)
+        except Exception as exc:
+            raise DualRateContractError('invalid dispatch claim file') from exc
+        if (not isinstance(current, dict)
+                or set(current.keys()) != {'token', 'slot', 'pid'}
+                or current.get('token') != token or current.get('slot') != slot
+                or isinstance(current.get('pid'), bool)
+                or not isinstance(current.get('pid'), int)):
+            raise DualRateContractError('invalid dispatch claim file')
+        if current['pid'] != pid:
+            raise DualRateContractError(
+                f'duplicate dispatch entry rejected: {slot} already claimed '
+                f'by pid {current["pid"]}')
+    else:
+        try:
+            fd = os.open(str(claim), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            return _claim_dispatch(root, record, slot, layer)
+        except OSError as exc:
+            raise DualRateContractError(
+                f'cannot record dispatch claim: {exc}') from exc
+        with os.fdopen(fd, 'w', encoding='utf-8') as handle:
+            json.dump(payload, handle, ensure_ascii=False)
+            handle.flush()
+    _DISPATCH_LAYERS.setdefault(token, set()).add(layer)
+
+
+def _env_dispatch_token(env=None):
+    env_map = os.environ if env is None else env
+    raw = env_map.get(DISPATCH_ENV, '')
+    if not isinstance(raw, str) or not raw.strip():
+        raise DualRateContractError(
+            'missing dispatch credential; refusing entry')
+    return raw.strip()
+
+
+def _collector_dispatch_token(record, arm, point, checkpoint_name):
+    raw = '|'.join([record['token'], record['kind'], arm, point,
+                    checkpoint_name])
+    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def _match_worker_dispatch(root, arm, stage, *, layer, env=None):
+    root = Path(root)
+    record = _read_active_dispatch(root)
+    if not _coordinator_lock_held(root):
+        raise DualRateContractError(
+            'no active coordinator lock; refusing worker dispatch')
+    if (record['kind'] != 'worker' or record['arm'] != arm
+            or record['stage'] != stage):
+        raise DualRateContractError(
+            f"active dispatch {record['kind']}:{record['arm']}:"
+            f"{record['stage']} does not authorize {stage}:{arm}")
+    token = _env_dispatch_token(env)
+    if not secrets.compare_digest(token, record['token']):
+        raise DualRateContractError(
+            'stale/mismatched dispatch credential; refusing worker entry')
+    _claim_dispatch(root, record, 'worker', layer)
+    return record
+
+
+def _match_eval_dispatch(root, *, arm, ep, point, checkpoint_name,
+                         requested_stage, role, layer, env=None):
+    root = Path(root)
+    record = _read_active_dispatch(root)
+    if not _coordinator_lock_held(root):
+        raise DualRateContractError(
+            'no active coordinator lock; refusing evaluation dispatch')
+    token = _env_dispatch_token(env)
+    derived = _collector_dispatch_token(record, arm, point, checkpoint_name)
+    if role == 'collector':
+        if not secrets.compare_digest(token, derived):
+            raise DualRateContractError(
+                'stale/mismatched collector dispatch credential')
+    elif role == 'main':
+        if not secrets.compare_digest(token, record['token']):
+            raise DualRateContractError(
+                'stale/mismatched dispatch credential; refusing evaluation')
+    else:
+        raise ValueError(f'unknown dispatch role: {role!r}')
+    if record['kind'] == 'eval':
+        if (record['arm'] != arm or record['stage'] != requested_stage
+                or record['eval_point'] != point or record['ep'] != ep
+                or record['checkpoint'] != checkpoint_name):
+            raise DualRateContractError(
+                f"active eval dispatch {record['arm']}:"
+                f"{record['eval_point']} does not authorize {arm}:{point}")
+        slot = 'eval' if role == 'main' else f'collector.{point}'
+    elif record['kind'] == 'worker':
+        if (record['arm'] != arm or record['stage'] != 'update'
+                or ep not in DUAL_RATE_UPDATE_POINTS or point == 'bc'):
+            raise DualRateContractError(
+                f"active worker dispatch {record['arm']}:{record['stage']} "
+                f'does not authorize evaluation {arm}:{point}')
+        slot = 'worker' if role == 'main' else f'collector.{point}'
+    else:
+        raise DualRateContractError('invalid active dispatch kind')
+    _claim_dispatch(root, record, slot, layer)
+    return {'record': record, 'collector_token': derived}
+
+
+def begin_dual_dispatch(root, *, kind, arm, stage, eval_point=None, ep=None,
+                        checkpoint=None, clock=None):
+    root = Path(root)
+    token = secrets.token_hex(24)
+    now = float(clock() if clock is not None else time.time())
+    if not math.isfinite(now) or now <= 0:
+        raise DualRateContractError('invalid dispatch clock value')
+    from datetime import datetime as _dt
+    record = {
+        'version': 1,
+        'tag': root.name,
+        'kind': kind,
+        'arm': arm,
+        'stage': stage,
+        'eval_point': eval_point,
+        'ep': ep,
+        'checkpoint': checkpoint,
+        'token': token,
+        'created_epoch': now,
+        'created_at': _dt.fromtimestamp(now).astimezone().isoformat(),
+        'coordinator_pid': int(os.getpid()),
+    }
+    _validate_dispatch_record(root, record)
+    clear_dual_dispatch(root)
+    _atomic_write_json(root / DISPATCH_FILE, record)
+    return record
+
+
+def end_dual_dispatch(root, token):
+    root = Path(root)
+    path = root / DISPATCH_FILE
+    try:
+        if path.is_file():
+            current = _read_json(path)
+            if not isinstance(current, dict) or current.get('token') == token:
+                path.unlink()
+    except Exception:
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError:
+            pass
+    for claim in root.glob(f'dispatch_claim.{token}.*.json'):
+        try:
+            claim.unlink()
+        except OSError:
+            pass
+
+
+def clear_dual_dispatch(root):
+    root = Path(root)
+    for path in [root / DISPATCH_FILE,
+                 *root.glob('dispatch_claim.*.json')]:
+        try:
+            if path.is_file():
+                path.unlink()
+        except OSError:
+            pass
+
+
+def current_worker_dispatch(root, arm, stage):
+    root = Path(root)
+    record = _read_active_dispatch(root)
+    if (record['kind'] != 'worker' or record['arm'] != arm
+            or record['stage'] != stage):
+        raise DualRateContractError(
+            f"active dispatch does not authorize worker {stage}:{arm}")
+    if not _coordinator_lock_held(root):
+        raise DualRateContractError(
+            'no active coordinator lock; refusing worker dispatch')
+    return record
+
+
+def validate_dual_runtime_config(cfg):
+    """Strict frozen design check with only proven runtime-derived fields.
+
+    TrainRunner legally injects start_randomization.seed (training seed) and
+    sets warm_start=False after loading its own resume checkpoint.  Every
+    other field still has to equal the frozen design; the derived fields are
+    accepted only in the exact combination with a matching load receipt.
+    """
+    import yaml
+    from src.trainer.reward_pilot import validate_config
+    path = Path(cfg.checkpoint_dir)
+    experiment = path / 'experiment.yaml'
+    try:
+        raw_doc = yaml.safe_load(experiment.read_text(encoding='utf-8'))
+    except Exception:
+        raw_doc = None
+    if not isinstance(raw_doc, dict):
+        raise DualRateContractError('frozen experiment YAML invalid')
+    normalized = copy.deepcopy(cfg)
+    marker = getattr(cfg, '_dual_resume_loaded', None)
+    raw_warm = raw_doc.get('warm_start')
+    raw_env = raw_doc.get('env_cfg')
+    raw_sr = (raw_env.get('start_randomization')
+              if isinstance(raw_env, dict) else None)
+    raw_seed = raw_sr.get('seed') if isinstance(raw_sr, dict) else None
+    sr_requires_seed = (isinstance(raw_sr, dict)
+                        and raw_sr.get('enabled') is True
+                        and raw_sr.get('seed') is None)
+    runtime_sr = (normalized.env_cfg.get('start_randomization')
+                  if isinstance(normalized.env_cfg, dict) else None)
+    runtime_has_seed = (isinstance(runtime_sr, dict)
+                        and runtime_sr.get('seed') is not None)
+    if marker is not None:
+        if (not isinstance(marker, dict)
+                or set(marker.keys()) != {
+                    'kind', 'source', 'weights_only', 'done_ep'}
+                or marker.get('kind') != 'dual_resume_load'):
+            raise DualRateContractError(
+                'invalid own-arm load receipt on runtime config')
+        if cfg.warm_start is not False:
+            raise DualRateContractError(
+                'loaded runtime config must keep warm_start=false; refusing '
+                'to reopen BC')
+        problem = _own_arm_resume_problem(cfg, path)
+        if problem:
+            raise DualRateContractError(
+                f'warm_start=false without legal own-arm load: {problem}')
+        source = marker.get('source')
+        if (not isinstance(source, str) or not source.strip()
+                or _abs_project_path(source) != _abs_project_path(cfg.resume)
+                or not isinstance(marker.get('weights_only'), bool)
+                or bool(marker.get('weights_only'))
+                != bool(getattr(cfg, 'resume_weights_only', False))
+                or isinstance(marker.get('done_ep'), bool)
+                or not isinstance(marker.get('done_ep'), int)
+                or int(marker.get('done_ep')) < 0):
+            raise DualRateContractError(
+                'own-arm load receipt does not match runtime resume')
+        normalized.warm_start = True
+        if sr_requires_seed:
+            seed_val = runtime_sr.get('seed') if isinstance(runtime_sr, dict) else None
+            if (not runtime_has_seed or isinstance(seed_val, bool)
+                    or not isinstance(seed_val, int)
+                    or int(seed_val) != int(cfg.seed)
+                    or int(cfg.seed) != 2):
+                raise DualRateContractError(
+                    'loaded runtime config missing/invalid injected '
+                    'start_randomization.seed (training seed must be 2)')
+            sr_copy = copy.deepcopy(runtime_sr)
+            sr_copy.pop('seed', None)
+            normalized.env_cfg['start_randomization'] = sr_copy
+    else:
+        if cfg.warm_start is False and raw_warm is True:
+            raise DualRateContractError(
+                'warm_start=false without a legal own-arm load receipt')
+        if runtime_has_seed and sr_requires_seed:
+            raise DualRateContractError(
+                'runtime start_randomization.seed present without a legal load')
+    validate_config(normalized)
+
+
+def validate_launch_credentials(root, auth, *, clock=None,
+                                allow_stage_stop=False):
+    """Read-only direct-entry launch/STOP/clock credentials validation."""
+    root = Path(root)
+    if (root / 'STOP').is_file():
+        raise DualRateStopError(
+            'STOP present; refusing direct execution entry')
+    for name in ('gate.ok', 'prepared.json', 'inputs.json', 'started',
+                 'launched', 'launch_anchor.json'):
+        if not (root / name).is_file():
+            raise DualRateContractError(f'missing launch credential: {name}')
+    try:
+        anchor = _read_json(root / 'launch_anchor.json')
+    except Exception as exc:
+        raise DualRateContractError('invalid launch_anchor.json') from exc
+    validate_anchor_authorization(anchor, auth)
+    anchor_checked, elapsed, cap, now = _anchor_and_elapsed(root, clock)
+    if elapsed >= cap:
+        raise DualRateTimeoutError(
+            'cumulative wall time cap exceeded; refusing direct execution')
+    for name in ('FINISHED', 'FAILED', 'INTERRUPTED'):
+        if (root / name).exists():
+            raise DualRateContractError(
+                f'{name} marker present; refusing direct execution')
+    if not allow_stage_stop:
+        if (root / 'stage_stop.json').exists() or any(root.glob('STOPPED_AFTER_*')):
+            raise DualRateContractError(
+                'stage stop marker present; refusing direct execution')
+    return anchor_checked, elapsed, cap, now
+
+
+def validate_dual_arm_first_execution(root, arm, stage):
+    if stage not in ('collect', 'fit'):
+        return
+    root = Path(root)
+    state = dual_arm_artifact_state(root, arm)
+    if state['state'] != 'clean':
+        if stage == 'fit' and state['state'] == 'collect_marked':
+            raise DualRateContractError(
+                f'{arm}: resume from a collect-stage stop cannot fit saved data '
+                'yet; refusing direct fit')
+        raise DualRateContractError(
+            f'{arm}: existing {state["state"]} arm state present; refusing '
+            f'direct {stage} re-execution')
+    if (root / 'bc_pair_verified.json').exists():
+        raise DualRateContractError(
+            f'{arm}: bc_pair_verified.json already exists; refusing direct '
+            f'{stage} re-execution')
+
+
+def validate_dual_evaluation_authorization(cfg=None, *, experiment=None,
+                                           checkpoint=None, out_dir=None,
+                                           ep=None, clock=None,
+                                           dispatch_role='main', env=None):
+    """Shared authorization for dual evaluate_checkpoint/collector entries.
+
+    Fit-only approval rejects all evaluation before dispatch or mkdir.  The
+    same launch credentials, STOP status and anchored cumulative clock apply.
+    Runtime configs must match the frozen design except for the exact derived
+    fields accepted by :func:`validate_dual_runtime_config`.  Current active
+    dispatch and parent/child dispatch credential are verified before any
+    evaluation directory, environment or collector call.
+    """
+    if cfg is None:
+        if experiment is None:
+            raise ValueError('evaluation authorization needs cfg or experiment')
+        from src.trainer.config_schema import parse_experiment_yaml
+        cfg = parse_experiment_yaml(Path(experiment))
+    if not _is_dual_pair_context(cfg):
+        return None
+    root, arm = validate_dual_config_contract(cfg)
+    validate_dual_runtime_config(cfg)
+    if ep is None:
+        name = Path(out_dir).name if out_dir is not None else None
+        if name == 'bc':
+            ep = 0
+        elif isinstance(name, str) and re.fullmatch(r'fixed_ep(\d+)', name):
+            ep = int(re.fullmatch(r'fixed_ep(\d+)', name).group(1))
+        else:
+            raise DualRateContractError(
+                f'unknown dual-rate evaluation target/out_dir: {out_dir!r}')
+    if isinstance(ep, bool):
+        raise DualRateContractError(f'invalid dual-rate evaluation epoch: {ep!r}')
+    ep = int(ep)
+    if ep == 0:
+        requested_stage = 'bc_eval'
+        expected_name = 'bc_warmstart.pt'
+        point = 'bc'
+    elif ep in DUAL_RATE_UPDATE_POINTS:
+        requested_stage = 'full'
+        expected_name = None
+        point = f'fixed_ep{ep:02d}'
+    else:
+        raise DualRateContractError(
+            f'unknown dual-rate evaluation epoch: {ep!r}')
+    root_abs = _abs_project_path(root)
+    if out_dir is not None:
+        expected_out = root_abs / arm / 'eval' / point
+        if _abs_project_path(out_dir) != expected_out:
+            raise DualRateContractError(
+                f'{arm}: evaluation out_dir escapes frozen eval point layout: '
+                f'{out_dir!r}')
+    auth = validate_stage_authorization(root_abs, requested_stage)
+    validate_launch_credentials(root_abs, auth, clock=clock,
+                                allow_stage_stop=True)
+    arm_abs = _abs_project_path(root_abs / arm)
+    ck_name = None
+    if checkpoint is not None:
+        ck = _abs_project_path(checkpoint)
+        if not ck.is_file():
+            raise DualRateContractError(
+                f'{arm}: evaluation checkpoint missing: {checkpoint}')
+        if ck.parent != arm_abs:
+            raise DualRateContractError(
+                f'{arm}: evaluation checkpoint is not inside its own arm dir: '
+                f'{checkpoint}')
+        if ep == 0:
+            if ck.name != expected_name:
+                raise DualRateContractError(
+                    f'{arm}: BC evaluation must use bc_warmstart.pt, got {ck.name!r}')
+        else:
+            if re.fullmatch(rf'mappo_fleet_(?:last_)?ep{ep}_[^/]+\.pt',
+                            ck.name) is None:
+                raise DualRateContractError(
+                    f'{arm}: evaluation checkpoint filename does not match '
+                    f'ep{ep}: {ck.name!r}')
+            from src.trainer.pilot_resume import checkpoint_for_ep
+            canonical = checkpoint_for_ep(arm_abs, ep)
+            if canonical is None or Path(canonical).resolve() != ck:
+                raise DualRateContractError(
+                    f'{arm}: evaluation checkpoint is not the completed own-arm '
+                    f'ep{ep} checkpoint: {ck.name!r}')
+            try:
+                payload = torch.load(ck, map_location='cpu', weights_only=False)
+                _validate_checkpoint_payload(arm, payload)
+            except Exception as exc:
+                raise DualRateContractError(
+                    f'{arm}: evaluation checkpoint arm/identity mismatch for '
+                    f'ep{ep}: {exc}') from exc
+            meta = payload.get('metadata') if isinstance(payload, dict) else None
+            if not isinstance(meta, dict) or meta.get('done_ep') != ep:
+                raise DualRateContractError(
+                    f'{arm}: evaluation checkpoint done_ep mismatch for ep{ep}: '
+                    f'{None if not isinstance(meta, dict) else meta.get("done_ep")!r}')
+        ck_name = ck.name
+    else:
+        if ep == 0:
+            ck_name = expected_name
+        else:
+            from src.trainer.pilot_resume import checkpoint_for_ep
+            canonical = checkpoint_for_ep(arm_abs, ep)
+            if canonical is None:
+                raise DualRateContractError(
+                    f'{arm}: missing completed checkpoint for episode {ep}')
+            ck_name = Path(canonical).name
+    group = verify_dual_rate_bc_group(root_abs)
+    validate_pair_marker(root_abs, group, require=True)
+    layer = (f'collector:{point}' if dispatch_role == 'collector'
+             else f'eval:{point}')
+    matched = _match_eval_dispatch(
+        root_abs, arm=arm, ep=ep, point=point, checkpoint_name=ck_name,
+        requested_stage=requested_stage, role=dispatch_role, layer=layer,
+        env=env)
+    return {
+        'root': root_abs, 'arm': arm, 'ep': ep,
+        'requested_stage': requested_stage, 'auth': auth,
+        'eval_point': point, 'checkpoint_name': ck_name,
+        'dispatch': matched['record'],
+        'collector_token': matched['collector_token'],
+    }
+
+
+def dual_rate_entry_guard(cfg, env=None, entry='guard'):
+    """Pre-side-effect TrainRunner/CLI guard from actual dual-rate config.
+
+    Detection does not trust the overridable ``reward_pilot`` switch or only
+    the pair directory prefix: any F/R arm, fast-policy key, or pair tag enters
+    the shared strict contract.  Frozen design, arm/supply, directory layout,
+    resume/stage contradictions, and own-arm update resume sources are checked
+    before logs, environment construction, BC collection or fitting.  The
+    active coordinator dispatch credential must bind tag/arm/stage to this
+    process before any side effect.
+    Returns ``(stage, is_dual, synthetic)`` for legal dual paths.
+    """
+    stage = normalize_dual_rate_stage(env)
+    if not _looks_dual_cfg(cfg):
+        return stage, False, False
+    root, arm = validate_dual_config_contract(cfg)
+    synthetic = is_synthetic_acceptance_dir(root)
     resume = str(getattr(cfg, 'resume', '') or '').strip()
     if resume and stage in ('collect', 'fit'):
         raise ValueError(
@@ -201,10 +1251,17 @@ def dual_rate_entry_guard(cfg, env=None):
             'synthetic acceptance directory cannot enter real training '
             f'(stage={stage or "update"!r})')
 
-    # Frozen experiment identity/design (allows only resume-related CLI fields).
+    # Frozen experiment identity/design + launch credentials/clock/STOP state
+    # must validate before logs, result/run dirs, env build or any BC artifact.
     from src.trainer.reward_pilot import validate_config
+    root_abs = _abs_project_path(root)
     if stage in ('collect', 'fit'):
         validate_config(cfg)
+        auth = validate_stage_authorization(root_abs, stage)
+        validate_launch_credentials(root_abs, auth, clock=None,
+                                    allow_stage_stop=False)
+        validate_dual_arm_first_execution(root_abs, arm, stage)
+        _match_worker_dispatch(root_abs, arm, stage, layer=entry, env=env)
         return stage, True, False
 
     if not resume:
@@ -214,6 +1271,10 @@ def dual_rate_entry_guard(cfg, env=None):
     problem = _own_arm_resume_problem(cfg, root / arm)
     if problem:
         raise ValueError(f'dual-rate update resume rejected: {problem}')
+    auth = validate_stage_authorization(root_abs, 'full')
+    validate_launch_credentials(root_abs, auth, clock=None,
+                                allow_stage_stop=False)
+    _match_worker_dispatch(root_abs, arm, 'update', layer=entry, env=env)
     return stage, True, False
 
 
@@ -238,12 +1299,49 @@ def _anchor_and_elapsed(root, clock=None):
     root = Path(root)
     anchor_path = root / 'launch_anchor.json'
     if not anchor_path.is_file():
-        raise RuntimeError('missing launch_anchor.json')
-    anchor = _read_json(anchor_path)
+        raise DualRateContractError('missing launch_anchor.json; refusing infinite-time dispatch')
+    try:
+        anchor = _read_json(anchor_path)
+    except Exception as exc:
+        raise DualRateContractError('invalid launch_anchor.json') from exc
+    if not isinstance(anchor, dict):
+        raise DualRateContractError('launch_anchor.json must be a JSON object')
+    created = anchor.get('created_epoch')
+    cap_raw = anchor.get('wall_cap_s', 12 * 3600.0)
+    if (isinstance(created, bool) or not isinstance(created, (int, float))
+            or not math.isfinite(float(created)) or float(created) <= 0):
+        raise DualRateContractError('launch_anchor created_epoch invalid')
+    if (isinstance(cap_raw, bool) or not isinstance(cap_raw, (int, float))
+            or not math.isfinite(float(cap_raw)) or float(cap_raw) <= 0):
+        raise DualRateContractError('launch_anchor wall_cap_s invalid')
+    if anchor.get('wall_cap_hours') is not None:
+        hours = anchor.get('wall_cap_hours')
+        if (isinstance(hours, bool) or not isinstance(hours, (int, float))
+                or not math.isfinite(float(hours)) or float(hours) <= 0
+                or not math.isclose(float(hours) * 3600.0, float(cap_raw),
+                                    rel_tol=0, abs_tol=1e-6)):
+            raise DualRateContractError('launch_anchor wall_cap_hours/s inconsistent')
+    created_at = anchor.get('created_at')
+    if created_at is not None:
+        try:
+            from datetime import datetime as _dt
+            parsed = _dt.fromisoformat(str(created_at))
+            if not math.isclose(parsed.timestamp(), float(created),
+                                rel_tol=0, abs_tol=1.0):
+                raise ValueError('created_at epoch mismatch')
+        except Exception as exc:
+            raise DualRateContractError(
+                'launch_anchor created_at/created_epoch inconsistent') from exc
     now = float(time.time() if clock is None else clock())
-    elapsed = now - float(anchor['created_epoch'])
-    cap = float(anchor.get('wall_cap_s', 12 * 3600.0))
-    return anchor, elapsed, cap, now
+    if not math.isfinite(now):
+        raise DualRateContractError('clock value is not finite')
+    elapsed = now - float(created)
+    if elapsed < 0:
+        if elapsed < -1e-6:
+            raise DualRateContractError(
+                'clock is earlier than launch_anchor created_epoch; refusing time rollback')
+        elapsed = 0.0
+    return anchor, elapsed, float(cap_raw), now
 
 
 def check_cumulative_timeout(root, clock=None):
@@ -263,18 +1361,22 @@ def check_cumulative_timeout(root, clock=None):
     _atomic_write_json(root / 'elapsed_cumulative.json', payload)
     if exceeded:
         _atomic_write_text(root / 'STOP', 'cumulative wall time cap exceeded\n')
-        raise RuntimeError('cumulative wall time cap exceeded')
+        raise DualRateTimeoutError('cumulative wall time cap exceeded')
     return payload
 
 
 def guard_dispatch(root, clock=None):
-    """Pre-dispatch STOP/timeout guard shared by all worker/eval dispatches."""
+    """Pre-dispatch STOP/anchored-timeout guard shared by all dual dispatches.
+
+    Missing/corrupt/rolled-back timing evidence is never treated as infinite
+    time: it blocks dispatch.
+    """
     root = Path(root)
     if (root / 'STOP').is_file():
-        raise RuntimeError('STOP present; refusing further dispatch')
-    if (root / 'launch_anchor.json').is_file():
-        return check_cumulative_timeout(root, clock)
-    return None
+        raise DualRateStopError('STOP present; refusing further dispatch')
+    if not (root / 'launch_anchor.json').is_file():
+        raise DualRateContractError('missing launch_anchor.json; refusing dispatch')
+    return check_cumulative_timeout(root, clock)
 
 
 def _terminate_process_group(proc, grace_s=10.0):
@@ -308,11 +1410,15 @@ def supervise_process(cmd, *, root, stdout=None, stderr=None, env=None,
     """
     root = Path(root)
     if (root / 'STOP').is_file():
-        raise RuntimeError(f'{label}: STOP present; refusing dispatch')
+        raise DualRateStopError(f'{label}: STOP present; refusing dispatch')
+    # Reject missing/corrupt/rolled-back timing evidence before spawning.  An
+    # expired anchor is still breached in-loop so a launched child is reclaimed.
+    _anchor_and_elapsed(root, clock)
     proc = subprocess.Popen(
         cmd, env=env, stdout=stdout, stderr=stderr, cwd=cwd,
         start_new_session=True)
     rc = None
+    pre_terminated = False
     try:
         while True:
             rc = proc.poll()
@@ -320,23 +1426,28 @@ def supervise_process(cmd, *, root, stdout=None, stderr=None, env=None,
                 break
             if (root / 'STOP').is_file():
                 rc = _terminate_process_group(proc)
-                raise RuntimeError(
+                pre_terminated = True
+                raise DualRateStopError(
                     f'{label}: STOP received during child; terminated process '
                     f'group rc={rc}')
-            if (root / 'launch_anchor.json').is_file():
+            try:
+                _, elapsed, cap, _ = _anchor_and_elapsed(root, clock)
+            except Exception as exc:
+                rc = _terminate_process_group(proc)
+                pre_terminated = True
+                raise DualRateContractError(
+                    f'{label}: timing evidence missing/corrupt/rolled back during '
+                    f'child ({exc}); terminated process group rc={rc}') from exc
+            if elapsed >= cap:
                 try:
-                    _, elapsed, cap, _ = _anchor_and_elapsed(root, clock)
-                except Exception:
-                    elapsed, cap = 0.0, float('inf')
-                if elapsed >= cap:
-                    try:
-                        check_cumulative_timeout(root, clock)
-                    except RuntimeError:
-                        pass
-                    rc = _terminate_process_group(proc)
-                    raise RuntimeError(
-                        f'{label}: cumulative wall time cap exceeded during '
-                        f'child; terminated process group rc={rc}')
+                    check_cumulative_timeout(root, clock)
+                except RuntimeError:
+                    pass
+                rc = _terminate_process_group(proc)
+                pre_terminated = True
+                raise DualRateTimeoutError(
+                    f'{label}: cumulative wall time cap exceeded during '
+                    f'child; terminated process group rc={rc}')
             time.sleep(float(poll_interval))
         if rc != 0:
             if write_exit_code:
@@ -346,7 +1457,7 @@ def supervise_process(cmd, *, root, stdout=None, stderr=None, env=None,
             _atomic_write_text(write_exit_code, '0\n')
         return int(rc)
     except BaseException:
-        if proc.poll() is None:
+        if not pre_terminated and proc.poll() is None:
             rc = _terminate_process_group(proc)
         elif rc is None:
             rc = proc.poll()
@@ -905,15 +2016,7 @@ def assert_update_stage_allowed(root):
     if not (root / 'launch_anchor.json').is_file():
         raise RuntimeError('missing launch_anchor.json before update stage')
     group = verify_dual_rate_bc_group(root)
-    pair_marker = root / 'bc_pair_verified.json'
-    if not pair_marker.is_file():
-        raise RuntimeError('missing bc_pair_verified.json before update stage')
-    try:
-        pair_data = _read_json(pair_marker)
-    except Exception as exc:
-        raise RuntimeError('invalid bc_pair_verified.json') from exc
-    if not isinstance(pair_data, dict) or pair_data.get('digests') != group.get('digests'):
-        raise RuntimeError('bc_pair_verified.json digests mismatch/changed')
+    validate_pair_marker(root, group, require=True)
     for arm in DUAL_RATE_ARMS:
         verify_dual_rate_eval(root, arm, 'bc', require_marker=True)
     approval = approval_status(root)

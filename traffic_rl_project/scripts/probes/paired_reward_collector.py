@@ -238,6 +238,10 @@ def main():
     ns = parser.parse_args()
     if ns.max_steps <= 6000 and not ns.smoke:
         parser.error('short windows require --smoke')
+    from src.trainer.dual_rate_e4 import validate_dual_evaluation_authorization
+    validate_dual_evaluation_authorization(
+        experiment=ns.experiment, checkpoint=ns.checkpoint,
+        out_dir=ns.out_dir, clock=None, dispatch_role='collector')
     ns.out_dir.mkdir(parents=True, exist_ok=False)
     official_entry_guard(__file__)
     assert_active_solver('production_newmark')

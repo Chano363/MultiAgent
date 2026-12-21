@@ -66,7 +66,7 @@ def main():
     from src.trainer.dual_rate_e4 import (
         assert_update_stage_allowed, dual_rate_entry_guard,
     )
-    _stage, _is_dual, _synthetic = dual_rate_entry_guard(cfg)
+    _stage, _is_dual, _synthetic = dual_rate_entry_guard(cfg, entry='cli')
     if _synthetic:
         # Only resume+update can reach here; still pass the shared update gate
         # once before rejecting synthetic fixture directories.

@@ -43,7 +43,7 @@ class TrainRunner:
         from src.trainer.dual_rate_e4 import (
             assert_update_stage_allowed, dual_rate_entry_guard,
         )
-        dual_stage, is_dual, synthetic = dual_rate_entry_guard(cfg)
+        dual_stage, is_dual, synthetic = dual_rate_entry_guard(cfg, entry='runner')
         if synthetic:
             # Only resume+update reaches here; still never enter real side effects.
             assert_update_stage_allowed(Path(cfg.checkpoint_dir).parent)
@@ -165,6 +165,13 @@ class TrainRunner:
                         "请改用单 agent 产线，或逐 train 手动加载权重。")
                 agents.load(resume_plan.source_pt, weights_only=resume_plan.weights_only)
                 cfg.warm_start = False
+                if is_dual:
+                    cfg._dual_resume_loaded = {
+                        'kind': 'dual_resume_load',
+                        'source': str(resume_plan.source_pt),
+                        'weights_only': bool(resume_plan.weights_only),
+                        'done_ep': int(resume_plan.done_ep),
+                    }
                 logger.info(f"[resume] 已加载 {resume_plan.source_pt}"
                             f"（weights_only={resume_plan.weights_only}）")
 
