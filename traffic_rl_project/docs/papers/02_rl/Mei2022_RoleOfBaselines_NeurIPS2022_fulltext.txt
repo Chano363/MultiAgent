@@ -1,0 +1,830 @@
+The Role of Baselines in Policy Gradient Optimization
+Jincheng Mei 1∗ Wesley Chung2 Valentin Thomas3 Bo Dai 1
+Csaba Szepesvári 4, 5,∗ Dale Schuurmans 1, 5
+1Google Research, Brain Team 2Mila, McGill University 3Mila, University of Montreal
+4DeepMind 5Amii, University of Alberta
+{jcmei,bodai,szepi,schuurmans}@google.com {wesley.chung2,vltn.thomas}@gmail.com
+Abstract
+We study the effect of baselines in on-policy stochastic policy gradient optimization,
+and close the gap between the theory and practice of policy optimization methods.
+Our ﬁrst contribution is to show that the state value baseline allows on-policy
+stochastic natural policy gradient (NPG) to converge to a globally optimal policy at
+anO(1/t) rate, which was not previously known. The analysis relies on two novel
+ﬁndings: the expected progress of the NPG update satisﬁes a stochastic version of
+the non-uniform Łojasiewicz (NŁ) inequality, and with probability 1 the state value
+baseline prevents the optimal action’s probability from vanishing, thus ensuring
+sufﬁcient exploration. Importantly, these results provide a new understanding of
+the role of baselines in stochastic policy gradient: by showing that the variance of
+natural policy gradient estimates remains unbounded with or without a baseline,
+we ﬁnd that variance reduction cannot explain their utility in this setting. Instead,
+the analysis reveals that the primary effect of the value baseline is to reduce the
+aggressiveness of the updates rather than their variance. That is, we demonstrate
+that a ﬁnite variance is not necessary for almost sure convergence of stochastic
+NPG, while controlling update aggressiveness is both necessary and sufﬁcient.
+Additional experimental results verify these theoretical ﬁndings.
+1 Introduction
+The policy gradient (PG) [29] is a key concept in reinforcement learning (RL), lying at the foundation
+of policy-based and actor-critic methods, and responsible for some of the most prominent practical
+achievements in RL [27, 28, 11]. However, progress in the theoretical understanding of PG methods
+is recent, and a number of the techniques used in practice still lack rigorous support, particularly in
+the online stochastic regime where an action is sampled from the current policy at each iteration. We
+study stochastic policy optimization in more detail to close this gap between theory and practice.
+In stochastic policy optimization, the two most common techniques for improving the basic algorithm
+are to include on-policy importance sampling (IS) and subtract a baseline. Including on-policy
+IS provides unbiased gradient estimates, but introduces high variance when an action’s sampling
+probability is close to 0. Meanwhile, subtracting a baseline remains a heuristic [26] that has strong
+empirical but limited theoretical support. One possible beneﬁt of a baseline is that it provides variance
+reduction [10], which has motivated work on designing alternative baselines that further reduce
+variance [30, 4, 20, 31]. However, other work [7] has shown that variance reduction is not necessarily
+aligned with policy learning quality. To date, it has remained unclear how a baseline impacts the
+quality of the ultimate solution found by policy gradient optimization. We resolve this question in
+this work.
+∗Correspondence to: Jincheng Mei and Csaba Szepesvári
+36th Conference on Neural Information Processing Systems (NeurIPS 2022).
+Recent progress in the theory of deterministic PG has shown that, given exact gradients, softmax
+policy gradient is able to converge to a globally optimal policy at aO(1/t) rate [24]. Unfortunately,
+despite this guarantee, the constants in this rate can be extremely large [ 19] due to initialization
+sensitivity and poor performance at escaping sub-optimal plateaus [ 23]. Therefore, in the exact
+gradient setting, several techniques have been considered for mitigating the weaknesses of softmax
+PG, leading to better constants [2] or even exponentially faster rates of O(e−c·t) forc >0. Such
+improvements include adding entropy regularization [ 24, 6], normalizing the gradients [ 22], or
+applying natural policy gradient (NPG) [6, 14, 21].
+However, in the on-policystochastic optimization case, recent studies [21, 7] show that naively apply-
+ing the above techniques, such as normalization or NPG, leads to unexpectedly worse performance
+than stochastic PG. That is, techniques that accelerate convergence in the exact policy gradient setting
+become unsound in the stochastic gradient setting, by inducing a non-zero probability of failure (i.e.,
+failing to converge to a globally optimal solution) [21]. Such failures occur even when stochastic
+PG can still converge to a global optimum in probability. Previous work has indicated that one key
+reason behind the failure of these acceleration strategies arises from their “over-committal behaviour”
+in the stochastic setting, which occurs independently of the variance of the gradient estimates [ 7].
+That is, baseline techniques with higher variance can still better avoid over-committal behaviour (i.e.,
+premature convergence) and ultimately achieve better policy optimization [7].
+To resolve this issue, we develop a deeper understanding of the role of baselines in stochastic policy
+optimization based on the following contributions. First, we establish a new result that combining
+on-policy IS with a value function baseline and natural policy gradient (NPG) can achieve almost
+sure convergence to a globally optimal policy at a O(1/t) rate. This result is based on two novel
+ﬁndings: (i) At any iteration t, the conditional expected progress of the algorithm’s next iterate
+obeys a stochastic non-uniform Łojasiewicz (NŁ) inequality. (ii) The use of the state value baseline
+(with appropriate learning rate control) almost surely prevents the probability of the optimal action
+from vanishing. These ﬁndings show that a key role of the value baseline is to automatically
+ensure “sufﬁcient exploration” during on-policy stochastic optimization. Next, we provide a detailed
+understanding of how baselines modulate the circular interaction between stochastic action sampling
+and updating. Although a baseline has no effect on exact gradients, it can play a major role in
+stochastic gradients. In this respect, we ﬁrst show that the PG estimator variance is unbounded with or
+without a baseline, hence variance reduction cannot be the primary effect. Instead, our analysis reveals
+that the key role the baseline plays in ensuring global convergence is to reduce the aggressiveness
+of updates. That is, ﬁnite variance of the gradient estimates is not necessary for ensuring global
+convergence, while properly controlling update aggressiveness is both necessary and sufﬁcient.
+The remainder of the paper is organized as follows. Section 2 provides the main results that establish
+the almost sureO(1/t) convergence rate of stochastic NPG with on-policy IS and state value baseline
+to a globally optimal policy. Section 3 then develops the new understanding of the role of the baseline
+by going beyond standard variance reduction arguments. Section 4 provides some simulations to
+verify the results, and Section 5 concludes the paper with a brief discussion.
+2 On-policy Stochastic Natural Policy Gradient
+We ﬁrst consider a one-state Markov Decision Process (MDP) deﬁned by a ﬁnite action space
+[K] :={1, 2,...,K } where the true mean reward vector is r∈ [0, 1]K. The policy optimization
+problem is to maximize the expected reward,
+max
+θ:[K]→R
+E
+a∼πθ (·)
+[r(a)], (1)
+where the policyπθ is parameterized byθ using the standard softmax parameterization,
+πθ(a) = exp{θ(a)}∑
+a′∈[K] exp{θ(a′)} , for all a∈ [K]. (2)
+Our focus in this paper is on on-policy optimization, where at each iterationt≥ 1 the current policy
+πθt is used to sample one action and perform one update.
+For the sampled action at, a noisy reward observation xt(at)∈ R is drawn from an unknown
+distribution with expected valuer(at). We make the following assumption that the observed reward
+xt(a) is sampled from a bounded distribution:xt(a)∈ [−Rmax,R max] with probability one.
+2
+Assumption 1 (Bounded sampled reward). For each actiona∈ [K], the true mean rewardr(a) is
+the expectation of a bounded reward distribution, i.e.,
+r(a) =
+∫ Rmax
+−Rmax
+x·Pa(x)µ(dx) (3)
+whereµ is a ﬁnite measure over [−Rmax,R max], andPa(x)≥ 0 is the probability density function
+with respect toµ, andRmax > 0 is the reward range. We letRa denote the reward distribution for
+actiona deﬁned by the densityPa and base measureµ.
+Then, given a sampled reward observationxt(a)∼Ra, an unbiased estimate of the expected reward
+vectorr can be formed by on-policy importance sampling (IS).
+Deﬁnition 1 (On-policy importance sampling (IS)). At iterationt, sample one action at∼πθt(·)
+and observe one reward samplext(at)∼ Rat. Let xt(a) = 0 for alla⁄= at. Then the IS reward
+estimate is constructed as ˆrt(a) = I{a=at}
+πθt(a) ·xt(a) for alla∈ [K].
+If the true mean rewardr(at) is observed for sampled actionsat, we have the simpliﬁed IS estimator.
+Deﬁnition 2 (Simpliﬁed on-policy importance sampling (IS)) . At iteration t, sample one action
+at∼πθt(·). The IS reward estimate is then constructed as ˆrt(a) = I{at=a}
+πθt(a) ·r(a) for alla∈ [K].
+Deﬁnition 2 will be used for illustrating ideas and new understandings in Section 3, while the main
+results in Section 2 are based on Deﬁnition 1.
+2.1 Failure Without a Baseline
+First, to establish context, we review an existing negative result for the representative algorithm,
+natural policy gradient (NPG) [13], which for the softmax parameterization is deﬁned as follows.
+Update 1 (NPG with on-policy stochastic gradient). θt+1←θt +η· ˆrt, whereπθ(a) is by Eq. (2).
+It is known that NPG behaves problematically with on-policy IS, even if the true mean rewardr(at) is
+observed. In particular, NPG converges to a sub-optimal deterministic policy with a constant positive
+probability in this case, as shown by [7, 21].
+Proposition 1 (Theorem 3 of [21]). Using Update 1, where ˆrt is from Deﬁnition 2, andr∈ (0, 1]K,
+we have, with positive probability,∑
+a⁄=a∗πθt(a)→ 1 ast→∞ .
+Essentially Proposition 1 asserts that Update 1 is too aggressive: if sub-optimal actions are sampled t
+times successively, their probabilities will become exponentially close to1; i.e., 1−∑
+a⁄=a∗πθt(a)∈
+O(e−c·t). It follows that ∏∞
+t=1
+∑
+a⁄=a∗πθt(a) > 0; that is, the on-policy sampling process at∼
+πθt(·) has a non-zero probability of sampling sub-optimal actions forever, which implies that there is
+a positive probability thatπθt fails to converge to an optimal deterministic policy.
+2.2 Global Convergence with a Value Baseline
+Despite the above failure, we now prove that subtracting a value baseline rectiﬁes the problem for
+NPG. Consider the modiﬁed update that includes a baseline.
+Update 2 (NPG, on-policy stochastic gradient with value baseline). θt+1←θt +η·
+(
+ˆrt−ˆbt
+)
+, where
+πθ(a) is by Eq. (2), ˆbt(a) =
+(
+I{at=a}
+πθt(a) − 1
+)
+·bt for alla∈ [K], andbt :=π⊤
+θtr.
+Since softmax(θ) = softmax(θ +c· 1) for allc∈ R, Update 2 is equivalent to the following update
+if ˆrt is by Deﬁnition 1. Given the same πθt, Updates 2 and 3 produce the same next policyπθt+1.
+Update 3. θt+1(a)←θt(a)+η· I{at=a}
+πθt(a) ·
+(
+xt(a)−π⊤
+θtr
+)
+, i.e.,θt+1(at)←θt(at)+η·
+xt(at)−π⊤
+θtr
+πθt(at) ,
+andθt+1(a)←θt(a) for alla⁄=at.
+Unfortunately, the variance of this update is not uniformly bounded whenever πθt(a) is close to
+0 for at least one action a∈ [K] (Proposition 3), therefore standard stochastic gradient analysis
+3
+for bounded variance estimators [25, 33, 17, 32] cannot be applied. Instead, we develop two new
+techniques to establish global convergence results, both of which rely heavily on using baselines.
+Lemma 1 provides the ﬁrst key technique, which we refer to as the stochastic NŁ inequality.
+Lemma 1 (Stochastic non-uniform Łojasiewciz (NŁ)) . Suppose Assumption 1 holds. Letr∈ [0, 1]K,
+a∗ := arg maxa∈[K]r(a), and ∆ :=r(a∗)−maxa⁄=a∗r(a). Using Update 2 with on-policy sampling
+at∼πθt(·) and IS estimator ˆrt,
+(1) if ˆrt is from Deﬁnition 2, then with constant learning rateη >0, we have, for allt≥ 1,
+π⊤
+θt+1r−π⊤
+θtr≥ 0, almost surely (a.s.), and (4)
+Et[π⊤
+θt+1r]−π⊤
+θtr≥ η
+1 +η·πθt(a∗)·
+(
+r(a∗)−π⊤
+θtr
+)2
+, (5)
+where Et[·] is on randomness from on-policy samplingat∼πθt(·).
+(2) if ˆrt is from Deﬁnition 1, then with learning rate,
+η = πθt(at)·
+⏐⏐r(at)−π⊤
+θtr
+⏐⏐
+8·R2max
+, (6)
+we have, for allt≥ 1,
+Et[π⊤
+θt+1r]−π⊤
+θtr≥ 1
+16·R2max
+·
+K∑
+i=1
+πθt(i)2·
+⏐⏐r(i)−π⊤
+θtr
+⏐⏐3
+(7)
+≥ 1
+16·R2max
+· ∆
+K− 1·πθt(a∗)2·
+(
+r(a∗)−π⊤
+θtr
+)2
+, (8)
+where Et[·] is on randomness from on-policy samplingat∼πθt(·) and reward samplingx∼Rat.
+Remark 1. We haveη∈O(1/t) in Eq. (6) after knowing the convergence rate later.
+We refer toπθt(a∗)2 in Eq. (8) the stochastic NŁ coefﬁcient . Lemma 1 is a stochastic generalization
+of the NŁ inequality, which has been widely used in proving global convergence of softmax PG
+variants [24, 23, 22, 21, 34]. It is stochastic since Eq. (7) contains an expectation. It is non-uniform
+because Eq. (8) depends onθt, which cannot be uniformly lower bounded away from 0 across the
+entire domain ofθ∈ RK (that is, one can always ﬁndθ such thatπθ(a∗) is arbitrarily close to 0).
+The key idea of Lemma 1 is as follows. If ˆrt is from Deﬁnition 2, then by algebra we have,
+Et[π⊤
+θt+1r]−π⊤
+θtr =
+K∑
+i=1
+πθt(i)·
+[
+exp
+{
+η·
+r(i)−π⊤
+θtr
+πθt (i)
+}
+− 1
+]
+·
+(
+r(i)−π⊤
+θtr
+)
+exp
+{
+η·
+r(i)−π⊤
+θtr
+πθt (i)
+}
++
+1−πθt (i)
+πθt (i)
+. (9)
+Since (ec·y− 1)·y≥ 0 for ally∈ R andc> 0, Eq. (9) is non-negative (lettingy :=r(i)−π⊤
+θtr
+andc := η/πθt(i)). However, this is not true if ˆrt is from Deﬁnition 1, where we have,
+Et[π⊤
+θt+1r]−π⊤
+θtr =
+K∑
+i=1
+πθt(i)·
+∫ Rmax
+−Rmax
+[
+exp
+{
+η·
+x−π⊤
+θtr
+πθt (i)
+}
+− 1
+]
+·
+(
+r(i)−π⊤
+θtr
+)
+exp
+{
+η·
+x−π⊤
+θtr
+πθt (i)
+}
++
+1−πθt (i)
+πθt (i)
+·Pi(x)µ(dx). (10)
+Note that (ec·y′
+− 1)·y <0 ify′·y <0 andc> 0 (lettingy′ :=x−π⊤
+θtr,y :=r(i)−π⊤
+θtr, and
+c := η/πθt(i)). For a “good” action (r(i)−π⊤
+θtr >0), if unfortunately its sampled reward is “bad”
+(x−π⊤
+θtr< 0), then the update will make negative progress. Similar things happen for a “bad” action
+(r(i)−π⊤
+θtr <0) with “good” sampled reward (x−π⊤
+θtr >0). It is then necessary to use η like
+Eq. (6), to control the non-linear sigmoid-like functions in the progress by piecewise linear functions
+(Lemma 15) to get non-negative expected progresses. According to Eq. (8), we have
+Et[π⊤
+θt+1r]−π⊤
+θtr≥ 0, (11)
+which implies that Update 2 achieves non-negative progress in expectation. Combining Lemma 1
+with Doob’s supermartingale convergence theorem then leads to the following result.
+Corollary 1. The sequence{π⊤
+θtr}t≥1 converges with probability one.
+4
+Corollary 1 asserts that, the random sequenceπ⊤
+θtr produced by Update 2 asymptotically approaches
+some ﬁnite value (sinceπ⊤
+θ r∈ [0, 1]), ruling out the possibility of divergence (oscillating forever).
+However, this does not necessarily imply thatπ⊤
+θtr→r(a∗) ast→∞ . A subtlety arises in bounding
+the stochastic NŁ coefﬁcient in Eq. (7) away from 0, which requires a second key technique.
+Lemma 2 (Non-vanishing stochastic NŁ coefﬁcient / “automatic exploration”). Using Update 2 with
+conditions in Lemma 1 and ˆrt from Deﬁnition 1, for an arbitrary initializationθ1∈ RK, we have,
+c := inf
+t≥1
+πθt(a∗)> 0, almost surely (a.s.). (12)
+Lemmas 1 and 2 together guarantee thatπ⊤
+θtr→r(a∗) ast→∞ . In fact, using the “variance-like”
+expected progress (Eq. (7)), Corollary 1 implies thatπθt approaches a “generalized one-hot policy” as
+t→∞ . Lemma 2 then argues by contradiction thatπθt cannot approach a sub-optimal “generalized
+one-hot policy” ast→∞ , which will imply that the optimal action’s probability must approach1
+and achieve Eq. (12). Proof details in the appendix and intuitions in Section 3 reveal that Update 2
+achieves a form of “automatic exploration” by using a baseline, i.e., maintainingπθt(a) decay no
+faster thanO(1/t), such that every action will be sampled inﬁnitely many times in a long run. Finally,
+combining Lemmas 1 and 2, we establish not only asymptotic convergence of NPG to a global
+optimum, but also a global convergence rate ofO(1/t) in terms of the sub-optimality gap.
+Theorem 1 (Almost sure global convergence rate). Using Update 2 with on-policy samplingat∼
+πθt(·), the IS estimator ˆrt in Deﬁnition 1,η in Eq. (6), and any initializationθ1∈ RK , we have,
+E[(π∗−πθt)⊤r]≤ 16·R2
+max
+∆· E[c2] · K− 1
+t , and (13)
+lim sup
+t≥1
+{ ∆·c2
+16·R2max
+· t
+K− 1· (π∗−πθt)⊤r
+}
+<∞, a.s., (14)
+whereπ∗ := arg maxπ∈∆(K)π⊤r is the optimal policy, Rmax is the sampled reward range from
+Assumption 1, ∆ :=r(a∗)− maxa⁄=a∗r(a) is the reward gap ofr, andc> 0 is from Lemma 2.
+2.3 General MDPs
+Next, we generalize these results to ﬁnite Markov decision processes (MDPs). Given a ﬁnite setX ,
+let ∆(X ) denote the set of all probability distributions on X . A ﬁnite MDP is deﬁned as a tuple
+M := (S,A,r,P,γ ), whereS andA are ﬁnite state and action spaces, respectively.r :S×A→ R
+is the expected reward function, P :S×A→ ∆(S) is the probability transition function, and
+γ ∈ [0, 1) is the discount factor. We also extend Assumption 1 to every (s,a )∈ S×A and
+assume there is a reward distribution Rs,a with expectation r(s,a ), uniformly bounded within
+[−Rmax,R max]. Given a policyπ :S→ ∆(A), at each timet≥ 0, an agent is given a statest∈S ,
+takes an action at∼ π(·|st), then receives a scalar reward observation x(st,at)∼ Rst,at and a
+next-statest+1∼P (·|st,at). The value function ofπ at states is deﬁned as
+Vπ(s) := E
+at∼π(·|st),
+st+1∼P(·|st,at)
+[∞∑
+t=0
+γtr(st,at)
+⏐⏐⏐⏐s0 =s
+]
+. (15)
+The policy optimization problem for a general MDP is to maximize the expected value of the policy,
+max
+θ:S×A→R
+Vπθ(ρ) := max
+θ:S×A→R
+E
+s∼ρ(·)
+[Vπθ(s)], (16)
+whereρ∈ ∆(S) is an initial state distribution, andπθ(·|s) = softmax(θ(s,·)),
+πθ(a|s) = exp{θ(s,a )}∑
+a′∈A exp{θ(s,a′)}, for all (s,a )∈S×A . (17)
+Given a policyπ, its state-action value is deﬁned asQπ(s,a ) :=r(s,a )+γ·∑
+s′P(s′|s,a )·Vπ(s′),
+and its advantage function is deﬁned as Aπ(s,a ) := Qπ(s,a )− Vπ(s), for (s,a ) ∈ S×A .
+The state distribution of π is deﬁned as dπ
+s0(s) := (1−γ)·∑∞
+t=0γt· Pr(st =s|s0,π,P). We
+also denote dπ
+ρ(s) := Es0∼ρ(·)
+[
+dπ
+s0(s)
+]
+. Given ρ, there exists an optimal policy π∗ such that
+Vπ∗
+(ρ) = maxπ:S→∆(A)Vπ(ρ). We denoteV∗(ρ) :=Vπ∗
+(ρ) for conciseness.
+For a general MDP, we assume the initial state distributionµ is “sufﬁciently exploratory” [2, 24, 18].
+5
+Assumption 2 (Sufﬁcient exploration). The initial state distribution satisﬁes minsµ(s)> 0.
+At iterationt, the NPG method uses the current state distribution to sample one statest∼d
+πθt
+µ (·),
+then uses on-policy sampling to sample one actionat∼πθt(·|s). For the sampled state action pair
+(st,at)∈S×A , the state-action valueQπθt (st,at) is then used to perform update. The current state
+value functionVπθt (st) is used as the baseline, as shown in Algorithm 1.
+Algorithm 1 NPG, on-policy stochastic natural gradient
+Input: Learning rateη >0.
+Output: Policiesπθt = softmax(θt).
+Initialize parameterθ1(s,a ) for all (s,a )∈S×A .
+whilet≥ 1 do
+Samplest∼d
+πθt
+µ (·), andat∼πθt(·|st).
+θt+1(st,at)←θt(st,at) +η· Qπθt (st,at)−Vπθt (st)
+πθt(at|st) .
+end while
+According to the performance difference lemma, we have,
+V
+πθt+1 (µ)−Vπθt (µ) = 1
+1−γ·
+∑
+s
+d
+πθt+1
+µ (s)·
+∑
+a
+(
+πθt+1(a|s)−πθt(a|s)
+)
+·Qπθt (s,a ), (18)
+where the inner summation over actions is similar to
+(
+πθt+1−πθt
+)⊤
+r in one-state MDPs. This
+connection allows us to generalize Lemma 1 to the following result.
+Lemma 3 (Stochastic NŁ). Using Algorithm 1 with constantη >0, we have, for allt≥ 1,
+Vπθt+1 (s0)−Vπθt (s0)≥ 0, a.s., ∀s0∈S , and (19)
+Et[Vπθt+1(µ)]−Vπθt(µ)≥η·(1−γ)4·minsµ(s)
+1+η ·
+‖‖‖
+dπ∗
+µ
+µ
+‖‖‖
+−1
+∞
+· minsπθt(a∗(s)|s)2
+S ·(Vπ∗
+(µ)−Vπθt(µ))2. (20)
+where Et[·] is on randomness from state samplingst∼d
+πθt
+µ (·), on-policy samplingat∼πθt(·|st),
+anda∗(s) is the action selected by the optimal policyπ∗ under states.
+Next, similar to Lemma 2, we can develop a set of contradictions that establish the following result.
+Lemma 4 (Non-vanishing stochastic NŁ coefﬁcient / “automatic exploration”). Using Algorithm 1
+with the conditions in Lemma 3, with arbitrary initializationθ1∈ RS×A, we have,
+c := inf
+t≥1,s∈S
+πθt(a∗(s)|s)> 0, a.s. (21)
+By combining Lemmas 3 and 4, we obtain the following result that generalizes Theorem 1.
+Theorem 2 (Almost sure global convergence rate). Using Algorithm 1 with any initializationθ1∈
+RK, under the same assumptions as Lemmas 3, there exists aC >0 such that for allt≥ 1,
+E[V∗(µ)−Vπθt (µ)]≤ 1 +η
+η· (1−γ)4· minsµ(s)
+·
+‖‖‖‖
+dπ∗
+µ
+µ
+‖‖‖‖
+∞
+· S
+E[c2]· 1
+t, and (22)
+lim sup
+t≥1
+{η· (1−γ)4· minsµ(s)
+1 +η ·
+‖‖‖‖
+dπ∗
+µ
+µ
+‖‖‖‖
+−1
+∞
+· c2·t
+S · (V∗(µ)−Vπθt (µ))
+}
+<∞, a.s., (23)
+whereπ∗ is the global optimal policy,S is the state number, minsµ(s)> 0 by Assumption 2, and
+c := inft≥1,s∈Sπθt(a∗(s)|s)> 0 is from Lemma 4.
+3 Understanding Baselines in On-policy Stochastic Policy Optimization
+Section 2 shows that using a value function baseline in on-policy stochastic NPG can ensure con-
+vergence to a globally optimal policy. However, the mechanism behind this ﬁnding requires further
+elucidation. Preliminary studies [ 7, 21] have observed that subtracting a baseline can reduce the
+committal behavior of PG-based estimators, suggesting that this effect might be more important
+than variance reduction. A mathematical characterization of “committal behavior” is from using the
+following concept of “committal rate” [21].
+6
+Deﬁnition 3 (Committal Rate, Deﬁnition 2 of [ 21]). Fixr∈ (0, 1]K andθ1∈ RK. Consider a
+policy optimization algorithmA. Let actiona be the sampled action forever after initialization and
+letθt be produced byA on the ﬁrstt observations. The committal rate of algorithmA on actiona
+(givenr andθ1) is,
+κ(A,a ) = sup
+{
+α≥ 0 : lim sup
+t→∞
+tα· [1−πθt(a)]<∞
+}
+. (24)
+The larger the committal rateκ is, the more aggressive one update is. In this section, we provide a
+new, deeper understanding of how a baseline improves the convergence behaviour of a stochastic PG
+based method using Deﬁnition 3. However, [21] only studied the deterministic reward setting i.e., ˆrt
+is from Deﬁnition 2. We follow the same settings in this section.
+3.1 Baselines Do Not Control Update Variance in NPG
+We begin from the well known result that value baselines have no effect on exact policy gradients.
+Proposition 2 (Unbiasedness of NPG). For NPG with and without a state value baseline, corre-
+sponding to Updates 1 and 2 respectively, we have Eat∼πθt(·) [ˆrt] = Eat∼πθt(·) [ˆrt− ˆbt] =r.
+According to Proposition 2, Updates 1 and 2 become identical if the exact policy gradient is available,
+hence both enjoy anO(e−c·t) convergence rate to a global optimum (c> 0) [14, 21]. Therefore, a
+state value baseline can only have an effect if the policy gradient has to be estimated from a stochastic
+sample. However, we ﬁnd that the variance of the NPG updates remains unbounded in the stochastic
+setting, regardless of whether a state value baseline is used.
+Proposition 3 (Unboundedness of NPG) . For NPG without a baseline, Update 1, we have
+Eat∼πθt(·)‖ˆrt‖2
+2 = ∑
+a∈[K]
+r(a)2
+πθt(a). For NPG with a state value baseline, Update 2, we have
+Eat∼πθt(·)‖ˆrt− ˆbt‖2
+2 =∑
+a∈[K]
+(r(a)−π⊤
+θtr)2
+πθt(a) −K· (π⊤
+θtr)2 + 2· (π⊤
+θtr)· (r⊤1).
+According to Proposition 3, wheneverπθt nears a one-hot probability distribution over [K] (which
+it must converge to), there exists at least one actiona∈ [K] such that both r(a)2
+πθt(a) and
+(r(a)−π⊤
+θtr)2
+πθt(a)
+become unbounded, implying an unbounded scale for both Updates 1 and 2. Yet we know from
+Proposition 1 that not using a baseline fails with positive probability, while from Theorem 1 subtract-
+ing a state value baseline ensures almost sure convergence to a global optimum. The fact that the
+variance of both updates is unbounded suggests that it is difﬁcult to draw conclusions on the effect
+of the baseline from a variance reduction perspective alone. An alternative analysis is required to
+explain the fundamental difference between Updates 1 and 2.
+3.2 Coupled Sampling and Updating
+In on-policy stochastic policy optimization, sampling and updating are coupled as shown in Fig-
+ure 1. At iteration t, the data collected depends on the current policy, since on-policy sampling
+is used at ∼ πθt(·), while the policy is updated from the observations collected based on at.
+Figure 1: Coupled on-policy
+sampling and updating [ 21,
+Figure 2].
+This coupling introduces complexity in the optimization process as
+well as in the analysis. However, this coupling is also fundamental
+to understanding the circular interaction created by any on-policy
+stochastic optimization method. That is, on-policy stochastic op-
+timization faces an exploration-exploitation dilemma: a learning
+algorithm can improve the policy and increase the probability of
+choosing actions that yield higher rewards (exploitation), but it must
+not do so too aggressively lest it fail to identify possibly higher-
+reward actions (exploration). Striking a proper balance between
+exploration and exploitation is key to achieving good convergence
+properties. Different levels of update aggression create different
+circular effects between sampling and updating, which is central to
+determining almost sure convergence to a global optimum.
+7
+3.3 The “Vicious Circle” of Being Too Aggressive
+First we illustrate a negative effect, the “vicious circle” of being too aggressive.
+Lemma 5 (Bad sampling). Letπθt(a)∈ (0, 1) be the probability of sampling actiona using online
+samplingat∼πθt(·), for allt≥ 1. If 1−πθt(a)∈O(1/t1+ϵ), whereϵ> 0, then∏∞
+t=1πθt(a)> 0.
+Note that Lemma 5 characterizes sampling behaviour under general conditions that do not otherwise
+depend on speciﬁc updates. However, according to Lemma 5, if an action’s probability approaches1
+strictly faster thanO(1/t), by whatever means, it becomes possible to not sample any other action
+forever, which creates a “lack of exploration” phenomenon as it is known in RL. In particular,
+on-policy stochastic NPG without a baseline can produce such a sequence of{πθt(a)}t≥1.
+Lemma 6 (NPG aggressiveness). Fix samplingat =a for allt≥ 1, using Update 1 with constant
+learning rateη >0, where ˆrt is from Deﬁnition 2, we have 1−πθt(a)∈ O(e−c·t) for allt≥ 1,
+wherec> 0.
+According to Deﬁnition 3, we have κ(NPG,a ) =∞, meaning that NPG without baseline is very
+aggressive. Note that Lemma 6 only characterizes the aggressiveness of Update 1 with the sampling
+ﬁxed to be at = a for allt≥ 1. Lemmas 5 and 6 together describe the “vicious circle” between
+sampling and updating that can be created by overly aggressive updates. First, in on-policy sampling,
+there will always be a non-zero probability of “bad luck”; that is, with positive probability a set of
+sub-optimal actions can be sequentially sampled for multiple steps. Second, an overly aggressive
+update will only exaggerate the weakness of the sampling procedure by increasing the sampled
+sub-optimal actions’ probabilities rapidly (Lemma 6). Third, this exaggeration can worsen data
+collection for subsequent updating by further increasing the prevalence of sub-optimal actions.
+Such a vicious circular interaction between sampling and updating can happen repeatedly, and its
+self-reinforcing nature can create a non-zero probability that the cycle occurs forever (Lemma 5),
+resulting in convergence to a sub-optimal deterministic policy (a stationary point for both sampling
+and updating).
+3.4 The “Virtuous Circle” of Not Being Too Aggressive
+Next, we demonstrate a positive effect, the “virtuous circle” of not being too aggressive.
+Lemma 7 (Good sampling). Letπθt(a)∈ (0, 1) andat∼πθt(·), for allt≥ 1. If∑∞
+t=1 (1−πθt(a))
+=∞ (e.g., 1−πθt(a)∈ Ω(1/t)), then∏∞
+t=1πθt(a) = 0.
+As in Lemma 5, Lemma 7 only characterizes the effect of sampling behaviour under general conditions
+that do not otherwise depend on speciﬁc updates. Here we see that if an action’s probability approaches
+1 no faster thanO(1/t), it is no longer possible to avoid sampling any other action forever; that is,
+sufﬁciently slow modiﬁcation of the sampling probabilities forces persistent exploration such that
+every action is sampled within some ﬁnite time with probability 1. In particular, subtracting a value
+baseline in on-policy stochastic NPG produces such a sequence{πθt(a)}t≥1.
+Lemma 8 (Value baselines reduce NPG aggressiveness). Fix samplingat =a for allt≥ 1. Then
+using Update 2 with a constant learning rateη >0 and ˆrt from Deﬁnition 2 obtains 1−πθt(a)∈
+Ω(1/t) for allt≥ 1.
+According to Deﬁnition 3, with value baselines, we haveκ(NPG,a ) = 1, meaning that the aggres-
+siveness of NPG update is reduced. As in Lemma 6, Lemma 8 only characterizes the conservativeness
+of Update 2 with ﬁxed sampling ofat =a for allt≥ 1. Lemmas 7 and 8 now describe a “virtuous
+circle” between sampling and updating that is created by using not too aggressive updates. First,
+even in a worst case situation (e.g., an adversarial initialization), where a sub-optimal action has a
+dominant probabilityπθt(a)≈ 1, under on-policy sampling all actions will eventually be sampled.
+Second, conservative updating will mitigate the effect of the extreme sampler by not increasing
+the sub-optimal action’s probability too rapidly (Lemma 8). Third, sustained diversity in sampling
+will eventually draw a better action than the current dominating sub-optimal action (Lemma 7).
+Finally, once better actions are sampled, the update will improve subsequent sampling by decreasing
+the probability of the dominating sub-optimal action. In particular, this is achieved by increasing
+value baselines to be larger than the dominating sub-optimal action’s true mean reward, such that
+the dominating sub-optimal action will start losing probabilities. This virtuous circular interaction
+between sampling and updating ensures sufﬁcient exploration, which prevents the iteration from
+converging to a sub-optimal deterministic policy.
+8
+3.5 How a State Value Baseline Reduces Update Aggressiveness
+Based on Lemmas 5 and 7, the boundary between “too aggressive” and “not too aggressive” is
+precisely Θ(1/t). We now explain how a state value baseline in NPG will control update aggres-
+siveness. First, without a baseline, sampling a sub-optimal action a∈ [K] fort times makes its
+parameter behave asθt(a)∈ Θ(t), sincer(a)∈ Θ(1). On the other hand, other action parameters
+will behave asθt(a′)∈ Θ(1) if they are only sampled a constant number of times. Under the softmax
+parameterization Eq. (2), this will imply that 1−πθt(a)∈ O(e−c·t), which is far too aggressive.
+Second, using a state value baseline, under repeated sampling the parameter increase for a sub-optimal
+actiona∈ [K] will be damped. In particular, whenever the policy is close to deterministic, say
+πθt(a)≈ 1, we also haveπ⊤
+θtr≈r(a). Therefore, since
+r(a)−π⊤
+θtr =
+∑
+a′⁄=a
+πθt(a′)· (r(a)−r(a′))≤ 1−πθt(a), (25)
+the closer 1−πθt(a) is to 0, the smaller r(a)−π⊤
+θtr will be. This means even if a is sampled
+repeatedly fort times, we obtainθt(a)∈O(logt) and 1−πθt(a)∈ Ω(1/t) (Lemma 8). Thus, the
+effect of baseline is to modify the sampling to lie exactly on the boundary of being good enough.
+From this argument the key role of the value baseline is to reduce update aggressiveness to achieve
+a particular effect on long-term sampling, rather than simply reduce variance. It also shows how
+using an appropriately un-aggressive update is both necessary (Lemma 5) and sufﬁcient (Lemma 7)
+to achieve almost sure convergence to a global optimum in on-policy stochastic policy optimization.
+4 Simulations
+We conducted simulations to verify the two main results above: asymptotic convergence toward
+globally optimal policyπ∗ in Lemma 2, and theO(1/t) convergence rate in Theorem 1.
+4.1 Asymptotic Convergence
+We ﬁrst consider a one-state MDP withK = 20 actions and true mean reward vectorr∈ (0, 1)K,
+where the optimal action is a∗ = 1 with true mean reward r(1)≈ 0.97 and best sub-optimal
+action’s true mean rewardr(2)≈ 0.95. The sampled reward is observed with a large noise, e.g.,
+x ≈ −2.03 and x ≈ 3.97 with both 0.5 probability for the optimal action, such that r(1) ≈
+0.5· (−2.03) + 0.5· 3.97. Details aboutr and the reward distributions can be found in the appendix.
+To verify asymptotic convergence to a globally optimal policy in Lemma 2, we consider the iteration
+behaviors of Update 2 under an adversarial initialization, whereπθ1(2)≈ 0.88, i.e., a sub-optimal
+action starts with a dominating probability. This is the worst case scenario for Lemma 2, where the
+optimal action only has a small chance to be sampled, while the sampled reward noise is very large.
+As shown in Figure 2a, the expected reward π⊤
+θtr quickly approaches and remains stuck around
+r(2)≈ 0.95 initially, as expected. However, after about 8× 106 iterations, the policy πθt ﬁnally
+escapes the sub-optimal plateau and approaches the optimal reward r(1)≈ 0.97. This simulation
+result is consistent with Lemma 2, i.e., for an arbitrary initialization, the introduction of a value
+baseline eventually makesπθt approach a globally optimal policy within ﬁnite time, while additionally
+the optimal action’s probability never vanishes,inft≥1πθt(a∗)> 0, as shown in Figure 2b.
+4.2 Convergence Rate
+We run Update 2 with a uniform initialization, i.e., πθ1(a) = 1/K for alla∈ [K], and calculate
+averaged sub-optimality gap (π∗−πθt)⊤r across 20 independent runs, using deterministic reward
+settings where ˆrt is from Deﬁnition 2. As shown in Figure 2c, where both axes are in log scale,
+the slope is approximately −1, indicating that log (π∗−πθt)⊤r =− logt +C, or equivalently
+(π∗−πθt)⊤r =C′/t, which is consistent with Theorem 1.
+9
+(a)π⊤
+θtr.
+ (b)πθt(a∗).
+ (c) log (π∗−πθt)⊤r.
+Figure 2: Adversarial initialization (a) and (b); uniform initialization (c).
+5 Conclusion
+This work clariﬁes some of the longstanding mysteries those have separated the theory and practice
+of policy gradient optimization. The major ﬁnding is a state value baseline reduces the aggressiveness
+of the on-policy stochastic NPG update, which turns out to be necessary and sufﬁcient for achieving
+almost sure convergence to a global optimum. The deeper understanding of the circular dependence
+between on-policy sampling and updating also dispels a common misconception about variance
+reduction, showing that bounded variance estimators are not necessary for achieving global conver-
+gence. The main technical innovation is the stochastic NŁ inequality, and the subsequent arguments
+that establish global convergence, both of which depend critically on the value baseline.
+This work leaves open a number of interesting questions. First, theO(1/t) convergence rate contains
+an initialization dependent constant in Lemma 2, resulting from plateaus as observed in Figure 2a,
+which does not appear in results that use the direct parameterization [8]. Thus the difﬁculty appears
+due to the non-linear softmax transform. Removing or improving this constant would impact practical
+performance, so investigating other techniques, such as regularization, optimism or momentum might
+be helpful. Second, the results in this paper use the true state values as the baselines. It would be
+interesting to consider the effect of estimating the value baseline or using alternative baselines in policy
+optimization. Finally, theO(1/t) last iteration convergence rate implies an optimalO(logT ) regret
+in stochastic bandit problems [16]. The explanation of the circular dependence between sampling
+and updating is speciﬁc to on-policy PG optimization, but it is also consistent with the exploration
+exploitation dilemma in RL. In other words, this work suggests a completely new approach to the
+exploration-exploitation trade-off, achieving provable bounds with ever requiring explicit uncertainty
+estimates, nor any concrete instantiation of the principle of optimism under uncertainty.
+Acknowledgments and Disclosure of Funding
+The authors would like to thank anonymous reviewers for their valuable comments. Jincheng Mei
+thanks Alekh Agarwal for reviewing a draft of this work. Csaba Szepesvári and Dale Schuurmans
+gratefully acknowledge funding from the Canada CIFAR AI Chairs Program, Amii and NSERC.
+References
+[1] Yasin Abbasi-Yadkori, Dávid Pál, and Csaba Szepesvári. Improved algorithms for linear stochastic bandits.
+Advances in neural information processing systems, 24, 2011.
+[2] Alekh Agarwal, Sham M Kakade, Jason D Lee, and Gaurav Mahajan. On the theory of policy gradient
+methods: Optimality, approximation, and distribution shift. Journal of Machine Learning Research ,
+22(98):1–76, 2021.
+[3] Krishna B Athreya and Soumendra N Lahiri. Measure Theory and Probability Theory. Springer, New
+York, NY , 2006.
+[4] Shalabh Bhatnagar, Mohammad Ghavamzadeh, Mark Lee, and Richard S Sutton. Incremental natural
+actor-critic algorithms. Advances in neural information processing systems, 20, 2007.
+[5] Leo Breiman. Probability. SIAM, 1992.
+10
+[6] Shicong Cen, Chen Cheng, Yuxin Chen, Yuting Wei, and Yuejie Chi. Fast global convergence of natural
+policy gradient methods with entropy regularization. Operations Research, 2021.
+[7] Wesley Chung, Valentin Thomas, Marlos C Machado, and Nicolas Le Roux. Beyond variance reduction:
+Understanding the true impact of baselines on policy optimization. arXiv preprint arXiv:2008.13773, 2020.
+[8] Denis Denisov and Neil Walton. Regret analysis of a markov policy gradient algorithm for multi-arm
+bandits. arXiv preprint arXiv:2007.10229, 2020.
+[9] Joseph L Doob. Measure theory, volume 143. Springer Science & Business Media, 2012.
+[10] Evan Greensmith, Peter L Bartlett, and Jonathan Baxter. Variance reduction techniques for gradient
+estimates in reinforcement learning. Journal of Machine Learning Research, 5(9), 2004.
+[11] Tuomas Haarnoja, Aurick Zhou, Pieter Abbeel, and Sergey Levine. Soft actor-critic: Off-policy maximum
+entropy deep reinforcement learning with a stochastic actor. In International Conference on Machine
+Learning, pages 1861–1870, 2018.
+[12] Sham Kakade and John Langford. Approximately optimal approximate reinforcement learning. In ICML,
+volume 2, pages 267–274, 2002.
+[13] Sham M Kakade. A natural policy gradient. In Advances in Neural Information Processing Systems, pages
+1531–1538, 2002.
+[14] Sajad Khodadadian, Prakirt Raj Jhunjhunwala, Sushil Mahavir Varma, and Siva Theja Maguluri. On the
+linear convergence of natural policy gradient algorithm. arXiv preprint arXiv:2105.01424, 2021.
+[15] Konrad Knopp. Theory and Application of Inﬁnite Series. Hafner Publishing Company, New York, 1947.
+[16] Tze Leung Lai, Herbert Robbins, et al. Asymptotically efﬁcient adaptive allocation rules. Advances in
+applied mathematics, 6(1):4–22, 1985.
+[17] Guanghui Lan. Policy mirror descent for reinforcement learning: Linear convergence, new sampling
+complexity, and generalized problem classes. arXiv preprint arXiv:2102.00135, 2021.
+[18] Romain Laroche and Remi Tachet des Combes. Dr jekyll & mr hyde: the strange case of off-policy policy
+updates. Advances in Neural Information Processing Systems, 34:24442–24454, 2021.
+[19] Gen Li, Yuting Wei, Yuejie Chi, Yuantao Gu, and Yuxin Chen. Softmax policy gradient methods can take
+exponential time to converge. In Conference on Learning Theory, pages 3107–3110. PMLR, 2021.
+[20] Hongzi Mao, Shaileshh Bojja Venkatakrishnan, Malte Schwarzkopf, and Mohammad Alizadeh. Variance
+reduction for reinforcement learning in input-driven environments. arXiv preprint arXiv:1807.02264, 2018.
+[21] Jincheng Mei, Bo Dai, Chenjun Xiao, Csaba Szepesvari, and Dale Schuurmans. Understanding the effect
+of stochasticity in policy optimization. arXiv preprint arXiv:2110.15572, 2021.
+[22] Jincheng Mei, Yue Gao, Bo Dai, Csaba Szepesvari, and Dale Schuurmans. Leveraging non-uniformity in
+ﬁrst-order non-convex optimization. In International Conference on Machine Learning, pages 7555–7564.
+PMLR, 2021.
+[23] Jincheng Mei, Chenjun Xiao, Bo Dai, Lihong Li, Csaba Szepesvári, and Dale Schuurmans. Escaping the
+gravitational pull of softmax. Advances in Neural Information Processing Systems, 33:21130–21140, 2020.
+[24] Jincheng Mei, Chenjun Xiao, Csaba Szepesvari, and Dale Schuurmans. On the global convergence rates of
+softmax policy gradient methods. In International Conference on Machine Learning, pages 6820–6829.
+PMLR, 2020.
+[25] Arkadi Nemirovski, Anatoli Juditsky, Guanghui Lan, and Alexander Shapiro. Robust stochastic ap-
+proximation approach to stochastic programming. SIAM Journal on optimization , 19(4):1574–1609,
+2009.
+[26] Ben Recht. Updates on policy gradients. http://www.argmin.net/2018/03/13/pg-saga/, 2018.
+[27] John Schulman, Sergey Levine, Pieter Abbeel, Michael Jordan, and Philipp Moritz. Trust region policy
+optimization. In International Conference on Machine Learning, pages 1889–1897, 2015.
+[28] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347, 2017.
+11
+[29] Richard S Sutton, David A McAllester, Satinder P Singh, and Yishay Mansour. Policy gradient methods
+for reinforcement learning with function approximation. In Advances in Neural Information Processing
+Systems, pages 1057–1063, 2000.
+[30] George Tucker, Surya Bhupatiraju, Shixiang Gu, Richard Turner, Zoubin Ghahramani, and Sergey Levine.
+The mirage of action-dependent baselines in reinforcement learning. In International conference on
+machine learning, pages 5015–5024. PMLR, 2018.
+[31] Cathy Wu, Aravind Rajeswaran, Yan Duan, Vikash Kumar, Alexandre M Bayen, Sham Kakade, Igor
+Mordatch, and Pieter Abbeel. Variance reduction for policy gradient with action-dependent factorized
+baselines. arXiv preprint arXiv:1803.07246, 2018.
+[32] Junyu Zhang, Chengzhuo Ni, Zheng Yu, Csaba Szepesvari, and Mengdi Wang. On the convergence and
+sample efﬁciency of variance-reduced policy gradient method. arXiv preprint arXiv:2102.08607, 2021.
+[33] Junzi Zhang, Jongho Kim, Brendan O’Donoghue, and Stephen Boyd. Sample efﬁcient reinforcement
+learning with reinforce. arXiv preprint arXiv:2010.11364, 2020.
+[34] Runyu Zhang, Jincheng Mei, Bo Dai, Dale Schuurmans, and Na Li. On the effect of log-barrier regular-
+ization in decentralized softmax gradient play in multiagent systems. arXiv preprint arXiv:2202.00872,
+2022.
+12
+Checklist
+1. For all authors...
+(a) Do the main claims made in the abstract and introduction accurately reﬂect the paper’s
+contributions and scope? [Yes]
+(b) Did you describe the limitations of your work? [Yes]
+(c) Did you discuss any potential negative societal impacts of your work? [N/A]
+(d) Have you read the ethics review guidelines and ensured that your paper conforms to
+them? [Yes]
+2. If you are including theoretical results...
+(a) Did you state the full set of assumptions of all theoretical results? [Yes]
+(b) Did you include complete proofs of all theoretical results? [Yes]
+3. If you ran experiments...
+(a) Did you include the code, data, and instructions needed to reproduce the main experi-
+mental results (either in the supplemental material or as a URL)? [Yes]
+(b) Did you specify all the training details (e.g., data splits, hyperparameters, how they
+were chosen)? [Yes]
+(c) Did you report error bars (e.g., with respect to the random seed after running experi-
+ments multiple times)? [Yes]
+(d) Did you include the total amount of compute and the type of resources used (e.g., type
+of GPUs, internal cluster, or cloud provider)? [N/A]
+4. If you are using existing assets (e.g., code, data, models) or curating/releasing new assets...
+(a) If your work uses existing assets, did you cite the creators? [N/A]
+(b) Did you mention the license of the assets? [N/A]
+(c) Did you include any new assets either in the supplemental material or as a URL? [N/A]
+(d) Did you discuss whether and how consent was obtained from people whose data you’re
+using/curating? [N/A]
+(e) Did you discuss whether the data you are using/curating contains personally identiﬁable
+information or offensive content? [N/A]
+5. If you used crowdsourcing or conducted research with human subjects...
+(a) Did you include the full text of instructions given to participants and screenshots, if
+applicable? [N/A]
+(b) Did you describe any potential participant risks, with links to Institutional Review
+Board (IRB) approvals, if applicable? [N/A]
+(c) Did you include the estimated hourly wage paid to participants and the total amount
+spent on participant compensation? [N/A]
+13

@@ -68,7 +68,7 @@ def test_aborts_without_matched_episodes(tmp_path):
 
 
 def test_ticket_and_diag_reference_the_thresholds():
-    brief = (ROOT / "docs" / "reports" / "adr084_window_open_checklist.md").read_text(encoding="utf-8")
+    brief = (ROOT / "docs" / "reports" / "windows" / "adr084_window_open_checklist.md").read_text(encoding="utf-8")
     diag = (ROOT / "docs" / "logs" / "diagnostics" / "DIAGNOSTICS_2026-11.md").read_text(encoding="utf-8")
     assert "5143" in brief, "票据须写明超限步上限"
     assert "5%" in brief, "票据须写明可区分差异门槛"

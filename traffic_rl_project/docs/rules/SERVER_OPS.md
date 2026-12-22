@@ -96,18 +96,20 @@ Windows 侧 `ssh` 直接读 `C:\Users\chano\.ssh\cloud_traffic` 没问题，不�
 
 | 资源 | ID | 状态 | 计费 |
 |:--|:--|:--|:--|
-| **自定义镜像（唯一，当前用）** | **`m-f8z7fi6wa8zfm1ayerbq`**（`traffic_rl_env_20261111`） | **Available / 60 GiB**（2026-11-11 构建完成）：ubuntu24.04 + miniconda py3.10 + numpy2.2.5/numba0.68.0/torch2.5.1cpu + code a589991 | 按快照数据量，上限 ~5.5 元/月 |
+| **自定义镜像（唯一，当前用）** | **`m-f8z09vbg8hj75vimctli`**（`traffic_rl_env_20261126`） | **Available / 60 GiB**（2026-11-26 构建；2026-11-27 w8mul 窗口实际使用；快照实际 ~9.7 GB，`Usage=image`） | 按快照数据量，账单口径 ≈1–2 元/月（标称上限 8.3 元/月） |
+| **自定义镜像（上一版）** | `m-f8z7fi6wa8zfm1ayerbq`（`traffic_rl_env_20261111`） | 已不在库存（被 `m-f8z09...` 取代，2026-11-26） | 0 |
 | **自定义镜像（旧）** | ~~`m-f8z1kh9ph7am18g02bra`~~（`traffic-rl-ubuntu2404-20261023`） | **已于 2026-11-11 经用户批复删除**（依赖版本与 v9 不对齐，无用） | 0 |
 | **VPC** | `vpc-f8z998xwzr56x79vxdvc9`（`traffic-rl-vpc`，10.0.0.0/8） | Available | 免费 |
 | **交换机** | `vsw-f8zdnovt921s93f70o9us`（`traffic-rl-vsw`，10.0.1.0/24 @ `cn-heyuan-c`） | 可用 | 免费 |
 | **安全组** | `sg-f8z5ncw5tu8zqy0cz4iy`（`traffic-rl-sg`，仅放行 22/22） | 可用 | 免费 |
 | **密钥对** | `cloud_traffic`（指纹 `a46e525f880ca7321ad39dbd1a38c0d6`） | 可用 | 免费 |
-| **ECS 实例（W4-v19 云训）** | `i-f8zcp6vvis4rnztw0p9y`（`ecs.c9i.2xlarge`，IP `47.113.149.221`） | **Running**（2026-11-16 14:12 开机，跑 ADR-069 ③ 重训；跑完回收产物后 API stop + StopCharging 复核） | ~1.52 元/h 含盘 |
+| **ECS 实例（W8-mul 云训，已释放）** | `i-f8z0qyikchdxqzlkz9ji`（`ecs.c9i.2xlarge`，`traffic-rl-train-w8mul`） | **已释放**（2026-11-27 12:56 创建；11-27 15:32 停机；2026-11-30 00:2x owner 指令释放，系统盘随实例删除；w8mul 产物已回传 `outputs/results/formation_10kt_1plus108/w8mul_20261127/`） | 0；镜像保留 |
+| **ECS 实例（前序，已释放）** | `i-f8zcp6vvis4rnztw0p9y`（`ecs.c9i.2xlarge`） | **已释放**（2026-11-26 镜像化后释放；其快照 `s-f8z09vbg8hj75viscp7d` 作为当前镜像的系统盘映射保留） | 0 |
 | **ECS 实例（v9 L1 云训）** | `i-f8z4osnmev5xubrmdxwv`（`ecs.c9i.8xlarge` 32vCPU/64GiB） | **已释放**（2026-11-11 10:12 开机 → 14:13 提前收口停费，回执 Stopped+StopCharging 复核通过）。总耗 ~4.0h ≈ **23 元**；根因诊断见 DIAGNOSTICS_2026-11 当日条目 | 已归零 |
 | **ECS 实例（历史）** | `i-f8z3gn50g75e532qiqz9`（10-23 已释放）；`i-f8z25pnhwkdrkg2tmru6`（11-10 GA 已释放） | 已释放 | 0 |
 | **地域 / 可用区** | `cn-heyuan` / `cn-heyuan-c`（华南2 河源） | — | — |
 
-> **当前每小时 ≈ 0 元、每月 ≈ 5.5 元（上限）**，只有镜像/快照在计费。
+> **当前每小时 ≈ 0 元；仅有镜像/快照在计费（账单口径本月 1.29 元，标称上限 8.3 元/月）**。2026-11-30 实查账户可用余额 71.77 元。
 > VPC、交换机、安全组、密钥对都是免费资源，留着不影响费用，下次开机能直接复用。
 
 ---

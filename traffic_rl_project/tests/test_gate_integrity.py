@@ -39,6 +39,56 @@ def test_gate_lists_only_real_guards():
     assert listed <= actual, f"门禁列了不存在的守卫: {listed - actual}"
 
 
+def test_team_gate_checks_both_sides_of_moves_and_branch_review(tmp_path):
+    guard = load_guard("check_team_paths")
+    guard.ROOT = tmp_path
+    git = guard.git
+    git("init", "-q")
+    shared = tmp_path / "shared.md"
+    shared.write_text("original")
+    git("add", ".")
+    git("-c", "user.name=test", "-c", "user.email=test@example.org",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "fixture")
+    package = tmp_path / "traffic_rl_project/docs/reports/team/xmc/A4"
+    package.mkdir(parents=True)
+    target = package / "复图.py"
+    shared.rename(target)
+    git("add", "-A")
+    assert list(guard.violations("xmc-dev", "--cached")) == ["shared.md"]
+    git("restore", "--staged", "--worktree", "shared.md")
+    assert not list(guard.violations("xmc-dev", "--cached"))
+    for branch in ("zba-dev", "zba"):
+        assert list(guard.violations(branch, "--cached")) == [
+            target.relative_to(tmp_path).as_posix()
+        ]
+    git("-c", "user.name=test", "-c", "user.email=test@example.org",
+        "-c", "commit.gpgsign=false", "commit", "-qm", "delivery")
+    assert list(guard.violations("zba-dev", "HEAD~1...HEAD"))
+    assert not list(guard.violations("xmc-dev", "HEAD~1...HEAD"))
+
+
+def test_team_development_is_personal_but_not_algorithm_specific(tmp_path):
+    guard = load_guard("check_team_paths")
+    guard.ROOT = tmp_path
+    guard.git("init", "-q")
+    project = tmp_path / "traffic_rl_project"
+    for owner in ("xmc", "zba", "xmc-other"):
+        for path in ("mpc/model.py", "mappo/check.py", "configs/local.yaml",
+                     "adapters/fleet.py", "tests/test_interface.py"):
+            file = project / "tools/team" / owner / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("fixture")
+    shared = project / "src/environments/train_fleet_env.py"
+    shared.parent.mkdir(parents=True)
+    shared.write_text("fixture")
+    guard.git("add", ".")
+    for branch, owner in (("xmc-dev", "xmc"), ("zba-dev", "zba"), ("zba", "zba")):
+        blocked = set(guard.violations(branch, "--cached"))
+        assert len(blocked) == 11
+        assert shared.relative_to(tmp_path).as_posix() in blocked
+        assert not any(f"/team/{owner}/" in path for path in blocked)
+
+
 def test_specialized_checks_are_not_in_gate():
     """有参/已知 WARN 的专项检查不得进收尾门禁（否则门禁必 FAIL 被绕过）。"""
     listed = set(

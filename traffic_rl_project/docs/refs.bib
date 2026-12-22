@@ -753,3 +753,101 @@
  doi = {10.1007/s10489-025-06542-x},
  note = {ADR-064：安全 DRL 列车协同节能（再生制动约束）。作者表待核。无本地全文。}
 }
+
+% ----------------------------------------------------------------------------
+% 负结果 / 评估方法（2026-12-06 入库；背景参考，不承载本项目 claim）
+% ----------------------------------------------------------------------------
+
+@inproceedings{ostrovski2021_passivelearning,
+  author    = {Ostrovski, Georg and Castro, Pablo Samuel and Dabney, Will},
+  title     = {The Difficulty of Passive Learning in Deep Reinforcement Learning},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2021},
+  note      = {arXiv:2110.14020; DOI 10.48550/arXiv.2110.14020; negative result / offline RL}
+}
+
+@inproceedings{henderson2018_deeprlthatmatters,
+  author    = {Henderson, Peter and Islam, Riashat and Bachman, Philip and Pineau, Joelle and Precup, Doina and Meger, David},
+  title     = {Deep Reinforcement Learning that Matters},
+  booktitle = {Proceedings of the AAAI Conference on Artificial Intelligence},
+  volume    = {32},
+  number    = {1},
+  year      = {2018},
+  doi       = {10.1609/aaai.v32i1.11694},
+  note      = {reproducibility / negative findings; 5 seeds, bootstrap CI}
+}
+
+@inproceedings{ilyas2020_closerlookpg,
+  author    = {Ilyas, Andrew and Engstrom, Logan and Santurkar, Shibani and Tsipras, Dimitris and Janoos, Firdaus and Rudolph, Larry and Madry, Aleksander},
+  title     = {A Closer Look at Deep Policy Gradients},
+  booktitle = {International Conference on Learning Representations (ICLR)},
+  year      = {2020},
+  note      = {arXiv:1811.02553; DOI 10.48550/arXiv.1811.02553; analysis / negative findings}
+}
+
+@inproceedings{henderson2018_wheredidmyoptimumgo,
+  author    = {Henderson, Peter and Romoff, Joshua and Pineau, Joelle},
+  title     = {Where Did My Optimum Go?: An Empirical Analysis of Gradient Descent Optimization in Policy Gradient Methods},
+  booktitle = {European Workshop on Reinforcement Learning (EWRL)},
+  year      = {2018},
+  note      = {arXiv:1810.02525; DOI 10.48550/arXiv.1810.02525; optimizer negative/analysis}
+}
+
+@inproceedings{mei2022_roleofbaselines,
+  author    = {Mei, Jincheng and Chung, Wesley and Thomas, Valentin and Dai, Bo and Szepesvári, Csaba and Schuurmans, Dale},
+  title     = {The Role of Baselines in Policy Gradient Optimization},
+  booktitle = {Advances in Neural Information Processing Systems (NeurIPS)},
+  year      = {2022},
+  note      = {negative result on variance-reduction explanation; baseline reduces update aggressiveness}
+}
+
+@inproceedings{gopalan2022_negative_result_lfd,
+  author    = {Gopalan, Nakul and Moorman, Nina and Natarajan, Manisha and Gombolay, Matthew},
+  title     = {Negative Result for Learning from Demonstration: Challenges for End-Users Teaching Robots with Task And Motion Planning Abstractions},
+  booktitle = {Proceedings of Robotics: Science and Systems (RSS)},
+  address   = {New York City, NY, USA},
+  year      = {2022},
+  doi       = {10.15607/RSS.2022.XVIII.028},
+  note      = {human-subjects negative result; n=28 and n=24; p<0.05}
+}
+
+@article{tadese2026_datacenter_drl_mpc,
+  author    = {Tadese, Yared Brhane and Barnwal, Raman and Dhakal, Bibek and Chamana, Manohara and Adeyanju, Olatunji and Bayne, Stephen and Bilbao, Argenis},
+  title     = {The price of a degree-hour in data-centre cooling: Auditing deep reinforcement learning against model predictive control},
+  journal   = {Energy and AI},
+  volume    = {26},
+  pages     = {100936},
+  year      = {2026},
+  doi       = {10.1016/j.egyai.2026.100936},
+  note      = {held-out audit: 102 DRL policies, thermal band, tuned MPC; abstract only in local library}
+}
+
+@article{basile2022,
+  author    = {Basile, Giacomo and Napoletano, Elena and Petrillo, Alberto and Santini, Stefania},
+  title     = {Roadmap and challenges for reinforcement learning control in railway virtual coupling},
+  journal   = {Discover Artificial Intelligence},
+  volume    = {2},
+  pages     = {27},
+  year      = {2022},
+  doi       = {10.1007/s44163-022-00042-4},
+  note      = {同领域路线图/挑战；DDPG 定性分析}
+}
+
+@mastersthesis{popescu2022_rl_train_dispatching,
+  author    = {Popescu, Teodora},
+  title     = {Reinforcement learning for train dispatching: A study on the possibility to use reinforcement learning to optimize train ordering and minimize train delays in disrupted situations, inside the rail simulator OSRD},
+  school    = {KTH Royal Institute of Technology},
+  year      = {2022},
+  note      = {Second cycle degree project; non-peer-reviewed; REINFORCE 未出结果，cross-entropy 收敛到 FIFO}
+}
+
+@article{ni2026_railway_rl_review,
+  author    = {Ni, Hao and Fu, Qian and Easton, John and Zhao, Ning and Arvanitis, Theodoros N.},
+  title     = {Reinforcement learning in railway research and applications: A review},
+  journal   = {Transportation Research Interdisciplinary Perspectives},
+  volume    = {39},
+  pages     = {102165},
+  year      = {2026},
+  doi       = {10.1016/j.trip.2026.102165},
+  note      = {162 篇铁路 RL 综述；仿真为主、benchmark 不可比、部署证据不足；本地无 PDF}
+}

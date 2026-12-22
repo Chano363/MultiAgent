@@ -88,12 +88,12 @@
 | **VC 安全间距范式 = 制动距离内运行**（Shift2Rail TD2.8 冲突控制）——【ADR-061 间距锚】本项目 1.1×EBD 间距比其更保守 | Muniandi 2020, IET ITS 14(6):611-619, DOI 10.1049/iet-its.2019.0694（一手全文核实） | —（无本地） |
 | **VC headway 设计族 = 常数最小间距 + 速度比例动态分量；重载 distance headway 困难（误差 716 m/36%）、time headway 更优**——【ADR-061 间距锚】本项目 1.1×EBD 属"制动距离比例"族 | Wu Qing/Ge/Zhu/Cole/Spiryagin 2024, ASME JDSMC 146(4):041008, DOI 10.1115/1.4065401（Crossref 题录核实） | —（无本地） |
 | **3.5 万吨重载群组国家实测：重车追踪 1091 m / 空车 943 m @ 60 km/h**——【ADR-061 间距锚】本环境初始净空 885 m 同量级（非循环外部锚） | 包神铁路 2025-12-08 试验（科技日报 + 央视网独立报道；非同行文献，未编号） | —（新闻报道，无本地） |
-| RL 虚拟耦合路线图 | Basile2022 | —（无本地，DAI 2022） |
+| RL 虚拟耦合路线图 | Basile2022 | `03_formation/Basile2022_RL_VirtualCoupling_Roadmap.pdf` |
 | 分布式全局复合学习协同控制 | Chen2024 | —（无本地，IEEE TITS 2024） |
 | 虚拟耦合 LMPC | Vaquero2025 | —（无本地，CACIE 2025） |
 | 改进 MPC 协同控制 | Wang2026（**≠** MARL 表的 `Wang2026_HRL`；本行 = bib `wang2026_cooperative_mpc`） | —（无本地，铁路运输与经济 2026） |
 | 单列多体 NMPC 循环制动（Shuozhou） | Yang2025 | —（无本地，IEEE ITSC 2025） |
-| **多机车协同 NMPC（长陡下坡）**：多质点模型 + 电/空制动协同 + 车钩力缓代价 + 车钩力/限速/执行器硬约束 + AB 波传播延迟 —— **本项目 MPC 基线来源** | Lu2025 | `Cooperative-Nonlinear-Model-Predictive-Control-for-Multiple-Locomotives-of-Heavy-Haul-Train.pdf` |
+| **多机车协同 NMPC（长陡下坡）**：多质点模型 + 电/空制动协同 + 车钩力缓代价 + 车钩力/限速/执行器硬约束 + AB 波传播延迟 —— **历史候选 MPC 对照来源**（现行对照 = 自建标准 MPC + Standard MAPPO，不再复现 NMPC；ADR-122/133） | Lu2025 | `Cooperative-Nonlinear-Model-Predictive-Control-for-Multiple-Locomotives-of-Heavy-Haul-Train.pdf` |
 | **多列虚拟耦合重载 DMPC**：5 列 × 2 万 t（2×HXD2 + 214 C80B、2.7 km、大秦线）；n 质点 + n−1 车钩弹簧-阻尼（d=0）；**in-train force 同时进代价项与硬约束 \|f_in\| ≤ 2000 kN**；fence 法把邻车并刚体降阶（C-LIT-04） | Wang/Zhan/Zhang（IEEE CCDC 2025） | `Wang2025_CCDC_DMPC_VC_HeavyHaul.pdf`、`_fulltext.txt` |
 | ECP 逐车连续可控假设 + MPC（ECP 假设绕开气动时滞；车钩力作罚项）——ECP-MPC 开山作（**摘要级**） | Zhang & Zhuan 2014（IEEE TCST 22(1):13-22, DOI 10.1109/TCST.2013.2238235） | `Zhang2014_TCST_ECP_MPC.md` |
 | 制动模型一阶惯性+纯滞后（**Td=1.0 s, τ=0.4 s**）进状态方程；「制动曲线生成−跟踪」两级；明言 ATO 通常不能直接控制各车厢制动力 | 刘晓宇2022（自动化学报 48(1):171-181） | `Liu2022_ATO_BrakeDelayModel.txt` |
@@ -136,10 +136,10 @@
 | `wang2025` | —（无本地） | RL 循环制动基线 |
 | `zhang2t2021` | `张二田2021_朔黄2万t车钩力实测.md` | 车钩力实测验证锚 |
 | `yangmin` | `车钩间隙对重载列车纵向冲击动力学的影响_杨敏.pdf` | 间隙规律验证锚 |
-| `lu2025_cooperative_nmpc` | `Cooperative-Nonlinear-Model-Predictive-Control-for-Multiple-Locomotives-of-Heavy-Haul-Train.pdf` | **MPC 基线来源**（多机车协同 NMPC） |
+| `lu2025_cooperative_nmpc` | `Cooperative-Nonlinear-Model-Predictive-Control-for-Multiple-Locomotives-of-Heavy-Haul-Train.pdf` | **历史候选 MPC 基线来源**（多机车协同 NMPC；现行不再复现，ADR-122/133） |
 | `fan2024` | `编组方式对3万吨重载列车循环制动工况纵向冲动的影响_樊运新.pdf` | 编组→冲动规律 |
 | `wu2023` | —（无本地） | 虚拟耦合综述 |
-| `basile2022` | —（无本地） | RL 虚拟耦合路线图 |
+| `basile2022` | `03_formation/Basile2022_RL_VirtualCoupling_Roadmap.pdf` | RL 虚拟耦合路线图 |
 | `liu2025` | —（无本地） | train-level decomposition |
 | `yang2025` | —（无本地） | 单列多体 MPC 基线 |
 
@@ -381,3 +381,19 @@ Ma2023 PDF2式(1)、PDF3式(4)、PDF4式(7)及§3.3已看原页；报告中页�
 | ★★ 加性标量化 $r=\sum w_k r_k$ 致命缺陷 = "exploit one component at cost of others"；提出乘性组合（几何平均） | Mysore et al. 2020/2021《How to Train your Quadrotor (RE+AL)》 | arXiv:2012.06656；ACM TCPS 5(4) 2021, doi:10.1145/3466618 | 一手+期刊·跨域(机器人控制) |
 | ★ cross-objective interference：标量化只改善部分目标、其余退化；局部协方差律 + COVER 单边提权 | Lu et al. 2026《Uncovering Cross-Objective Interference》 | arXiv:2602.06869 | 一手理论+实证·跨域(LLM) |
 | ★ 熵正则无差别增熵、后期过度增长可压制 advantage 信号致退化 | Xu et al. 2026《Preventing Entropy Collapse (OPEFO)》 | arXiv:2605.11491 | 一手实证·跨域(LLM) |
+
+## 负结果 / 评估方法（背景，不承载本项目 claim）
+
+> 2026-12-06 入库；用于负结果论文的写法/口径参考，不是本项目的立论依据。文件在 `docs/papers/02_rl/` 与 `05_energy_other/`；「用在哪」一律标“背景”。
+
+| 技术 / 口径要点 | 来源 | 文件 | 用在哪 |
+| :--- | :--- | :--- | :--- |
+| 同数据流 active vs passive 的 tandem 设计（负结果隔离机制） | Ostrovski2021, NeurIPS 2021 | `02_rl/Ostrovski2021_PassiveLearning_NeurIPS2021.pdf` | 背景（负结果设计） |
+| 5 seeds + bootstrap 95% CI + codebase 差异（可复现性口径） | Henderson2018, AAAI 2018 | `02_rl/Henderson2018_DeepRLThatMatters_AAAI2018.pdf` | 背景（统计口径） |
+| 梯度估计 / 值函数 / surrogate 与理论框架不符（分析口径） | Ilyas2020, ICLR 2020 | `02_rl/Ilyas2020_CloserLookPolicyGradients_ICLR2020.pdf` | 背景（归因写法） |
+| 优化器 / 学习率 / 动量的负结果（10 seeds） | Henderson2018, EWRL 2018 | `02_rl/Henderson2018_WhereDidMyOptimumGo_EWRL2018.pdf` | 背景（消融口径） |
+| baseline 不靠方差缩减，而靠降低更新激进度（负结果推翻通行解释） | Mei2022, NeurIPS 2022 | `02_rl/Mei2022_RoleOfBaselines_NeurIPS2022.pdf` | 背景（机制解释） |
+| 人类被试负结果：条件对比 + p<0.05（n=28/24） | Gopalan2022, RSS 2022 | `02_rl/Gopalan2022_NegativeResultLfD_RSS2022.pdf` | 背景（负结果标题/写法） |
+| DRL vs MPC 的 held-out 审计：热约束 + 102 策略 + 隐含价格 | Tadese2026, Energy and AI 2026 | `05_energy_other/Tadese2026_DataCenterDRLvsMPC_EnergyAI2026_摘要.html` | 背景（控制负结果范式） |
+| 铁路调度 RL 可行性/负结果（REINFORCE 未出结果；cross-entropy→FIFO；50 个扰动仿真） | Popescu2022（KTH 学位论文，非同行评审） | `02_rl/Popescu2022_RL_TrainDispatching_OSRD.pdf` | 背景（同领域负结果） |
+| 162 篇铁路 RL 综述：仿真为主、benchmark 不可比、部署证据不足 | Ni2026, TRIP 39 (2026) 102165 | 无本地文件（DOI 10.1016/j.trip.2026.102165） | 背景（同领域评估缺口） |

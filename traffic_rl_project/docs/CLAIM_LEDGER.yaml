@@ -21,13 +21,17 @@ meta:
   # 规则：① 允许与台账/SSOT 措辞不一致（校验器只记 WARN）② 不得作为证据源
   #      ③ 查阅资料/立论引用时禁止检索这些目录 ④ 未经 owner 允许禁止修改
   ephemeral_globs:
-    - "ppt_talk/"
-    - "docs/杂项/"
+    - "docs/reports/ppt_talk/"
+    - "docs/reports/archive/项目介绍和问题简述"
+    - "docs/reports/archive/文献整理_论文方向讨论_20261016.md"
+    - "docs/reports/archive/世界模型与数字孪生_调研与答辩叙事_20261107.md"
 
   # 写入保护：这些目录未经 owner 明确允许不得改动（校验器用 git 脏文件检测）
   protected_globs:
-    - "ppt_talk/"
-    - "docs/杂项/"
+    - "docs/reports/ppt_talk/"
+    - "docs/reports/archive/项目介绍和问题简述"
+    - "docs/reports/archive/文献整理_论文方向讨论_20261016.md"
+    - "docs/reports/archive/世界模型与数字孪生_调研与答辩叙事_20261107.md"
 
 
 claims:

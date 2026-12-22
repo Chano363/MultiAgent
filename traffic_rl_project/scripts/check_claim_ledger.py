@@ -26,14 +26,19 @@ PROJ = ROOT / "traffic_rl_project"
 LEDGER = PROJ / "docs" / "CLAIM_LEDGER.yaml"
 
 # 历史日志 append-only，不要求回改；命中只提示。
-# ppt_talk/report_* = 已归档的旧版汇报（ADR-042 明文"历史日志与旧版 PPT 归档不改"）。
+# docs/reports/ppt_talk/report_* = 已归档的旧版汇报（ADR-042 明文"历史日志与旧版 PPT 归档不改"）。
 HISTORY_GLOBS = ("docs/logs/",)
 
 # 临时工具文档（与 PPT 大纲同质）：允许事实重复、不保证严谨。
 # 规则：允许措辞不一致（只 WARN）；不得作证据源；查阅/立论引用时禁止检索；未经 owner 允许禁改。
 # 实际取值以 CLAIM_LEDGER.yaml 的 meta.ephemeral_globs / meta.protected_globs 为准。
-EPHEMERAL_GLOBS = ("ppt_talk/", "docs/杂项/")
-PROTECTED_GLOBS = ("ppt_talk/", "docs/杂项/")
+_EPHEMERAL_BRIEFS = (
+    "docs/reports/archive/项目介绍和问题简述",  # 含 docx 与 .assets
+    "docs/reports/archive/文献整理_论文方向讨论_20261016.md",
+    "docs/reports/archive/世界模型与数字孪生_调研与答辩叙事_20261107.md",
+)
+EPHEMERAL_GLOBS = ("docs/reports/ppt_talk/",) + _EPHEMERAL_BRIEFS
+PROTECTED_GLOBS = ("docs/reports/ppt_talk/",) + _EPHEMERAL_BRIEFS
 
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", "outputs", "arxiv_src", ".codebuddy"}
 
@@ -134,7 +139,7 @@ def read_text(p: Path) -> str:
 
 def iter_docs():
     yield ROOT / "AGENTS.md"
-    for base in (PROJ / "docs", PROJ / "ppt_talk"):
+    for base in (PROJ / "docs",):
         if not base.exists():
             continue
         for p in base.rglob("*.md"):
@@ -155,7 +160,7 @@ def is_history(relpath: str) -> bool:
 
 
 def is_ephemeral(relpath: str) -> bool:
-    """临时工具文档（PPT 大纲 / 杂项）：允许重复，但不作证据源。"""
+    """临时工具文档（PPT 大纲 / 迁入 reports 的临时汇报材料）：允许重复，但不作证据源。"""
     return any(relpath.startswith(g) for g in EPHEMERAL_GLOBS)
 
 
@@ -214,7 +219,7 @@ def check_evidence(ledger: dict) -> None:
         for e in ev:
             if is_ephemeral(e["file"]):
                 errors.append(
-                    f"[{cid}] 证据源不得为临时工具文档（PPT 大纲 / 杂项）：{e['file']} —— 不得作为立论依据"
+                    f"[{cid}] 证据源不得为临时工具文档（PPT 大纲 / 临时汇报材料）：{e['file']} —— 不得作为立论依据"
                 )
                 continue
             f = PROJ / e["file"]
@@ -309,7 +314,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--check-protected", action="store_true",
-                    help="检测 ppt_talk/ 与 docs/杂项/ 是否有未提交改动")
+                    help="检测 docs/reports/ppt_talk/ 与 docs/reports/ 下受保护临时汇报材料是否有未提交改动")
     ap.add_argument("--strict", action="store_true",
                     help="与 --check-protected 连用：把受保护目录改动判为 ERROR")
     args = ap.parse_args()

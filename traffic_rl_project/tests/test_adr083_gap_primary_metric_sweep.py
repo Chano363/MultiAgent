@@ -241,7 +241,7 @@ def test_switch_table_requires_three_columns():
 
 
 def test_brief_flags_ffcap_mechanism_ineffectiveness():
-    brief = _text(ROOT / "docs" / "reports" / "decision_brief_20261121_p11_direction.md")
+    brief = _text(ROOT / "docs" / "reports" / "briefs" / "decision_brief_20261121_p11_direction.md")
     assert "接线完整" in brief and "机制有效" in brief, \
         "决策简报必须区分'接线完整'与'机制有效'"
     assert "饱和" in brief, "决策简报必须引用陡坡前馈饱和这一实测限定"

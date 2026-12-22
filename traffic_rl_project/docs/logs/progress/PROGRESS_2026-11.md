@@ -406,3 +406,10 @@ supersedes: 无（本文件 = docs/PROJECT_PIPELINE.md 2026-11 条目的原样�
 - **机时账**：≈1.6 h × 1.52 元/h ≈ 2.4 元（预算 ≤10 元内）。
 - **残留工程债**：closer 收账不感知实例公网 IP 漂移（config 硬编码 ip）→ 已立 §0.6 **B6**。
 - **归因与细节**：`DIAGNOSTICS_2026-11.md` §19.92；决策留痕 `DECISIONS.md` ADR-092 / ADR-095（状态行已更新为判负）。
+
+### 2026-11-30：云实例释放（owner 指令“现在太贵了”）
+
+- **动作**：释放 `i-f8z0qyikchdxqzlkz9ji`（`traffic-rl-train-w8mul`，`ecs.c9i.2xlarge`）。释放前复核：镜像 `m-f8z09vbg8hj75vimctli`（`traffic_rl_env_20261126`，Available，60 GiB，2026-11-27 w8mul 窗口实际使用）；w8mul 产物已回传 `outputs/results/formation_10kt_1plus108/w8mul_20261127/`（metadata.json 等 12 件）。
+- **回执**：`instance_state_aliyun_ecs.py --stop i-f8z0qyikchdxqzlkz9ji --release` → `已释放`；随后 `inventory_aliyun_ecs.py --cost` 显示 **实例 0 台**、镜像 1 个（Available）、快照 1 个（`s-f8z09vbg8hj75viscp7d`，`Usage=image`，是镜像的系统盘映射，保留不删）、VPC/安全组/密钥对保留。
+- **费用**：释放前停机约 2.5 元/天（60 GiB 系统盘；旧口径 0.084 元/h 是 40 GiB 盘）；释放后仅镜像/快照计费（本月云存储账单 1.29 元；标称上限 8.3 元/月）。账户可用余额 71.77 元（2026-11-30 实查；§0.3 旧记 37.86 元已更正）。
+- **下次开窗**：从镜像重开新实例（`provision_aliyun_ecs.py --image m-f8z09vbg8hj75vimctli`），实例 ID/IP 会变；closer 双活 + billing_guard 按新 ID/IP 重新注册（红线 1 四件套 + §0.8.2 六问不变）。

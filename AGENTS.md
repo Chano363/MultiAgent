@@ -5,6 +5,8 @@
 > 职责边界由 `docs/rules/README.md` §六 定义：本文件只持有**导航元数据**与**不可外包的行为约束**，其余一律给指针。
 > 下文 `docs/…` `src/…` `scripts/…` 路径均相对 `traffic_rl_project/`。
 
+> **DeepSeek 接手先读 `docs/rules/README.md` §一「执行轮文档白名单」**。计划、决策和本文件只读；文档只写 `docs/logs/` 下的 `RESULT.md`、`PROCESS.md`、`LOG.md`。代码和测试按计划已批范围执行。
+
 > **owner 硬约束（原话）**："不要做口头承诺，需要加入相关机制或者固化进文档。"
 >
 > **判定细则（防把承诺句当交付）**：下列句式一律＝口头承诺，说完不算数——"我会记住 / 我记着 / 不再…… / 下次注意 / 以后不会 / 保证 / 我承诺"。**唯一合规形式**：说"已加机制 X"或"已写入文件 Y 第 Z 行"，且该改动**当场已经落地**（工作区可见）。回复中出现承诺句式却拿不出当场落地的文件/机制改动，即为违反本条。承诺"我会把规则写进文档"不算，写进去了才算。
@@ -53,12 +55,15 @@ WSL2 Ubuntu 24.04 + Conda + Python 3.10 + NVIDIA GPU。**已装，不要重装�
 | 要改的东西 | 先读 | 不读的后果 |
 | :--- | :--- | :--- |
 | 动力学 / 车钩 / 制动 / 坡度 | `docs/knowledge/TRAIN_DYNAMICS_KNOWLEDGE_BASE.md` | 口径漂移 ⇒ 训练与评估不同源 |
-| 观测 / 动作 / 奖励 / 安全层 / curriculum | `docs/knowledge/TRAIN_ENV_SAFETY_KNOWLEDGE_BASE.md` | 破坏 1000 kN 硬约束或 log_prob 一致性 |
+| 观测 / 动作 / 奖励 / 安全层 / curriculum | `docs/knowledge/TRAIN_ENV_SAFETY_KNOWLEDGE_BASE.md` | 破坏车钩力安全约束（验收安全线见 §0.5）或 log_prob 一致性 |
 | 训练/评估链路、trainer、配置 | `docs/knowledge/RL_TRAINING_EVAL_KNOWLEDGE_BASE.md` | metadata 不合规、覆写历史产物 |
-| 立论 / 论文措辞 / 对比基线 | `docs/RESEARCH_POSITIONING.md` §1.2 / §1.5 / §1.6 · `docs/knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md` | 写出已被 ADR 废止的主张（把"分层架构"当卖点）；把已删的 NMPC 当基线；或引用 MPC 数字前没读 `MPC_BASELINE_KNOWLEDGE_BASE.md` §10（正式对照行 + 作废产物清单 + `viol`/`rear_end_steps` 语义分家都在那里） |
+| 立论 / 论文措辞 / 对比基线 | `docs/RESEARCH_POSITIONING.md` §1.2 / §1.5 / §1.6 · `docs/knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md` 顶部覆盖说明 | 写出已被 ADR 废止的主张（把"分层架构"当卖点）；把已删 NMPC 或已停 Tube MPC 当基线或尝试复现；或未读 `PROJECT_PIPELINE.md` §0.5 / ADR-122/133 就引用 MPC 数字（旧 KB §10 仅历史/内部参考） |
 | 引用数值 / 文献 | `docs/REFERENCE_INDEX.md` · `docs/VALIDATION_BASELINE.md` | 二手当一手、已决当待定 |
 | **要拍板 / 判断"该不该请示"** | `traffic_rl_project/docs/rules/EXECUTION_RULES.md` §决策权限 | 过度请示（把判断成本推回 Owner）或擅自改方向（ADR-066 立案诱因） |
 | **git 提交 / 历史整理** | `traffic_rl_project/docs/rules/GIT_COMMIT_RULES.md` | 把对话节奏当提交节奏（碎提交、错误态进历史）；历史整理未授权或 tree 未逐位验证 |
+| **论文 claim / 投稿前** | `traffic_rl_project/docs/submission/paper_iccar2027/CLAIM_EVIDENCE.md` · `traffic_rl_project/docs/rules/CROSS_AGENT_REVIEW.md` | 把"格式合规、数字对得上"当"结论成立"；漏掉最强同协议反例；cross-agent 跑成同 prompt 复读 |
+| **开训练窗立项 / 主动提新研究投入** | `traffic_rl_project/docs/PROJECT_PIPELINE.md` §0.8.2 · `traffic_rl_project/docs/rules/EXECUTION_RULES.md` §决策权限与「何时需要论证：研究投入五问」 | 跳过启动检查单/云审批（空转、白花钱）；未说明取舍与停止条件就排期；探索性建议不等于获准运行 |
+| **跑多 Agent 审查 / 校准** | `.opencode/skills/cross-agent-review/SKILL.md` · `traffic_rl_project/docs/rules/CROSS_AGENT_REVIEW.md` §十 | 新 session 不会自动知道 packet 路径与 CLI；先加载 skill，再跑 `scripts/review/status.py`，不要先猜 `opencode api` |
 
 ## 真源优先级（冲突时按此顺序，不是"看哪份"）
 
@@ -79,22 +84,23 @@ WSL2 Ubuntu 24.04 + Conda + Python 3.10 + NVIDIA GPU。**已装，不要重装�
 
 `scripts/check_agents_links.py` 只保证**引用卫生**（ADR 编号存在 / 路径非断链 / 个别数值内联警示），**不保证**内容正确、不误导、不循环论证。三者分别靠：① 内容规范 = ADR review + 人审；② 防误导 = 写前自问"这是流水还是立论、推测是否写成结论"；③ 防循环论证 = 引用必须锚定外部独立权威（原始论文 / DOI），**禁止用"本项目自己的历史"当外部标准**。
 
-**收尾门禁（每次改完文档/配置、任一投终止时必跑）**：`bash scripts/check_all.sh`（一次跑完 4 个无参守卫：引用一致性 / claim 台账 / 产物布局 / §〇 状态，任一 FAIL 即整体不通过；门禁清单与守卫有效性由 `tests/test_gate_integrity.py` 锁死）。这是 R7「规则必须可机器判定」的执行机制——规则写在文档里靠执行者记得＝没有；违反时没有机器 FAIL 的纪律不是纪律。有参/有已知 WARN 的**专项检查**（`check_env_cfg_effectiveness.py`、`check_start_conditions.py`）不入门禁，需时单独跑——否则门禁必 FAIL 会被绕过。其中 `check_pipeline_status.py` 专查 §0.1/0.2/0.3 体量超标与完成态流水滞留，是"投终止即迁流水到 PROGRESS、§〇 压成指针"的执行机制。历史教训：§0.3 曾堆到 71 KB 才被发现（2026-11-25）。**行为层执法**：`.git/hooks/pre-commit` 在提交时强制跑该门禁（本地 hook、不进版本库、可被 `--no-verify` 绕过、无 CI 兜底；绕过本身即提交痕迹）。但**授权闸仍只有文档规则、无机器拦截**——不得把"pre-commit 会拦门禁 FAIL"误当成"会拦未授权提交"。边界：守卫只查"没跟着改/引用断/体量超/守卫漏注册/提交时门禁是否过"，查不出"改错了/是否真读正文/是否真获授权"，后者仍靠 ADR review + 人审。
+**收尾门禁（每次改完文档/配置、任一投终止时必跑）**：`bash scripts/check_all.sh`（一次跑完全部无参守卫：引用一致性 / claim 台账 / 产物布局 / §〇 状态 / 文档字样 / 根目录临时脚本，任一 FAIL 即整体不通过；门禁清单与守卫有效性由 `tests/test_gate_integrity.py` 锁死）。这是 R7「规则必须可机器判定」的执行机制——规则写在文档里靠执行者记得＝没有；违反时没有机器 FAIL 的纪律不是纪律。有参/有已知 WARN 的**专项检查**（`check_env_cfg_effectiveness.py`、`check_start_conditions.py`）不入门禁，需时单独跑——否则门禁必 FAIL 会被绕过。其中 `check_pipeline_status.py` 专查 §0.1/0.2/0.3 体量超标与完成态流水滞留，是"投终止即迁流水到 PROGRESS、§〇 压成指针"的执行机制。历史教训：§0.3 曾堆到 71 KB 才被发现（2026-11-25）。**行为层执法**：`.git/hooks/pre-commit` 在提交时强制跑该门禁（本地 hook、不进版本库、可被 `--no-verify` 绕过、无 CI 兜底；绕过本身即提交痕迹）。但**授权闸仍只有文档规则、无机器拦截**——不得把"pre-commit 会拦门禁 FAIL"误当成"会拦未授权提交"。边界：守卫只查"没跟着改/引用断/体量超/守卫漏注册/提交时门禁是否过"，查不出"改错了/是否真读正文/是否真获授权"，后者仍靠 ADR review + 人审。
 
 ## 领域地图（doc-init；**维护 2026-11-12**；只作导航，勿当现状引用）
 
 | 领域 | 入口锚点 | 状态 / 注意 |
 | :--- | :--- | :--- |
 | 物理引擎（动力学 / 车钩 / 制动 / 坡度） | `src/train_dynamics/` · `src/physics_config.py` · `src/physics_governance.py` | 在役；改物理前读动力学 KB |
-| 环境与执行层 | `src/environments/train_fleet_env.py`（顶层）· `src/environments/train_env.py`（单列子环境）· `src/safety_layer.py` · `src/controllers/` | 在役；控制器 = 规则基线（**不是 MPC**），1000 kN 钳制在安全层 |
+| 环境与执行层 | `src/environments/train_fleet_env.py`（顶层）· `src/environments/train_env.py`（单列子环境）· `src/safety_layer.py` · `src/controllers/` | 在役；控制器 = 规则基线（**不是 MPC**），车钩力安全保护在安全层；验收安全线见 `docs/PROJECT_PIPELINE.md` §0.5 |
 | 训练与策略 | `run_training.py` · `src/trainer/` · `src/algorithms/` · `src/networks/__init__.py` | 在役；trainer 只有一条主链（runner → fleet / cyclic → specs），网络类写在 init |
 | 评估与诊断 | `src/evaluation/` | 155 个脚本多为一次性诊断，在役清单未裁（→ PIPELINE §0.6 C2） |
 | 判据与判决 | `scripts/probes/judge_window_multiset.py`（**多集过门**，ADR-088）· `scripts/probes/judge_window_ab.py`（A/B 配对差，诊断用）· `scripts/probes/analyze_signal_noise_budget.py`（三量对比：信号幅度 / 集间波动带 / 浮点带） | **过门一律走多集判决器**；单集读数不得过门（规则第 12 条）。三个噪声基准分别记、分别判，不互相冒充 |
 | 实验配置 | `configs/experiments/formation_ed_ab_3train_1plus108.yaml`（主配置）· `configs/experiments/` | 以 _pilot / _probe / _debug 开头的是探针，不是论文配置 |
 | 立论与决策 | `docs/RESEARCH_POSITIONING.md` · `docs/logs/decisions/DECISIONS.md` · `docs/CLAIM_LEDGER.yaml` | 立论唯一真源；claim 台账有机器守卫 |
-| 知识库（改码前必读） | `docs/knowledge/`（动力学 / 环境安全 / 训练评估 / MPC 基线） | 在役；MPC 那本：NMPC 部分已随代码删除降为历史参考，**Tube MPC 现状 = §10** |
+| 知识库（改码前必读） | `docs/knowledge/`（动力学 / 环境安全 / 训练评估 / MPC 基线） | 在役；MPC 那本：现行对照定义/口径看 `PROJECT_PIPELINE.md` §0.5 与 ADR-122；NMPC/Tube MPC 部分降为历史参考（KB 顶部覆盖说明与 §10） |
 | 验证与规范 | `tests/` · `docs/VALIDATION_BASELINE.md` · `docs/rules/` · `scripts/check_{agents_links,claim_ledger,outputs_layout}.py` | 三个守卫只查形式，见上节边界 |
+| 多 Agent 审查机制 | `docs/rules/CROSS_AGENT_REVIEW.md` §十 · `scripts/review/` · `.opencode/skills/cross-agent-review/SKILL.md` · `docs/logs/progress/MULTIAGENT_PROGRESS_2026-12.md` | 入口：先加载 `cross-agent-review` skill，再跑 `python scripts/review/status.py`；v0 原型；正式训练窗决策前需 `methodologist` |
 | 文献与引用 | `docs/papers/` · `docs/REFERENCE_INDEX.md` · `docs/REPRODUCIBILITY.md` | PDF 仍入库（待移出，§0.6 A2）；引用先查 INDEX |
 | 实验证据 | `outputs/sim_validation/` · `docs/logs/verification/` · `docs/logs/diagnostics/` | 10 GB+ 级、非可再生，勿当缓存删；证据目录不进 git |
-| 对外交付与汇报 | `docs/reports/` · `ppt_talk/` · `publication_archive/` · `tools/server_editable.py` | 不参与构建；`tools/` 只是 PPT 预览服务 |
+| 对外交付与汇报 | `docs/reports/`（含 `ppt_talk/`）· `docs/submission/` · `publication_archive/` · `tools/server_editable.py` | 不参与构建；`tools/` 只是 PPT 预览服务 |
 

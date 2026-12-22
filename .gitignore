@@ -44,7 +44,14 @@ traffic_rl_project/.preflight_ok
 .trae/mcp.json
 
 # AI 工具产物（非项目代码，2026-09-06 治理）
-.opencode/
+# 但 v0 跨 Agent 审查机制（agents/commands/skills + 项目级权限）必须可复现
+.opencode/*
+!.opencode/agents/
+!.opencode/commands/
+!.opencode/plugins/
+!.opencode/scripts/
+!.opencode/skills/
+!.opencode/opencode.jsonc
 Auto-claude-code-research-in-sleep/
 .trae/documents/
 .trae/memory/

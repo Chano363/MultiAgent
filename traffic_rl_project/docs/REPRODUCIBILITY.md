@@ -6,6 +6,40 @@
 
 > **【删除关联声明（2026-10-19）】**：原论文稿 `ITSC_PAPER.md/.tex/.pdf` 已删除（目标会议更换，不再是 ITSC）；本文档保留作历史实验复现参考，论文重写后重建复现文档。权威出处：`docs/logs/decisions/DECISIONS.md`。
 
+## 〇、现行主表复现（2026-11-30；覆盖以下历史节）
+
+> 本节是当前口径。以下 NMPC / 1400 ep / “三行对比”节为旧方案，已被 ADR-096/099/100 取代，不再作为主表命令。
+
+**Ckpt**：`outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep15_dec_ad2_cp_seed0.pt`
+
+**固定 60（H1/H2/安全门）**
+
+```bash
+python src/evaluation/evaluate_decompose.py --mode decompose_m1 \
+  --checkpoint outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep15_dec_ad2_cp_seed0.pt \
+  --experiment configs/experiments/formation_ed_ab_3train_1plus108_w7edab20.yaml \
+  --max_steps 31500 --n_seed 1 --eval_seed 0 \
+  --decision_interval 10 --consist-preset 10kt_1plus108 \
+  --out_suffix _w20ep15fixed_s0
+```
+
+**随机 5 集鲁棒性**：同命令加 `--random_init_speed`、`--eval_seed {0..4}`、`--out_suffix _w20ep15_s{seed}`。
+
+**Tube MPC 对照行**：归档 `outputs/results/mpc_baseline/tube_v3_mt2_20261125_recheck/{result.json,trajectory.npz}`；命令见 `docs/knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md` §10.9：
+`python src/evaluation/evaluate_mpc_tube.py --out_dir <dir> --coupler mt2 --max_steps 31500 --seed 0`（`--atp` 未接入，禁用）。
+
+**H3 留出段**：同 ckpt，加 `--grade shuozhou_k149_k199 --random_init_speed --eval_seed {0..4}`，`--out_suffix _w20ep15_holdout_ep{seed}`。
+
+**读数（详见 `DIAGNOSTICS §19.95/§19.95.1`）**：
+
+- 固定 60：H1 gap 25.74 m；H2 0.0275 / ±2% 57.0%；peak 1253.3 kN；band 100%；rear 0。
+- Tube MPC：动态 gap 103.11 m（首次穿透前 100.61 m）；H2 0.0686 / 17.1%；peak 1384.6 kN；band 96.31%；rear 789（基线失效记录）。
+- 随机 5 集：gap 30.14 m；peak 1322.2 kN；band 99.8%；rear 0。
+- 3 训练种子（fixed-60，统一 ep15）：seed0 25.74 m / H2 0.0275 / 1 253.3 kN、seed1 24.35 m / 0.0267 / 1 369.6 kN、seed2 25.20 m / 0.0278 / 1 366.4 kN ⇒ gap 25.10 ± 0.70 m、H2 0.0273 ± 0.0005（±2% 带 57.7 ± 1.3%）、peak 1 329.8 ± 66.3 kN，band 全 1.0、零穿透；汇总脚本 `scripts/probes/summarize_w20_seeds.py`（校验 JSON 记录的 checkpoint 必须是 ep15），H2 来自 `--save-trajectory` 轨迹 `trajectory_*_w20_s<b>_ep15_traj_r0.npz`（临时采集脚本已按纪律删除；轨迹由同 ckpt/同参重跑落盘），详见 `DIAGNOSTICS §19.96`。
+- H3：gap 34.16 m（+13.3%）、H2 0.0303（−5%）、peak 1346 kN、band 1.0、rear 0；旧 ckpt 57.93 m（+67.4%）为历史对照。
+
+**Provenance 注意**：实际 HEAD `9fe8a9d`；`metadata.git_commit` 因 `.git_commit` 残留显示 `d163394`，引用时按实际 HEAD 记（详见 `DIAGNOSTICS §19.95` 边界）。
+
 ***
 
 ## 一、环境

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Cross-agent review report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "role", "packet_id", "findings"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "role": {
+      "enum": ["paper-reviewer", "claim-adversary", "methodologist"]
+    },
+    "packet_id": {"type": "string", "minLength": 1},
+    "stage": {"type": ["integer", "null"], "enum": [1, 2, null]},
+    "review_role": {"type": ["string", "null"]},
+    "findings": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "severity", "evidence", "status"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "severity": {"enum": ["CRITICAL", "MAJOR", "MINOR", "NOTE"]},
+          "claim_id": {"type": ["string", "null"]},
+          "evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file"],
+            "properties": {
+              "file": {"type": "string", "minLength": 1},
+              "line": {"type": ["integer", "null"]},
+              "field": {"type": ["string", "null"]},
+              "value": {"type": ["string", "number", "null"]}
+            }
+          },
+          "why": {"type": ["string", "null"]},
+          "action": {"type": ["string", "null"]},
+          "status": {
+            "enum": ["lead", "confirmed", "false_positive", "needs_source", "invalid"]
+          }
+        }
+      }
+    },
+    "summary": {"type": ["string", "null"]},
+    "unknowns": {"type": "array", "items": {"type": "string"}}
+  }
+}

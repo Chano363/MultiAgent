@@ -26,7 +26,7 @@
 4. **辅助件约定**：同名 `.md` = **该文献数据 SSOT**；`*_fulltext.txt` = 字符检索件；`*.csv` = 提取数据（如 `Zhao2022_fig53_velocity_anchors.csv`）。
 5. **不可得文献**：只记入页末「暂无本地文件（待补 / 不可得）」，不为其建占位页。
 
-**当前状态**：本地文件 95 个（**仅 01–05 五个主题子目录**，PDF / txt / md / html / csv；不含 `arxiv_src/` 与 `来自学姐的部分文献/`），已按子目录归类如下（「文件」列均为所在子目录内文件名）。
+**当前状态**：本地文件 117 个（**仅 01–05 五个主题子目录**，PDF / txt / md / html / csv；不含 `arxiv_src/` 与 `来自学姐的部分文献/`），已按子目录归类如下（「文件」列均为所在子目录内文件名）。
 
 ---
 
@@ -72,6 +72,13 @@
 | `Wang2026_MTCHRL_LongDownhillMultiObjective.pdf`、`Wang2026_hierRL_fulltext.txt`、`Wang2026_MTCHRL_LongDownhillMultiObjective.md` | Hierarchical RL for Long-Distance Multi-Objective Optimization of Heavy-Haul Trains via Sequential Task Assignment Across Spatial Segments | Jianhua Wang, Cong Wang, Qingyuan Wang, Yiding Yu, Xiaoyun Feng / 2026 | IET Intelligent Transport Systems, DOI 10.1049/itr2.70254 | ⭐ 分层 RL + 车钩力（单列 2 万吨 1+108×2，340 km 实线；1100 kN 是安全限值非成绩，其仿真产力 ~300 kN 比大秦实测低 5×，跨模型绝对值不可比）；2026-11-17 旧文件名副本已删（同一论文） |
 | `WangJianhua2023_RL操纵优化_长大下坡.pdf`、`_fulltext.txt`、`WangJianhua2023_RL操纵优化_长大下坡.md` | 基于强化学习的重载组合列车长大下坡操纵优化研究 | 王建华, 王春毅, 曾周, 王聪, 王青元, 杨航 / 2023 | 机车电传动 2023(6):139-146, DOI 10.13890/j.issn.1000-128X.2023.06.017 | ⭐ Wang2026 同组前作：Q-learning + 级位增量动作 + 空气制动 on/off 派生 + BP 空气制动力时变预测；**车钩力不进奖励**（平稳性=级位切换幅度罚），拉 −8.93%/压 −16.00%（vs 实车司机，绝对值：实车拉 1276/压 1500，优化后 1162/1260——与本项目 1294/1332 同量级） |
 | `Huang2025_EITO_ExpertSystemDRL.pdf` | 专家系统 + DRL 列车运行 | Huang / 2025（出处待补） | — | Related Work |
+| `Ostrovski2021_PassiveLearning_NeurIPS2021.pdf`、`_fulltext.txt` | The Difficulty of Passive Learning in Deep Reinforcement Learning | Georg Ostrovski, Pablo Samuel Castro, Will Dabney / 2021 | NeurIPS 2021; arXiv:2110.14020, DOI 10.48550/arXiv.2110.14020 | **负结果/离线 RL**：同一数据流下 passive 学习失败；用于“强先验下学习层难有增量”的方法论旁证（背景/写法） |
+| `Henderson2018_DeepRLThatMatters_AAAI2018.pdf`、`_fulltext.txt` | Deep Reinforcement Learning that Matters | Peter Henderson, Riashat Islam, Philip Bachman, Joelle Pineau, Doina Precup, David Meger / 2018 | AAAI 2018, DOI 10.1609/aaai.v32i1.11694 | 可复现性/负发现：5 seeds、bootstrap 95% CI、codebase 差异；负结果论文的口径模板（背景/方法） |
+| `Ilyas2020_CloserLookPolicyGradients_ICLR2020.pdf`、`_fulltext.txt` | A Closer Look at Deep Policy Gradients | Andrew Ilyas, Logan Engstrom, Shibani Santurkar, Dimitris Tsipras, Firdaus Janoos, Larry Rudolph, Aleksander Mądry / 2020 | ICLR 2020; arXiv:1811.02553, DOI 10.48550/arXiv.1811.02553 | 梯度估计/value/surrogate 与理论框架不符（背景/分析口径） |
+| `Henderson2018_WhereDidMyOptimumGo_EWRL2018.pdf`、`_fulltext.txt` | Where Did My Optimum Go?: An Empirical Analysis of Gradient Descent Optimization in Policy Gradient Methods | Peter Henderson, Joshua Romoff, Joelle Pineau / 2018 | EWRL 14 (2018); arXiv:1810.02525, DOI 10.48550/arXiv.1810.02525 | 优化器/学习率/动量的负/分析结果（10 seeds；背景/分析） |
+| `Mei2022_RoleOfBaselines_NeurIPS2022.pdf`、`_fulltext.txt` | The Role of Baselines in Policy Gradient Optimization | Jincheng Mei, Wesley Chung, Valentin Thomas, Bo Dai, Csaba Szepesvári, Dale Schuurmans / 2022 | NeurIPS 2022 | 负结果推翻“方差缩减解释 baseline”；baseline 降更新激进度（背景/理论） |
+| `Gopalan2022_NegativeResultLfD_RSS2022.pdf`、`_fulltext.txt` | Negative Result for Learning from Demonstration: Challenges for End-Users Teaching Robots with Task And Motion Planning Abstractions | Nakul Gopalan, Nina Moorman, Manisha Natarajan, Matthew Gombolay / 2022 | RSS 2022, DOI 10.15607/RSS.2022.XVIII.028 | 人类被试负结果（n=28/24，p<0.05）；负结果可直接进顶会标题（背景/写法） |
+| `Popescu2022_RL_TrainDispatching_OSRD.pdf`、`_fulltext.txt` | Reinforcement learning for train dispatching: A study on the possibility to use reinforcement learning to optimize train ordering and minimize train delays in disrupted situations, inside the rail simulator OSRD | Teodora Popescu / 2022 | KTH 学位论文（Second cycle 30 credits；DiVA；**非同行评审**） | **同领域负/可行性结果**：REINFORCE 未出结果；cross-entropy 收敛到 FIFO，仅对一半扰动仿真最优；RL 未达最优（背景/同领域） |
 
 ## 三、`03_formation/` — 列车编队
 
@@ -88,6 +95,7 @@
 | `1037_Corrected_FINAL_ITSC_2025.pdf` | Virtual Coupling Train Following Control Using High Order Control Barrier Functions | Yike Li, Yin Tong, Alessandro Giua / 2025 | ITSC 2025（IEEE；DOI 待核） | HOCBF 虚拟耦合跟随控制（RBD 安全） |
 | `Ma2025_MADDPG_HeavyHaulGroup.pdf`、`_fulltext.txt` | Virtual Coupling-Enabled Trajectory Optimization for Heavy-Haul Train Group: A Goal-Oriented MADDPG Approach | Xiaolan Ma, Min Zhou, Haifeng Song, Wei Wu, Hairong Dong / 2025 | 2025 IEEE 28th ITSC, pp.4504-4509, DOI 10.1109/ITSC60802.2025.11423646 | **多列车组 + MARL 同赛道对手（C-LIT-05，全文已核）**：3 列 × 1567 m、朔黄神池南—龙宫、v_max 80 km/h；**单质点模型，全文无车钩力**（状态/奖励/约束/指标均无）→ 坐实「多列车组 × MARL，缺车钩力」一格 |
 | `Wang2025_CCDC_DMPC_VC_HeavyHaul.pdf`、`_fulltext.txt` | Distributed Model Predictive Control for Virtually Coupled Heavy-Haul Trains | Chao Wang, Jingyuan Zhan, Liguo Zhang / 2025 | 2025 37th Chinese Control and Decision Conference (CCDC)（IEEE）, pp.4563-4568, DOI 10.1109/CCDC65474.2025.11091006 | **多列 + 车钩力 DMPC（C-LIT-04，全文已核）**：5 列 × 2 万 t（2×HXD2 + 214 C80B、2.7 km、大秦线）；n 质点 + n−1 车钩弹簧-阻尼（d=0）；**车钩力同时进代价项与硬约束 ±2000 kN**；**MPC 基线备选参照**（见 ADR-046 待决项） |
+| `Basile2022_RL_VirtualCoupling_Roadmap.pdf`、`_fulltext.txt` | Roadmap and challenges for reinforcement learning control in railway virtual coupling | Giacomo Basile, Elena Napoletano, Alberto Petrillo, Stefania Santini / 2022 | Discover Artificial Intelligence 2:27, DOI 10.1007/s44163-022-00042-4 | **同领域路线图/挑战**：铁路虚拟编组 RL 的可行性、性能与技术问题；DDPG 定性分析（背景/同领域） |
 
 ## 四、`04_safety_mpc/` — 安全层 / MPC
 
@@ -110,6 +118,7 @@
 | :--- | :--- | :--- | :--- | :--- |
 | `Heineken2023_OptimalControl_EnergyEfficient.pdf` | 最优控制节能（Pontryagin） | Heineken / 2023（出处待补） | — | 节能对照 |
 | `Yang2024_ACSd_EnergyEfficientTrain.pdf` | 蚁群算法节能 | Yang / 2024（出处待补） | — | 节能对照 |
+| `Tadese2026_DataCenterDRLvsMPC_EnergyAI2026_摘要.html` | The price of a degree-hour in data-centre cooling: Auditing deep reinforcement learning against model predictive control | Yared Brhane Tadese, Raman Barnwal, Bibek Dhakal, Manohara Chamana, Olatunji Adeyanju, Stephen Bayne, Argenis Bilbao / 2026 | Energy and AI 26 (2026) 100936, DOI 10.1016/j.egyai.2026.100936（**摘要 HTML；PDF 被反爬未取得**） | **控制/能源负结果**：102 个已发表 DRL 策略 held-out 无一守住热约束；调好 MPC 守住；审计型负结果范文（背景/写法） |
 
 ---
 
@@ -131,7 +140,7 @@
 | Wu2023 虚拟耦合综述 | IEEE TIV 2023 | 综述 |
 | Muniandi 2020 区块链虚拟耦合冲突控制 | IET ITS 14(6):611-619, DOI 10.1049/iet-its.2019.0694 | ADR-061 间距锚（VC 安全间距 = 制动距离内运行）；一手全文已核，无本地 PDF |
 | Wu Qing 2024 重载虚拟编组 time headway | ASME JDSMC 146(4):041008, DOI 10.1115/1.4065401 | ADR-061 间距锚（headway 设计族 + 重载 time headway 更优）；Crossref 题录核实，无本地 PDF |
-| Basile2022 RL 虚拟耦合路线图 | DAI 2022 | 路线图 |
+| Ni2026 铁路 RL 综述（162 篇） | Transportation Research Interdisciplinary Perspectives 39 (2026) 102165, DOI 10.1016/j.trip.2026.102165 | 同领域综述：仿真为主、benchmark 不可比、部署证据不足；PDF 403，摘要已读 |
 | Chen2024 分布式全局复合学习 | IEEE TITS 2024 | 协同控制 |
 | Vaquero2025 虚拟耦合 LMPC | CACIE 2025 | MPC 对照 |
 | Wang2026 改进 MPC 协同控制 | 铁路运输与经济 2026 | MPC 对照 |

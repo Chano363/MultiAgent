@@ -14,8 +14,8 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-BRIEF = ROOT / "docs" / "reports" / "decision_brief_20261121_p11_direction.md"
-TICKET = ROOT / "docs" / "reports" / "adr084_window_open_checklist.md"
+BRIEF = ROOT / "docs" / "reports" / "briefs" / "decision_brief_20261121_p11_direction.md"
+TICKET = ROOT / "docs" / "reports" / "windows" / "adr084_window_open_checklist.md"
 DECISIONS = ROOT / "docs" / "logs" / "decisions" / "DECISIONS.md"
 BASE_CFG = (ROOT / "configs" / "experiments"
             / "formation_ed_ab_3train_1plus108_nincrgatecaprel.yaml")

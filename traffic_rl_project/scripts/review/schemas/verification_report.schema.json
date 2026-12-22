@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Archive verifier report",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "role", "packet_id", "stage", "rows"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "role": {"const": "archive-verifier"},
+    "packet_id": {"type": "string", "minLength": 1},
+    "stage": {"type": "integer", "enum": [1, 2]},
+    "rows": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "value", "verdict", "source"],
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "value": {"type": ["number", "null"]},
+          "expected": {"type": ["number", "null"]},
+          "delta": {"type": ["number", "null"]},
+          "unit": {"type": ["string", "null"]},
+          "verdict": {
+            "enum": ["MATCH", "MISMATCH", "UNTRACEABLE", "AUDIT_ONLY", "COMPUTED"]
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file"],
+            "properties": {
+              "file": {"type": "string", "minLength": 1},
+              "field": {"type": ["string", "null"]},
+              "line": {"type": ["integer", "null"]},
+              "sha256": {"type": ["string", "null"]}
+            }
+          },
+          "note": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "coverage": {"type": ["string", "null"]},
+    "issues": {"type": "array", "items": {"type": "string"}}
+  }
+}

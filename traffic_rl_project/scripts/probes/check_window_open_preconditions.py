@@ -142,7 +142,7 @@ def main() -> int:
         txt = guard_cfg.read_text(encoding="utf-8")
         # 从云端 bootstrap 的透传约定反查：护栏阈值在启动时以环境变量下发，
         # 本地能查到的权威来源是**开窗票据**（阈值写在那里）。
-        ticket = ROOT / "docs/reports/adr085_window12_checklist.md"
+        ticket = ROOT / "docs/reports/windows/adr085_window12_checklist.md"
         has_thresholds = False
         if ticket.exists():
             tt = ticket.read_text(encoding="utf-8")

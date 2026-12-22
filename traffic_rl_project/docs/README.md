@@ -9,8 +9,10 @@
 | -------------------- | ------------------------------------------------------------------------ |
 | **代码知识库（改码前速查）**     | `docs/knowledge/TRAIN_DYNAMICS_KNOWLEDGE_BASE.md` · `knowledge/TRAIN_ENV_SAFETY_KNOWLEDGE_BASE.md` · `knowledge/RL_TRAINING_EVAL_KNOWLEDGE_BASE.md` · `knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md` |
 | 项目总览（两阶段脉络 / 快速开始 / 目录结构） | `../README.md`（仓库根，2026-11-12 起总览移到此处） |
-| 开工前硬约束（AI agent / 自动化执行入口） | `../AGENTS.md`（仓库根：环境 / 五条硬红线 / 开工前必读表 / 真源优先级；职责边界见 `rules/README.md` §六） |
+| 开工前硬约束（AI agent / 自动化执行入口） | `../AGENTS.md`（仓库根：环境 / 六条硬红线 / 开工前必读表 / 真源优先级；职责边界见 `rules/README.md` §六） |
 | 任务清单 / 下一步 / 工程债 | `docs/PROJECT_PIPELINE.md` — **先读 §〇 现行状态**（唯一"现在"，§一之后全是索引） |
+| DeepSeek 交接与日志 | [RESULT：验收与回执](logs/RESULT.md) · [PROCESS：过程](logs/PROCESS.md) · [LOG：命令与证据](logs/LOG.md) · [文档权限](rules/README.md#执行轮文档白名单) |
+| **多 Agent 审查机制 / 架构流水线** | `docs/rules/CROSS_AGENT_REVIEW.md` §十（规则正文）· `docs/logs/progress/MULTIAGENT_PROGRESS_2026-12.md`（执行流水）；入口：`cross-agent-review` skill + `scripts/review/status.py` |
 | 研究定位 / 创新点 / 文献库     | `docs/RESEARCH_POSITIONING.md`                                           |
 | **技术/公式 → 论文 引用索引**  | `docs/REFERENCE_INDEX.md`（写作速查）                                    |
 | **文献讨论成果（证据/口径/机制）** | `docs/papers/LITERATURE_FINDINGS.md`（指标术语对照 · 防追尾机制分级 · ATP 诚实边界 · §七 核心文献结论处不足原文+中译；写 Related Work / 指标表 / GAP 段前读） |
@@ -18,17 +20,19 @@
 | 验证执行日志（V 系列过程记录）     | `docs/logs/verification/`（按月/按 V 拆分）                               |
 | 实验/诊断数据记录（按月拆分）     | `docs/logs/diagnostics/`（`DIAGNOSTICS_YYYY-MM.md`）                      |
 | 阶段二执行流水（按月拆分）       | `docs/logs/progress/`（`PROGRESS_YYYY-MM.md`，2026-10-12 自 `PROJECT_PIPELINE.md` 拆出，append-only） |
+| 多 Agent 架构执行流水（按月拆分） | `docs/logs/progress/MULTIAGENT_PROGRESS_2026-12.md`（append-only） |
 | **新**重大决策记录（ADR）     | `docs/logs/decisions/DECISIONS.md`                                      |
 | 踩坑 / 失败教训            | `docs/logs/learnings/LEARNINGS.md`                                      |
 | 每日工作日志（timeline）     | `docs/logs/README.md`（→ `.codebuddy/memory/`)                            |
-| **目标会议截稿时间**      | `docs/TARGET_CONFERENCE.md`（SSOT：会议 + 截稿时间，2026-10-21 官网核实；旧版检索汇总在 `杂项/项目介绍和问题简述.md` §8，已冻结） |
-| 论文稿                 | 原 `docs/ITSC_PAPER.md/.tex/.pdf` 已删除（2026-10-19 目标会议更换，见 git 历史）；重写时新建 |
+| **目标会议截稿时间**      | `docs/TARGET_CONFERENCE.md`（SSOT：会议 + 截稿时间，2026-10-21 官网核实；旧版检索汇总在 `reports/archive/项目介绍和问题简述.md` §8，已冻结） |
+| 论文稿 / 投稿            | `docs/submission/`（`paper_iccar2027/` 当前 ICCAR 稿 + `CLAIM_EVIDENCE.md` + `check_claims.py`；`paper_20261119/` 旧分节草稿） |
 | 复现性说明                | `docs/REPRODUCIBILITY.md`                                                |
 | **文献库目录清单（文件→元数据）** | `docs/papers/README.md`（新增文献必登记；含主题分类表 + 待补清单 + 子目录结构） |
 | 文献 PDF / 信息卡         | `docs/papers/`（按主题分 5 个子目录：`01_coupler_physics/` 车钩与物理仿真 · `02_rl/` 强化学习 · `03_formation/` 列车编队 · `04_safety_mpc/` 安全层/MPC · `05_energy_other/` 节能/其他；重要文献配同名 `.md` 信息卡 + `_fulltext.txt` 全文检索件，信息卡为该文献数据 SSOT；例 `papers/01_coupler_physics/Zhao2022_AirBrakeRefinedModeling_Optimization.md`） |
 | 规范 / 模板 / checklist  | `docs/rules/`                                                            |
-| 汇报 / 交流材料（杂项）      | `docs/杂项/`（非研究 SSOT 的临时交流文档，如项目介绍 docx 及其提取版 md）                        |
-| 世界模型 / 数字孪生调研（2026-11-07） | `docs/杂项/世界模型与数字孪生_调研与答辩叙事_20261107.md`（事实、判断、2 页答辩草稿、短中期路线）              |
+| 汇报 / 交流材料           | `docs/reports/`（按功能分：`briefs/` 决策简报与导师汇报 · `windows/` 开窗票据与云窗口检查单 · `team/` 队友任务单与交付 · `archive/` 旧调研/项目介绍等非 SSOT 交流文档 · `figures/` 汇报图 · `ppt_talk/` 各次汇报 PPT 与讲稿 · `controller_takeover_20261017/` 历史控制器诊断档案） |
+| 旧汇报 PPT / 讲稿        | `docs/reports/ppt_talk/`（`report_20260902` / `20260930` / `20261002`、`midterm_20261018`、`midterm_20261114`；原生成脚本与 node_modules 已按 owner 确认的无用临时脚本清理） |
+| 世界模型 / 数字孪生调研（2026-11-07） | `docs/reports/archive/世界模型与数字孪生_调研与答辩叙事_20261107.md`（事实、判断、2 页答辩草稿、短中期路线） |
 | 阶段一（无人机编队）存档         | `docs/logs/progress/ARCHIVE_PHASE1_UAV.md`（2026-11-12 自 `PROJECT_PIPELINE.md` 迁出；含收敛数据、遗留问题、早期通用流程。注：`history/` 是阶段二早期代码，不是阶段一成果）      |
 
 ## 文责治理（强规范，写文档前必读）
@@ -62,14 +66,16 @@
 | `knowledge/TRAIN_DYNAMICS_KNOWLEDGE_BASE.md` | 代码知识库：列车动力学仿真引擎             | active |
 | `knowledge/TRAIN_ENV_SAFETY_KNOWLEDGE_BASE.md` | 代码知识库：编队训练环境与安全层           | active |
 | `knowledge/RL_TRAINING_EVAL_KNOWLEDGE_BASE.md` | 代码知识库：RL 训练评估框架            | active |
-| `knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md`  | 代码知识库：MPC 对比基线（**主表 = Tube MPC，现状/正式对照行/作废产物看 §10**；NMPC 部分已降为历史参考）        | active |
+| `knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md`  | 代码知识库：MPC 对比基线（**现行对照 = 自建标准 MPC + Standard MAPPO，不再复现 Tube MPC/NMPC；口径以 `PROJECT_PIPELINE.md` §0.5 与 `DECISIONS.md` ADR-122/133 为准；本文顶部覆盖说明与 §10 旧 NMPC/Tube MPC 仅历史/内部参考**） | active |
 | `PROJECT_PIPELINE.md`             | **仅 §〇 写现状**（覆盖式修订）；§一/§二 只放历史与流水的索引                           | active |
+| `multiagentarch_pipeline.md` | —（已删除，2026-12-19；规则看 `rules/CROSS_AGENT_REVIEW.md` §十，流水看 `logs/progress/MULTIAGENT_PROGRESS_2026-12.md`） | removed |
 | `RESEARCH_POSITIONING.md`         | 定位+文献库                       | active |
 | `REFERENCE_INDEX.md`              | 引用索引（技术/公式→论文，写作速查）          | active |
 | `papers/LITERATURE_FINDINGS.md`   | 文献讨论成果：逐篇证据 + 指标术语对照 + 防追尾机制分级 + ATP 诚实边界 + §七 核心文献结论处的不足（原文/中译/行号）（`RESEARCH_POSITIONING.md` §1.7 的证据层） | active |
 | `VALIDATION_BASELINE.md`          | 验证基准对照（2026-09-01 已拆 V日志/诊断） | active |
 | `logs/decisions/DECISIONS.md`     | 决策记录（ADR，append-only）                                  | active |
 | `logs/progress/PROGRESS_2026-08.md` / `PROGRESS_2026-09.md` / `PROGRESS_2026-10.md` / `PROGRESS_2026-11.md` | 阶段二执行流水（按月拆分，append-only；**一切带日期的计划/执行条目只在此处**，`PROJECT_PIPELINE.md` 只留索引） | active |
+| `logs/progress/MULTIAGENT_PROGRESS_2026-12.md` | 多 Agent 架构执行流水（append-only） | active |
 | `logs/diagnostics/DIAGNOSTICS_2026-08.md` / `DIAGNOSTICS_2026-09.md` / `DIAGNOSTICS_2026-09B.md` / `DIAGNOSTICS_2026-10.md` / `DIAGNOSTICS_2026-11.md` | 实验/诊断数据（按月拆分 + 体积拆分，append-only）       | active |
 | `logs/verification/VERIFICATION_LOGS_V1.md` / `VERIFICATION_LOGS_V2.md` / `VERIFICATION_LOGS_V4.md` / `VERIFICATION_LOGS_V5.md` / `VERIFICATION_LOGS_V6.md` | V 系列验证执行日志（按 V 拆分，append-only） | active |
 | `logs/verification/NEGATIVE_SEARCH_2026-11-08.md` | 车钩力峰值 <1000 kN 的反证检索台账（检索式/通道/召回/边界） | active |
@@ -83,7 +89,7 @@
 | 文档                             | 用途                              |
 | ------------------------------ | ------------------------------- |
 | `rules/README.md`              | 规范总览 + 角色表 + 判断树                |
-| `rules/TEMPLATE_WORKPLAN.md`   | 追加工作计划的模板                       |
+| `rules/TEMPLATE_WORKPLAN.md`   | 现行工作计划模板（写入 §〇 原位更新，含取舍五问简版） |
 | `rules/TEMPLATE_FAILURE.md`    | 记录失败/踩坑模板                       |
 | `rules/TEMPLATE_EXPERIENCE.md` | 沉淀可复用经验模板                       |
 | `rules/CHECKLIST_NEW_DOC.md`   | 新建/修改文档清单                       |
@@ -128,7 +134,7 @@
 | **架构定位**：constrained residual RL（动作语义已由 ADR-065 升级为档位级，ADR-013「RL 只做调制」部分废止） | `DECISIONS.md` ADR-065；`RESEARCH_POSITIONING.md` §1.3 |
 | **智能体分解重构（ADR-009）**：每机车=智能体 / 每列车=智能体 vs 多列                        | `logs/decisions/DECISIONS.md` ADR-009/009.1                                                             |
 | **MPC 对比口径**（ADR-037，废止 ADR-016 Regime A 协议）：不按坡换 MPC 模型；同一仿真器/环境/坡度数据/调参力度，坡度为 MPC 固有输入，**不设逐线重喂/重标定协议** | 仓库根 `AGENTS.md`「规范性问题」；`logs/decisions/DECISIONS.md` ADR-037                                                               |
-| **MPC 基线唯一 = NMPC**（ADR-022，2026-10-01）：旧 `FairMPCController`/简化 MPC **已删除**；术语"多体"=**集中质量(lumped)多体** | 代码 `src/controllers/nmpc_controller.py`；`DECISIONS.md` ADR-022；`RESEARCH_POSITIONING.md` §1.6 |
+| **MPC 对比基线**（现行 = 本项目自建标准 MPC + Standard MAPPO，不再复现 Tube MPC/NMPC；ADR-122/133） | 现行口径看 `PROJECT_PIPELINE.md` §0.5 · `logs/decisions/DECISIONS.md` ADR-122/133；历史沿革/作废清单见 `knowledge/MPC_BASELINE_KNOWLEDGE_BASE.md` 顶部覆盖说明与 `DECISIONS.md` ADR-022/042/096/114/122/133 |
 | **车钩/列车异构性**（E4-H，**已 SUPERSEDED，不承担立论**）：实例异构 ≠ 离散，逐参数抽样 + held-out                  | `RESEARCH_POSITIONING.md` §1.5（车钩异构节）；`--hetero` 代码为可选鲁棒性                                                          |
 | **「MARL 不行」根因与改造方向**（2026-10-01）：奖励口径 / AB 通路 / 安全层权限 / 信用分配                          | `logs/diagnostics/DIAGNOSTICS_2026-10.md`；`logs/decisions/DECISIONS.md` ADR-021                          |
 | **文献四改造落地 + P0 三行 / AB 通道裁定**（2026-10-01）：A 充风门 / D 安全层 AB 禁新增 / C 车钩力超限项 / B per-agent | `logs/diagnostics/DIAGNOSTICS_2026-10.md`（「改造…」「P0…」两节）；`DECISIONS.md` ADR-021「执行闭环」；`REFERENCE_INDEX.md` 落地映射；规格 `.trae/specs/implement-literature-informed-fixes/` |
@@ -143,6 +149,7 @@
 | **踩坑 / 经验**：引擎 gotcha、教训（学无可学/超长时域/止回）                              | `logs/learnings/LEARNINGS.md`（唯一 SSOT；原 `AGENTS.md` Gotchas 已迁入此处与 `VALIDATION_BASELINE.md`）                                                      |
 | **求解器口径 / 开训门槛状态**（2026-11-04）：时间线、同源铁律落地位置、规则层状态、链路证据、阻塞项、待决策 | `logs/SOLVER_AND_GATE_STATUS_2026-11-04.md`；`logs/decisions/DECISIONS.md` ADR-048 / ADR-049 |
 | **阶段状态小结**（2026-11-08，一页版，答辩/汇报用）：已完成、未达成、剩余两条杠杆与证据强度、距开训差什么（事实/推断分列） | `logs/STATUS_2026-11-08.md`；依据见 `DIAGNOSTICS_2026-11.md`「小节-2026-11-08（二）（三）」与 ADR-057 补充（六） |
+| **多 Agent 审查流水线**（v0：权限隔离、packet、机器闸、校准） | `rules/CROSS_AGENT_REVIEW.md` §十；流水 `logs/progress/MULTIAGENT_PROGRESS_2026-12.md` |
 | **工作留痕 / 决策**：新诊断、新 ADR                                             | `logs/diagnostics/`、`logs/decisions/DECISIONS.md`                                                        |
 
 <!-- 该文档整理/压缩于 2026-10-01 -->
