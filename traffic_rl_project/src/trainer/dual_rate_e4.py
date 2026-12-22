@@ -404,6 +404,36 @@ def validate_stage_authorization(root, requested_stage, *,
     if parsed['approved_commit'] != str(info.get('git_commit')).lower():
         raise DualRateContractError(
             'approved commit does not match current actual/metadata Git version')
+    handoff_raw = approval.get('handoff')
+    handoff_info = None
+    if handoff_raw is not None:
+        if requested_stage != 'bc_eval':
+            raise DualRateContractError(
+                'handoff target only authorizes bc_eval; refusing '
+                f'{requested_stage!r}')
+        raw_stages = []
+        for key in ('stop_after', 'stage', 'approved_stage',
+                    'approved_stop_after'):
+            if key in approval and approval.get(key) is not None:
+                raw_stages.append(_normalize_stage_scope(approval[key]))
+        if approval.get('approved_stages') is not None:
+            raw_list = approval['approved_stages']
+            if not isinstance(raw_list, list) or not raw_list:
+                raise DualRateContractError(
+                    'owner_approval.json approved_stages invalid')
+            raw_stages.extend(_normalize_stage_scope(x) for x in raw_list)
+        if (not raw_stages
+                or any(stage != 'bc_eval' for stage in raw_stages)
+                or parsed['approved_stop_after'] != 'bc_eval'):
+            raise DualRateContractError(
+                'handoff target approval must authorize bc_eval only')
+        handoff_info = validate_dual_handoff(
+            root, handoff_raw, approval=approval, parsed_approval=parsed,
+            runtime_info=info, prepared=prepared,
+            target_stage_hours=parsed['wall_cap_hours'])
+    elif (root / 'handoff_verified.json').exists():
+        raise DualRateContractError(
+            'handoff receipt present without handoff approval')
     if _STAGE_ORDER[requested_stage] > _STAGE_ORDER[parsed['approved_stop_after']]:
         raise DualRateContractError(
             f'requested stop_after={requested_stage!r} exceeds approved stage '
@@ -422,6 +452,7 @@ def validate_stage_authorization(root, requested_stage, *,
         'approved_stop_after': parsed['approved_stop_after'],
         'wall_cap_hours': parsed['wall_cap_hours'],
         'requested_stage': requested_stage,
+        'handoff': handoff_info,
     }
 
 
@@ -471,6 +502,20 @@ def validate_anchor_authorization(anchor, auth):
         raise DualRateContractError('launch_anchor deployment root mismatch')
     if list(anchor.get('arms') or []) != list(DUAL_RATE_ARMS):
         raise DualRateContractError('launch_anchor arms mismatch')
+    handoff_info = auth.get('handoff')
+    anchor_handoff = anchor.get('handoff')
+    if handoff_info is None:
+        if anchor_handoff is not None:
+            raise DualRateContractError(
+                'launch_anchor handoff fields present without handoff approval')
+        return True
+    if not isinstance(anchor_handoff, dict):
+        raise DualRateContractError('launch_anchor missing handoff fields')
+    timing = handoff_effective_timing(handoff_info, anchor=anchor)
+    expected = handoff_anchor_payload(handoff_info, timing)
+    if not _handoff_anchor_equal(anchor_handoff, expected):
+        raise DualRateContractError(
+            'launch_anchor handoff fields differ from approved source/timing')
     return True
 
 
@@ -652,6 +697,948 @@ def validate_pair_marker(root, group=None, *, require=True):
             'bc_pair_verified.json does not match recomputed full BC group; '
             'refusing success marker/continuation')
     return old
+
+
+HANDOFF_RECEIPT_SCHEMA = 'dual_rate_bc_handoff_receipt_v1'
+HANDOFF_WAIT_POLICIES = ('counted', 'excluded_authorized_review')
+_HANDOFF_APPROVAL_FIELDS = frozenset({
+    'source_tag', 'source_commit', 'source_inputs_sha256',
+    'target_inputs_sha256', 'source_stop_sha256', 'source_anchor_sha256',
+    'source_stop_epoch', 'artifact_digests', 'cumulative_total_hours',
+    'inter_stage_wait_policy',
+})
+_HANDOFF_RECEIPT_FIELDS = frozenset({
+    'schema', 'target_tag', 'source_tag', 'source_commit',
+    'source_inputs_sha256', 'target_inputs_sha256',
+    'source_stop_sha256', 'source_anchor_sha256', 'artifact_digests',
+    'bc_group', 'created_at',
+})
+_HANDOFF_MACHINE_KEYS = ('hostname', 'machine', 'platform',
+                         'executable', 'python')
+
+
+def canonical_json_sha256(payload):
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                     separators=(',', ':')).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
+
+
+def handoff_artifact_names(arm):
+    if arm not in DUAL_RATE_ARMS:
+        raise ValueError(f'unknown dual-rate arm: {arm}')
+    base = FAST_REQUIRED_ARTIFACTS if arm == 'F' else SLOW_REQUIRED_ARTIFACTS
+    return tuple(sorted(set(base) | {
+        'bc_warmstart.pt', 'bc_warmstart_judge.json'}))
+
+
+def _require_hash_hex(value, label):
+    if not isinstance(value, str) or re.fullmatch(
+            r'[0-9a-fA-F]{64}', value.strip()) is None:
+        raise DualRateContractError(f'{label} must be a 64-hex sha256')
+    return value.strip().lower()
+
+
+def _require_finite_number(value, label, *, positive=False,
+                           allow_zero=True):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise DualRateContractError(f'{label} must be a finite number')
+    number = float(value)
+    if not math.isfinite(number):
+        raise DualRateContractError(f'{label} must be a finite number')
+    if positive and number <= 0:
+        raise DualRateContractError(f'{label} must be positive')
+    if not allow_zero and number == 0:
+        raise DualRateContractError(f'{label} must be non-zero')
+    return number
+
+
+def _iso_utc_epoch(value, label):
+    if not isinstance(value, str) or not value.strip():
+        raise DualRateContractError(f'{label} missing/invalid ISO timestamp')
+    try:
+        from datetime import datetime as _dt
+        parsed = _dt.fromisoformat(value.strip())
+    except Exception as exc:
+        raise DualRateContractError(f'{label} invalid ISO timestamp') from exc
+    if parsed.tzinfo is None:
+        raise DualRateContractError(f'{label} timezone missing')
+    epoch = parsed.timestamp()
+    if not math.isfinite(epoch) or epoch <= 0:
+        raise DualRateContractError(f'{label} epoch invalid')
+    return float(epoch)
+
+
+_ELAPSED_KEYS = {
+    'tag', 'anchor_created_epoch', 'now_epoch', 'elapsed_s', 'cap_s',
+    'exceeded', 'source',
+}
+_ELAPSED_SOURCE = 'computed from immutable launch_anchor.json (never reset)'
+
+
+def _anchor_effective_cap(anchor):
+    if not isinstance(anchor, dict):
+        raise DualRateContractError('launch_anchor must be a JSON object')
+    cap = _require_finite_number(
+        anchor.get('wall_cap_s', 12 * 3600.0), 'launch_anchor wall_cap_s',
+        positive=True)
+    if anchor.get('handoff') is not None:
+        handoff = anchor.get('handoff')
+        if not isinstance(handoff, dict):
+            raise DualRateContractError('launch_anchor handoff field invalid')
+        eff = _require_finite_number(
+            handoff.get('effective_wall_cap_s'),
+            'launch_anchor handoff effective wall cap', positive=True)
+        if eff > cap + 1e-6:
+            raise DualRateContractError(
+                'launch_anchor handoff effective cap exceeds stage cap')
+        cap = eff
+    return float(cap)
+
+
+def _read_elapsed_cumulative(root, *, anchor_created_epoch, cap_s, tag=None,
+                             require=False):
+    root = Path(root)
+    path = root / 'elapsed_cumulative.json'
+    if not path.exists() and not path.is_symlink():
+        if require:
+            raise DualRateContractError(
+                'missing elapsed_cumulative.json timing evidence')
+        return None
+    if path.is_symlink() or not path.is_file():
+        raise DualRateContractError(
+            'elapsed_cumulative.json must be a regular file (no symlink)')
+    try:
+        data = _read_json(path)
+    except Exception as exc:
+        raise DualRateContractError(
+            'invalid elapsed_cumulative.json') from exc
+    if not isinstance(data, dict) or set(data.keys()) != _ELAPSED_KEYS:
+        raise DualRateContractError(
+            'elapsed_cumulative.json fields incomplete/extra')
+    if tag is not None and data.get('tag') != tag:
+        raise DualRateContractError('elapsed_cumulative.json tag mismatch')
+    anchor_ep = _require_finite_number(
+        anchor_created_epoch, 'elapsed anchor_created_epoch', positive=True)
+    saved_anchor = _require_finite_number(
+        data.get('anchor_created_epoch'),
+        'elapsed_cumulative anchor_created_epoch', positive=True)
+    if not math.isclose(saved_anchor, anchor_ep, rel_tol=0, abs_tol=1e-3):
+        raise DualRateContractError(
+            'elapsed_cumulative.json anchor_created_epoch differs from anchor')
+    now_ep = _require_finite_number(
+        data.get('now_epoch'), 'elapsed_cumulative now_epoch', positive=True)
+    elapsed_s = _require_finite_number(
+        data.get('elapsed_s'), 'elapsed_cumulative elapsed_s')
+    if elapsed_s < 0:
+        raise DualRateContractError(
+            'elapsed_cumulative.json elapsed_s must be non-negative')
+    saved_cap = _require_finite_number(
+        data.get('cap_s'), 'elapsed_cumulative cap_s', positive=True)
+    expected_cap = _require_finite_number(cap_s, 'expected wall cap',
+                                          positive=True)
+    if not math.isclose(saved_cap, expected_cap, rel_tol=0, abs_tol=1e-3):
+        raise DualRateContractError(
+            'elapsed_cumulative.json cap_s differs from effective cap')
+    if now_ep + 1e-3 < anchor_ep:
+        raise DualRateContractError(
+            'elapsed_cumulative.json now_epoch precedes launch anchor')
+    expected_elapsed = max(0.0, now_ep - anchor_ep)
+    if not math.isclose(elapsed_s, expected_elapsed, rel_tol=0, abs_tol=1e-3):
+        raise DualRateContractError(
+            'elapsed_cumulative.json elapsed_s/now_epoch inconsistent')
+    exceeded = data.get('exceeded')
+    if not isinstance(exceeded, bool):
+        raise DualRateContractError(
+            'elapsed_cumulative.json exceeded must be boolean')
+    if exceeded != (elapsed_s >= saved_cap):
+        raise DualRateContractError(
+            'elapsed_cumulative.json exceeded/cap inconsistent')
+    if data.get('source') != _ELAPSED_SOURCE:
+        raise DualRateContractError(
+            'elapsed_cumulative.json source provenance invalid')
+    return data
+
+
+def validate_elapsed_continuity(root, anchor, now):
+    """Read-only monotonic timing check against persisted elapsed evidence.
+
+    A clock later than launch_anchor.created_epoch is not enough: recorded
+    cumulative elapsed must never move backwards or reopen an exceeded cap.
+    """
+    root = Path(root)
+    created = _require_finite_number(
+        anchor.get('created_epoch'), 'launch_anchor created_epoch',
+        positive=True)
+    now_f = _require_finite_number(now, 'clock value', positive=True)
+    if now_f + 1e-6 < created:
+        raise DualRateContractError(
+            'clock is earlier than launch_anchor created_epoch; '
+            'refusing time rollback')
+    cap = _anchor_effective_cap(anchor)
+    prior = _read_elapsed_cumulative(
+        root, anchor_created_epoch=created, cap_s=cap, tag=root.name,
+        require=False)
+    if prior is None:
+        return None
+    if prior['exceeded'] or float(prior['elapsed_s']) >= cap:
+        raise DualRateContractError(
+            'elapsed_cumulative.json already records reached/exceeded wall cap; '
+            'refusing continuation')
+    tol = 1e-3
+    current_elapsed = max(0.0, now_f - created)
+    if (now_f + tol < float(prior['now_epoch'])
+            or current_elapsed + tol < float(prior['elapsed_s'])):
+        raise DualRateContractError(
+            'cumulative elapsed rollback rejected: recorded '
+            f'{float(prior["elapsed_s"]):.3f}s > current '
+            f'{current_elapsed:.3f}s')
+    return prior
+
+
+def validate_bc_arm_marker(root, arm):
+    """Validate one existing fit arm marker and all its file hashes."""
+    root = Path(root)
+    if arm not in DUAL_RATE_ARMS:
+        raise DualRateContractError(f'unknown dual-rate arm: {arm!r}')
+    marker_name = f'arm_bc_verified.{arm}.json'
+    marker = root / marker_name
+    if not marker.is_file() or marker.is_symlink():
+        raise DualRateContractError(f'missing BC arm marker: {marker_name}')
+    try:
+        data = _read_json(marker)
+    except Exception as exc:
+        raise DualRateContractError(
+            f'invalid BC arm marker: {marker_name}') from exc
+    if (not isinstance(data, dict)
+            or set(data.keys()) != {'arm', 'stage', 'at', 'files'}):
+        raise DualRateContractError(
+            f'BC arm marker fields incomplete/extra: {marker_name}')
+    if data.get('arm') != arm or data.get('stage') != 'fit':
+        raise DualRateContractError(
+            f'BC arm marker arm/stage mismatch: {marker_name}')
+    files = data.get('files')
+    expected = set(handoff_artifact_names(arm))
+    if not isinstance(files, dict) or set(files.keys()) != expected:
+        raise DualRateContractError(
+            f'BC arm marker files incomplete/extra: {marker_name}')
+    if not isinstance(data.get('at'), str) or not data['at'].strip():
+        raise DualRateContractError(f'BC arm marker time missing: {marker_name}')
+    for name, digest in files.items():
+        path = root / arm / name
+        if not path.is_file() or path.is_symlink():
+            raise DualRateContractError(
+                f'BC arm marker file missing: {marker_name}:{name}')
+        if _sha256_file(path) != str(digest).lower():
+            raise DualRateContractError(
+                f'BC arm marker file hash mismatch: {marker_name}:{name}')
+    return data
+
+
+def _handoff_machine_fingerprint(root, label):
+    path = Path(root) / 'fingerprint.json'
+    if not path.is_file() or path.is_symlink():
+        raise DualRateContractError(
+            f'handoff {label} fingerprint.json missing (real preflight required)')
+    try:
+        data = _read_json(path)
+    except Exception as exc:
+        raise DualRateContractError(
+            f'handoff {label} fingerprint.json invalid') from exc
+    if not isinstance(data, dict):
+        raise DualRateContractError(
+            f'handoff {label} fingerprint.json must be a JSON object')
+    identity = {}
+    for key in _HANDOFF_MACHINE_KEYS:
+        val = data.get(key)
+        if not isinstance(val, str) or not val.strip():
+            raise DualRateContractError(
+                f'handoff {label} fingerprint missing {key}')
+        identity[key] = val
+    # Compare every collected environment field except per-run metadata;
+    # the two preflights must describe the same machine and deployment runtime.
+    comparable = {k: v for k, v in data.items()
+                  if k not in ('collected_at', 'label')}
+    return comparable, identity
+
+
+def validate_handoff_config_pair(source_root, target_root):
+    """Validate both roots' frozen configs, tag-derived diffs, machine/env."""
+    import yaml
+    from src.trainer.config_schema import parse_experiment_yaml
+    from src.trainer.reward_pilot import validate_config
+    source = Path(source_root)
+    target = Path(target_root)
+    for raw, label in ((source, 'source'), (target, 'target')):
+        if raw.is_symlink():
+            raise DualRateContractError(
+                f'handoff {label} root must not be a symlink alias')
+        if not raw.is_dir():
+            raise DualRateContractError(
+                f'handoff {label} root missing: {raw}')
+    source_abs = source.resolve()
+    target_abs = target.resolve()
+    if (source_abs == target_abs or source_abs in target_abs.parents
+            or target_abs in source_abs.parents):
+        raise DualRateContractError(
+            'handoff source/target roots must be distinct and non-nested')
+    if is_synthetic_acceptance_dir(source) != is_synthetic_acceptance_dir(target):
+        raise DualRateContractError(
+            'handoff source/target synthetic acceptance markers disagree')
+    preps = {}
+    for raw, label in ((source, 'source'), (target, 'target')):
+        ppath = raw / 'prepared.json'
+        if not ppath.is_file() or ppath.is_symlink():
+            raise DualRateContractError(
+                f'handoff {label} prepared.json missing')
+        try:
+            prepared = _read_json(ppath)
+        except Exception as exc:
+            raise DualRateContractError(
+                f'handoff {label} prepared.json invalid') from exc
+        if not isinstance(prepared, dict) or prepared.get('tag') != raw.name:
+            raise DualRateContractError(
+                f'handoff {label} prepared.json tag mismatch')
+        preps[label] = prepared
+    if not _strict_json_equal(preps['source'].get('runtime_version'),
+                              preps['target'].get('runtime_version')):
+        raise DualRateContractError(
+            'handoff source/target prepared runtime_version mismatch')
+    source_fp, source_identity = _handoff_machine_fingerprint(source, 'source')
+    target_fp, target_identity = _handoff_machine_fingerprint(target, 'target')
+    if not _strict_json_equal(source_fp, target_fp):
+        mismatch = sorted(
+            key for key in set(source_fp) | set(target_fp)
+            if key not in source_fp or key not in target_fp
+            or source_fp.get(key) != target_fp.get(key))
+        raise DualRateContractError(
+            'handoff source/target machine/environment fingerprint mismatch: '
+            + ', '.join(mismatch[:8]))
+    raw_docs = {}
+    for raw, label in ((source, 'source'), (target, 'target')):
+        for arm in DUAL_RATE_ARMS:
+            arm_dir = raw / arm
+            if arm_dir.is_symlink() or not arm_dir.is_dir():
+                raise DualRateContractError(
+                    f'handoff {label} {arm} arm directory missing/alias')
+            cfg_path = arm_dir / 'experiment.yaml'
+            if cfg_path.is_symlink() or not cfg_path.is_file():
+                raise DualRateContractError(
+                    f'handoff {label} {arm} experiment.yaml missing/alias')
+            try:
+                cfg = parse_experiment_yaml(cfg_path)
+                validate_dual_config_contract(cfg)
+                validate_config(cfg)
+                raw_doc = yaml.safe_load(cfg_path.read_text(encoding='utf-8'))
+            except Exception as exc:
+                raise DualRateContractError(
+                    f'handoff {label} {arm} frozen config invalid: {exc}') from exc
+            expected = {
+                'checkpoint_dir': arm_dir.resolve(),
+                'results_dir': (arm_dir / 'results').resolve(),
+                'figures_dir': (arm_dir / 'figures').resolve(),
+            }
+            for key, want in expected.items():
+                val = getattr(cfg, key, None)
+                if val is None or _abs_project_path(val) != want:
+                    raise DualRateContractError(
+                        f'handoff {label} {arm} directory alias/mismatch: {key}')
+            if not isinstance(raw_doc, dict):
+                raise DualRateContractError(
+                    f'handoff {label} {arm} YAML must be an object')
+            if raw_doc.get('name') != f'{raw.name}_{arm}':
+                raise DualRateContractError(
+                    f'handoff {label} {arm} tag-derived name mismatch')
+            raw_docs[(label, arm)] = raw_doc
+    for arm in DUAL_RATE_ARMS:
+        left = dict(raw_docs[('source', arm)])
+        right = dict(raw_docs[('target', arm)])
+        left.pop('name', None)
+        right.pop('name', None)
+        left.pop('dirs', None)
+        right.pop('dirs', None)
+        if not _strict_json_equal(left, right):
+            raise DualRateContractError(
+                f'handoff configs differ beyond tag-derived name/dirs: {arm}')
+    return {
+        'source_root': source_abs, 'target_root': target_abs,
+        'machine_identity': source_identity,
+        'config_arms_compared': list(DUAL_RATE_ARMS),
+    }
+
+
+def _validate_handoff_source_traces(source_root):
+    source = Path(source_root)
+    if _coordinator_lock_held(source):
+        raise DualRateContractError(
+            'handoff source coordinator lock is active; source not stopped')
+    forbidden_files = (
+        'STOP', 'FAILED', 'FINISHED', 'INTERRUPTED', 'dispatch.json',
+        'update_stage_gate.json', 'summary.json', 'verification.json',
+        'paired_summary.json', 'draft_judgment.json', 'handoff_verified.json',
+    )
+    for name in forbidden_files:
+        if (source / name).exists():
+            raise DualRateContractError(
+                f'handoff source has terminal/active trace: {name}')
+    stops = sorted(p.name for p in source.glob('STOPPED_AFTER_*'))
+    if stops != ['STOPPED_AFTER_fit']:
+        raise DualRateContractError(
+            f'handoff source must stop only after fit, got stops={stops}')
+    for marker in ('started', 'launched'):
+        if not (source / marker).is_file():
+            raise DualRateContractError(
+                f'handoff source missing launch receipt marker: {marker}')
+    if list(source.glob('dispatch_claim.*')):
+        raise DualRateContractError(
+            'handoff source has residual dispatch claim files')
+    for pattern in ('eval_verified.*', 'bc_evaluated.*',
+                    'arm_update_verified.*', 'arm_collect_done.*'):
+        if list(source.glob(pattern)):
+            raise DualRateContractError(
+                f'handoff source has later-stage marker: {pattern}')
+    for arm in DUAL_RATE_ARMS:
+        arm_dir = source / arm
+        if (arm_dir / 'eval').exists():
+            raise DualRateContractError(
+                f'handoff source {arm} has evaluation traces')
+        if list(arm_dir.glob('mappo_fleet_*.pt')):
+            raise DualRateContractError(
+                f'handoff source {arm} has update checkpoints')
+        results = arm_dir / 'results'
+        if results.is_symlink():
+            raise DualRateContractError(
+                f'handoff source {arm} results directory is an alias')
+        if results.is_dir():
+            traces = sorted(
+                p.relative_to(results).as_posix()
+                for p in results.rglob('*') if p.is_file()
+                and (p.name.startswith(('train_history_', 'train_reward_terms_',
+                                         'long_eval_'))
+                     or p.name == 'formation_initial_states.jsonl'))
+            if traces:
+                raise DualRateContractError(
+                    f'handoff source {arm} has update history traces: '
+                    f'{traces[:6]}')
+
+
+def validate_dual_handoff(root, handoff, *, approval, parsed_approval,
+                          runtime_info=None, prepared=None,
+                          target_stage_hours=None):
+    """Read-only validation of target handoff approval and fit-stop source."""
+    root = Path(root)
+    if not isinstance(handoff, dict):
+        raise DualRateContractError('owner_approval.json handoff must be object')
+    if set(handoff.keys()) != _HANDOFF_APPROVAL_FIELDS:
+        missing = sorted(_HANDOFF_APPROVAL_FIELDS - set(handoff.keys()))
+        extra = sorted(set(handoff.keys()) - _HANDOFF_APPROVAL_FIELDS)
+        raise DualRateContractError(
+            f'owner_approval.json handoff fields missing/extra: '
+            f'missing={missing} extra={extra}')
+    source_tag = handoff.get('source_tag')
+    if (not isinstance(source_tag, str)
+            or re.fullmatch(DUAL_RATE_TAG_RE, source_tag) is None):
+        raise DualRateContractError('handoff source_tag invalid')
+    if source_tag == root.name:
+        raise DualRateContractError(
+            'handoff source_tag must differ from target tag')
+    source_root = root.parent / source_tag
+    if source_root.is_symlink() or not source_root.is_dir():
+        raise DualRateContractError('handoff source root missing/alias')
+    info = runtime_info if runtime_info is not None else collect_runtime_version()
+    problem = runtime_version_problem(info)
+    if problem:
+        raise DualRateContractError(
+            f'handoff target runtime version check failed: {problem}')
+    source_commit_raw = handoff.get('source_commit')
+    if (not isinstance(source_commit_raw, str)
+            or re.fullmatch(r'[0-9a-fA-F]{40}', source_commit_raw.strip())
+            is None):
+        raise DualRateContractError('handoff source_commit invalid commit')
+    source_commit = source_commit_raw.strip().lower()
+    approved_commit = parsed_approval['approved_commit']
+    if source_commit != approved_commit:
+        raise DualRateContractError(
+            'handoff source_commit differs from approved target commit')
+    if source_commit != str(info.get('git_commit')).lower():
+        raise DualRateContractError(
+            'handoff source_commit differs from actual deployment commit')
+    cfg_info = validate_handoff_config_pair(source_root, root)
+    try:
+        source_auth = validate_stage_authorization(source_root, 'fit')
+    except DualRateTimeoutError:
+        raise
+    except Exception as exc:
+        raise DualRateContractError(
+            f'handoff source authorization rejected: {exc}') from exc
+    source_approval_raw = _read_json(source_root / 'owner_approval.json')
+    if isinstance(source_approval_raw, dict) and 'handoff' in source_approval_raw:
+        raise DualRateContractError('handoff source must be an original fit stop')
+    if source_auth['approval']['approved_stop_after'] != 'fit':
+        raise DualRateContractError(
+            'handoff source approval must authorize fit only')
+    _validate_handoff_source_traces(source_root)
+    gate_path = source_root / 'gate.ok'
+    if gate_path.is_symlink() or not gate_path.is_file():
+        raise DualRateContractError(
+            'handoff source gate.ok missing (real preflight required)')
+    anchor_path = source_root / 'launch_anchor.json'
+    if not anchor_path.is_file() or anchor_path.is_symlink():
+        raise DualRateContractError('handoff source launch_anchor.json missing')
+    try:
+        source_anchor = _read_json(anchor_path)
+    except Exception as exc:
+        raise DualRateContractError(
+            'handoff source launch_anchor.json invalid') from exc
+    validate_anchor_authorization(source_anchor, source_auth)
+    if source_anchor.get('approved_stop_after') != 'fit':
+        raise DualRateContractError(
+            'handoff source launch_anchor must stop after fit only')
+    stop_path = source_root / 'stage_stop.json'
+    if not stop_path.is_file() or stop_path.is_symlink():
+        raise DualRateContractError('handoff source stage_stop.json missing')
+    try:
+        stop_data = _read_json(stop_path)
+    except Exception as exc:
+        raise DualRateContractError(
+            'handoff source stage_stop.json invalid') from exc
+    if (not isinstance(stop_data, dict) or stop_data.get('tag') != source_tag
+            or stop_data.get('stage') != 'fit'):
+        raise DualRateContractError(
+            'handoff source stage_stop must be a fit stop for source tag')
+    stop_epoch = _iso_utc_epoch(
+        stop_data.get('stopped_at'), 'handoff source stage_stop.stopped_at')
+    anchor_epoch = _require_finite_number(
+        source_anchor.get('created_epoch'), 'source anchor created_epoch',
+        positive=True)
+    if stop_epoch < anchor_epoch - 1e-6:
+        raise DualRateContractError(
+            'handoff source stop time precedes launch anchor; rollback rejected')
+    source_elapsed_s = max(0.0, stop_epoch - anchor_epoch)
+    source_cap_s = _require_finite_number(
+        source_auth['wall_cap_hours'],
+        'source approved wall_cap_hours', positive=True) * 3600.0
+    if source_elapsed_s >= source_cap_s:
+        raise DualRateTimeoutError(
+            'handoff source fit stop reached/exceeded source cumulative cap')
+    source_elapsed_doc = _read_elapsed_cumulative(
+        source_root, anchor_created_epoch=anchor_epoch, cap_s=source_cap_s,
+        tag=source_tag, require=True)
+    if (source_elapsed_doc['exceeded']
+            or float(source_elapsed_doc['elapsed_s']) >= source_cap_s):
+        raise DualRateTimeoutError(
+            'handoff source last cumulative timing reached/exceeded cap')
+    if stop_epoch + 1e-3 < float(source_elapsed_doc['now_epoch']):
+        raise DualRateContractError(
+            'handoff source stop time precedes last cumulative timing check; '
+            'refusing rebound/conflicting stop')
+    try:
+        source_group = verify_dual_rate_bc_group(source_root)
+        validate_pair_marker(source_root, source_group, require=True)
+        for arm in DUAL_RATE_ARMS:
+            validate_bc_arm_marker(source_root, arm)
+    except Exception as exc:
+        if isinstance(exc, DualRateContractError):
+            raise
+        raise DualRateContractError(
+            f'handoff source BC verification failed: {exc}') from exc
+    if _sha256_file(anchor_path) != _require_hash_hex(
+            handoff.get('source_anchor_sha256'),
+            'handoff source_anchor_sha256'):
+        raise DualRateContractError('handoff source_anchor_sha256 mismatch')
+    if _sha256_file(stop_path) != _require_hash_hex(
+            handoff.get('source_stop_sha256'),
+            'handoff source_stop_sha256'):
+        raise DualRateContractError('handoff source_stop_sha256 mismatch')
+    bound_stop_epoch = _require_finite_number(
+        handoff.get('source_stop_epoch'), 'handoff source_stop_epoch',
+        positive=True)
+    if not math.isclose(bound_stop_epoch, stop_epoch, rel_tol=0,
+                        abs_tol=1e-3):
+        raise DualRateContractError(
+            'handoff source_stop_epoch differs from source stop marker')
+    inputs = {}
+    for raw, label in ((source_root, 'source'), (root, 'target')):
+        ipath = raw / 'inputs.json'
+        if not ipath.is_file() or ipath.is_symlink():
+            raise DualRateContractError(
+                f'handoff {label} inputs.json missing')
+        try:
+            stored = _read_json(ipath)
+        except Exception as exc:
+            raise DualRateContractError(
+                f'handoff {label} inputs.json invalid') from exc
+        if not isinstance(stored, dict):
+            raise DualRateContractError(
+                f'handoff {label} inputs.json must be an object')
+        try:
+            current = collected_input_hashes(raw)
+        except Exception as exc:
+            raise DualRateContractError(
+                f'handoff {label} frozen inputs unavailable: {exc}') from exc
+        if stored != current:
+            raise DualRateContractError(
+                f'handoff {label} frozen inputs changed since prepare')
+        digest = _require_hash_hex(
+            handoff.get(f'{label}_inputs_sha256'),
+            f'handoff {label}_inputs_sha256')
+        if canonical_json_sha256(stored) != digest:
+            raise DualRateContractError(
+                f'handoff {label} inputs digest differs from approval')
+        inputs[label] = digest
+    art = handoff.get('artifact_digests')
+    if not isinstance(art, dict) or set(art.keys()) != set(DUAL_RATE_ARMS):
+        raise DualRateContractError(
+            'handoff artifact_digests must have exactly F/R arms')
+    actual_art = {}
+    for arm in DUAL_RATE_ARMS:
+        entries = art.get(arm)
+        names = handoff_artifact_names(arm)
+        if not isinstance(entries, dict) or set(entries.keys()) != set(names):
+            raise DualRateContractError(
+                f'handoff artifact_digests.{arm} names incomplete/extra')
+        actual = {}
+        for name in names:
+            want = _require_hash_hex(
+                entries[name], f'handoff artifact_digests.{arm}.{name}')
+            path = source_root / arm / name
+            if not path.is_file() or path.is_symlink():
+                raise DualRateContractError(
+                    f'handoff source artifact missing/alias: {arm}/{name}')
+            got = _sha256_file(path)
+            if got != want:
+                raise DualRateContractError(
+                    f'handoff source artifact digest mismatch: {arm}/{name}')
+            actual[name] = got
+        actual_art[arm] = actual
+    cumulative_hours = _require_finite_number(
+        handoff.get('cumulative_total_hours'),
+        'handoff cumulative_total_hours', positive=True)
+    policy = handoff.get('inter_stage_wait_policy')
+    if policy not in HANDOFF_WAIT_POLICIES:
+        raise DualRateContractError(
+            'handoff inter_stage_wait_policy must be one of '
+            f'{list(HANDOFF_WAIT_POLICIES)}')
+    stage_hours = _require_finite_number(
+        target_stage_hours, 'target approved wall_cap_hours', positive=True)
+    total_s = cumulative_hours * 3600.0
+    if total_s - source_elapsed_s <= 0:
+        raise DualRateTimeoutError(
+            'handoff cumulative budget exhausted by source elapsed time')
+    return {
+        'source_tag': source_tag,
+        'source_root': str(source_root.resolve()),
+        'source_commit': source_commit,
+        'source_inputs_sha256': inputs['source'],
+        'target_inputs_sha256': inputs['target'],
+        'source_stop_sha256': _sha256_file(stop_path),
+        'source_anchor_sha256': _sha256_file(anchor_path),
+        'source_stop_epoch': stop_epoch,
+        'source_anchor_created_epoch': anchor_epoch,
+        'source_elapsed_s': source_elapsed_s,
+        'source_stage_cap_s': source_cap_s,
+        'target_stage_cap_s': stage_hours * 3600.0,
+        'cumulative_total_s': total_s,
+        'inter_stage_wait_policy': policy,
+        'artifact_digests': actual_art,
+        'source_bc_group': source_group,
+        'machine_identity': cfg_info['machine_identity'],
+        'target_root': str(root.resolve()),
+    }
+
+
+def handoff_effective_timing(info, *, anchor=None, now=None):
+    """Compute effective target cap from stage cap and cumulative remainder."""
+    if not isinstance(info, dict) or 'cumulative_total_s' not in info:
+        raise DualRateContractError('handoff timing info missing')
+    source_stop = _require_finite_number(
+        info.get('source_stop_epoch'), 'handoff source_stop_epoch',
+        positive=True)
+    source_elapsed = _require_finite_number(
+        info.get('source_elapsed_s'), 'handoff source_elapsed_s')
+    total_s = _require_finite_number(
+        info.get('cumulative_total_s'), 'handoff cumulative_total_s',
+        positive=True)
+    stage_s = _require_finite_number(
+        info.get('target_stage_cap_s'), 'handoff target_stage_cap_s',
+        positive=True)
+    policy = info.get('inter_stage_wait_policy')
+    if policy not in HANDOFF_WAIT_POLICIES:
+        raise DualRateContractError('handoff inter_stage_wait_policy invalid')
+    if anchor is not None:
+        if not isinstance(anchor, dict):
+            raise DualRateContractError('handoff anchor must be an object')
+        reference = _require_finite_number(
+            anchor.get('created_epoch'), 'target anchor created_epoch',
+            positive=True)
+    else:
+        reference = _require_finite_number(
+            now, 'handoff target clock', positive=True)
+    gap = reference - source_stop
+    if gap < -1e-6:
+        raise DualRateContractError(
+            'handoff target clock precedes source fit stop; rollback rejected')
+    gap = max(0.0, gap)
+    wait_charge = gap if policy == 'counted' else 0.0
+    consumed = source_elapsed + wait_charge
+    remaining = total_s - consumed
+    if remaining <= 0:
+        raise DualRateTimeoutError(
+            'handoff cumulative budget exhausted by source elapsed/wait')
+    effective = min(stage_s, remaining)
+    if effective <= 0:
+        raise DualRateTimeoutError('handoff effective target budget exhausted')
+    return {
+        'source_elapsed_s': float(source_elapsed),
+        'inter_stage_wait_s': float(gap),
+        'inter_stage_wait_charged_s': float(wait_charge),
+        'inter_stage_wait_policy': policy,
+        'cumulative_total_s': float(total_s),
+        'target_stage_cap_s': float(stage_s),
+        'remaining_total_s': float(remaining),
+        'effective_wall_cap_s': float(effective),
+        'limited_by': 'stage' if stage_s <= remaining else 'cumulative',
+    }
+
+
+def handoff_anchor_payload(info, timing):
+    return {
+        'source_tag': info['source_tag'],
+        'source_commit': info['source_commit'],
+        'source_anchor_sha256': info['source_anchor_sha256'],
+        'source_stop_sha256': info['source_stop_sha256'],
+        'source_stop_epoch': float(info['source_stop_epoch']),
+        'source_anchor_created_epoch': float(
+            info['source_anchor_created_epoch']),
+        'source_elapsed_s': float(info['source_elapsed_s']),
+        'inter_stage_wait_s': float(timing['inter_stage_wait_s']),
+        'inter_stage_wait_policy': timing['inter_stage_wait_policy'],
+        'cumulative_total_s': float(timing['cumulative_total_s']),
+        'target_stage_cap_s': float(timing['target_stage_cap_s']),
+        'effective_wall_cap_s': float(timing['effective_wall_cap_s']),
+        'limited_by': timing['limited_by'],
+        'artifact_digests_sha256': canonical_json_sha256(
+            info['artifact_digests']),
+    }
+
+
+def _handoff_anchor_equal(actual, expected):
+    if not isinstance(actual, dict) or set(actual.keys()) != set(expected):
+        return False
+    for key, want in expected.items():
+        got = actual.get(key)
+        if isinstance(want, str):
+            if not isinstance(got, str) or got != want:
+                return False
+        else:
+            if (isinstance(got, bool) or not isinstance(got, (int, float))
+                    or not math.isclose(float(got), float(want),
+                                        rel_tol=0, abs_tol=1e-3)):
+                return False
+    return True
+
+
+def validate_handoff_source_unchanged(info):
+    """Recheck source artifact/anchor/stop identity before/after copying."""
+    source = Path(info['source_root'])
+    if not source.is_dir():
+        raise DualRateContractError('handoff source root disappeared')
+    if _coordinator_lock_held(source):
+        raise DualRateContractError('handoff source became actively locked')
+    for arm in DUAL_RATE_ARMS:
+        expected = info['artifact_digests'][arm]
+        for name, digest in expected.items():
+            path = source / arm / name
+            if not path.is_file() or path.is_symlink():
+                raise DualRateContractError(
+                    f'handoff source artifact missing during copy: {arm}/{name}')
+            if _sha256_file(path) != digest:
+                raise DualRateContractError(
+                    f'handoff source artifact changed during copy: {arm}/{name}')
+    for rel, field in (('launch_anchor.json', 'source_anchor_sha256'),
+                       ('stage_stop.json', 'source_stop_sha256')):
+        path = source / rel
+        if not path.is_file() or _sha256_file(path) != info[field]:
+            raise DualRateContractError(
+                f'handoff source {rel} changed during copy')
+    try:
+        group = verify_dual_rate_bc_group(source)
+        validate_pair_marker(source, group, require=True)
+        for arm in DUAL_RATE_ARMS:
+            validate_bc_arm_marker(source, arm)
+    except Exception as exc:
+        raise DualRateContractError(
+            f'handoff source verification changed during copy: {exc}') from exc
+    if not _strict_json_equal(group, info['source_bc_group']):
+        raise DualRateContractError(
+            'handoff source BC group changed during copy')
+    return True
+
+
+def validate_handoff_fresh_target(root, info):
+    """Fresh handoff target may contain only prepared preflight files."""
+    root = Path(root)
+    allowed_root = {
+        'prepared.json', 'inputs.json', 'gate.ok', 'fingerprint.json',
+        'synthetic_acceptance.json', 'owner_approval.json', 'criteria.json',
+        'run.lock',
+    }
+    unexpected = []
+    for path in sorted(root.rglob('*')):
+        rel = path.relative_to(root).as_posix()
+        if path.is_symlink():
+            unexpected.append(rel + ' (symlink)')
+            continue
+        if path.is_dir():
+            if rel not in ('F', 'R'):
+                unexpected.append(rel + '/')
+            continue
+        if rel in allowed_root:
+            continue
+        parts = rel.split('/')
+        if len(parts) == 2 and parts[0] in DUAL_RATE_ARMS \
+                and parts[1] == 'experiment.yaml':
+            continue
+        unexpected.append(rel)
+    if unexpected:
+        raise DualRateContractError(
+            'handoff target pre-import state is not clean: '
+            + ', '.join(unexpected[:8]))
+    return True
+
+
+def build_handoff_receipt(root, info, group, *, created_at):
+    return {
+        'schema': HANDOFF_RECEIPT_SCHEMA,
+        'target_tag': Path(root).name,
+        'source_tag': info['source_tag'],
+        'source_commit': info['source_commit'],
+        'source_inputs_sha256': info['source_inputs_sha256'],
+        'target_inputs_sha256': info['target_inputs_sha256'],
+        'source_stop_sha256': info['source_stop_sha256'],
+        'source_anchor_sha256': info['source_anchor_sha256'],
+        'artifact_digests': info['artifact_digests'],
+        'bc_group': group,
+        'created_at': str(created_at),
+    }
+
+
+def validate_handoff_receipt(root, info, *, require=True):
+    """Validate target-owned handoff receipt, markers and copied artifacts."""
+    root = Path(root)
+    path = root / 'handoff_verified.json'
+    if not path.is_file():
+        if require:
+            raise DualRateContractError(
+                'missing handoff_verified.json before BC evaluation/resume')
+        return None
+    if path.is_symlink():
+        raise DualRateContractError('handoff_verified.json must not be symlink')
+    try:
+        data = _read_json(path)
+    except Exception as exc:
+        raise DualRateContractError(
+            'invalid handoff_verified.json') from exc
+    if not isinstance(data, dict) or set(data.keys()) != _HANDOFF_RECEIPT_FIELDS:
+        raise DualRateContractError(
+            'handoff_verified.json fields incomplete/extra')
+    if data.get('schema') != HANDOFF_RECEIPT_SCHEMA:
+        raise DualRateContractError('handoff_verified.json schema mismatch')
+    if data.get('target_tag') != root.name:
+        raise DualRateContractError('handoff_verified.json target tag mismatch')
+    for key in ('source_tag', 'source_commit', 'source_inputs_sha256',
+                'target_inputs_sha256', 'source_stop_sha256',
+                'source_anchor_sha256'):
+        if data.get(key) != info.get(key):
+            raise DualRateContractError(
+                f'handoff_verified.json {key} differs from approval/source')
+    if not _strict_json_equal(data.get('artifact_digests'),
+                              info['artifact_digests']):
+        raise DualRateContractError(
+            'handoff_verified.json artifact digests differ from approval')
+    if not _strict_json_equal(data.get('bc_group'), info['source_bc_group']):
+        raise DualRateContractError(
+            'handoff_verified.json BC group differs from source group')
+    if not isinstance(data.get('created_at'), str) \
+            or not data['created_at'].strip():
+        raise DualRateContractError('handoff_verified.json time missing')
+    anchor_path = root / 'launch_anchor.json'
+    if anchor_path.is_symlink() or not anchor_path.is_file():
+        raise DualRateContractError(
+            'handoff target launch_anchor.json missing/alias')
+    try:
+        target_anchor = _read_json(anchor_path)
+    except Exception as exc:
+        raise DualRateContractError(
+            'handoff target launch_anchor.json invalid') from exc
+    if (not isinstance(target_anchor, dict)
+            or target_anchor.get('tag') != root.name):
+        raise DualRateContractError(
+            'handoff target launch_anchor.json tag mismatch')
+    try:
+        timing = handoff_effective_timing(info, anchor=target_anchor)
+    except Exception as exc:
+        raise DualRateContractError(
+            f'handoff target timing invalid: {exc}') from exc
+    if not _handoff_anchor_equal(
+            target_anchor.get('handoff'),
+            handoff_anchor_payload(info, timing)):
+        raise DualRateContractError(
+            'handoff target launch_anchor.json fields differ from '
+            'source/approval timing')
+    created_epoch = _require_finite_number(
+        target_anchor.get('created_epoch'),
+        'handoff target anchor created_epoch', positive=True)
+    target_cap = float(timing['effective_wall_cap_s'])
+    elapsed_doc = _read_elapsed_cumulative(
+        root, anchor_created_epoch=created_epoch, cap_s=target_cap,
+        tag=root.name, require=True)
+    if elapsed_doc['exceeded']:
+        raise DualRateContractError(
+            'handoff target elapsed_cumulative.json records exceeded wall cap')
+    source_root = info.get('source_root')
+    for arm in DUAL_RATE_ARMS:
+        for name, digest in info['artifact_digests'][arm].items():
+            path_i = root / arm / name
+            if not path_i.is_file() or path_i.is_symlink():
+                raise DualRateContractError(
+                    f'handoff target artifact missing: {arm}/{name}')
+            if _sha256_file(path_i) != digest:
+                raise DualRateContractError(
+                    f'handoff target artifact hash mismatch: {arm}/{name}')
+            try:
+                st = path_i.stat()
+            except OSError as exc:
+                raise DualRateContractError(
+                    f'handoff target artifact stat failed: {arm}/{name}') \
+                    from exc
+            if st.st_nlink != 1:
+                raise DualRateContractError(
+                    'handoff target artifact must be an independent copy '
+                    f'(hardlink rejected): {arm}/{name}')
+            if source_root:
+                source_art = Path(source_root) / arm / name
+                try:
+                    same = os.path.samefile(path_i, source_art)
+                except OSError:
+                    same = False
+                if same:
+                    raise DualRateContractError(
+                        'handoff target artifact is hardlinked to source '
+                        f'(independent copy required): {arm}/{name}')
+    try:
+        group = verify_dual_rate_bc_group(root)
+        validate_pair_marker(root, group, require=True)
+        if not _strict_json_equal(group, data['bc_group']):
+            raise DualRateContractError(
+                'handoff target recomputed group differs from receipt')
+        for arm in DUAL_RATE_ARMS:
+            validate_bc_arm_marker(root, arm)
+    except DualRateContractError:
+        raise
+    except Exception as exc:
+        raise DualRateContractError(
+            f'handoff target BC verification failed: {exc}') from exc
+    return data
 
 
 def dual_arm_artifact_state(root, arm):
@@ -1064,6 +2051,9 @@ def validate_launch_credentials(root, auth, *, clock=None,
         raise DualRateContractError('invalid launch_anchor.json') from exc
     validate_anchor_authorization(anchor, auth)
     anchor_checked, elapsed, cap, now = _anchor_and_elapsed(root, clock)
+    # Every direct entry must preserve the monotonic persisted elapsed
+    # watermark, including entries using the default wall clock.
+    validate_elapsed_continuity(root, anchor_checked, now)
     if elapsed >= cap:
         raise DualRateTimeoutError(
             'cumulative wall time cap exceeded; refusing direct execution')
@@ -1152,6 +2142,8 @@ def validate_dual_evaluation_authorization(cfg=None, *, experiment=None,
     auth = validate_stage_authorization(root_abs, requested_stage)
     validate_launch_credentials(root_abs, auth, clock=clock,
                                 allow_stage_stop=True)
+    if auth.get('handoff') is not None:
+        validate_handoff_receipt(root_abs, auth['handoff'])
     arm_abs = _abs_project_path(root_abs / arm)
     ck_name = None
     if checkpoint is not None:
@@ -1295,6 +2287,55 @@ def _atomic_write_text(path, text):
     os.replace(tmp, path)
 
 
+def validate_stage_stop_state(root, *, approved_stage=None):
+    """Validate a persisted stage stop pair as one coherent, unique stop.
+
+    Missing half, multiple markers, malformed metadata or marker/stage
+    mismatch are conflicts; callers reject them before deleting any marker.
+    """
+    root = Path(root)
+    stop_path = root / 'stage_stop.json'
+    markers = sorted(root.glob('STOPPED_AFTER_*'))
+    has_stop = stop_path.exists() or stop_path.is_symlink()
+    if not has_stop and not markers:
+        return None
+    if stop_path.is_symlink() or not stop_path.is_file():
+        raise DualRateContractError(
+            'incomplete/conflicting stage stop state: stage_stop.json missing '
+            'or not a regular file')
+    if len(markers) != 1:
+        raise DualRateContractError(
+            'incomplete/conflicting stage stop markers: '
+            f'{[p.name for p in markers]}')
+    marker = markers[0]
+    if marker.is_symlink() or not marker.is_file():
+        raise DualRateContractError(
+            'conflicting stage stop marker is not a regular file')
+    try:
+        data = _read_json(stop_path)
+    except Exception as exc:
+        raise DualRateContractError('invalid stage_stop.json') from exc
+    if not isinstance(data, dict):
+        raise DualRateContractError('stage_stop.json must be a JSON object')
+    if data.get('tag') != root.name:
+        raise DualRateContractError('stage_stop.json tag mismatch')
+    stage = data.get('stage')
+    if stage not in ('collect', 'fit', 'bc_eval'):
+        raise DualRateContractError(
+            f'conflicting/invalid stage_stop stage: {stage!r}')
+    if marker.name != f'STOPPED_AFTER_{stage}':
+        raise DualRateContractError(
+            f'conflicting stage stop markers: stage_stop={stage!r} '
+            f'marker={marker.name!r}')
+    _iso_utc_epoch(data.get('stopped_at'), 'stage_stop.stopped_at')
+    if approved_stage is not None:
+        if (approved_stage not in _STAGE_ORDER
+                or _STAGE_ORDER[stage] > _STAGE_ORDER[approved_stage]):
+            raise DualRateContractError(
+                'stage stop exceeds approved approval stage')
+    return data
+
+
 def _anchor_and_elapsed(root, clock=None):
     root = Path(root)
     anchor_path = root / 'launch_anchor.json'
@@ -1341,13 +2382,37 @@ def _anchor_and_elapsed(root, clock=None):
             raise DualRateContractError(
                 'clock is earlier than launch_anchor created_epoch; refusing time rollback')
         elapsed = 0.0
-    return anchor, elapsed, float(cap_raw), now
+    cap = float(cap_raw)
+    if 'handoff' in anchor:
+        handoff = anchor.get('handoff')
+        if not isinstance(handoff, dict):
+            raise DualRateContractError('launch_anchor handoff field invalid')
+        eff = handoff.get('effective_wall_cap_s')
+        if (isinstance(eff, bool) or not isinstance(eff, (int, float))
+                or not math.isfinite(float(eff)) or float(eff) <= 0):
+            raise DualRateContractError(
+                'launch_anchor handoff effective cap invalid')
+        if float(eff) > float(cap_raw) + 1e-6:
+            raise DualRateContractError(
+                'launch_anchor handoff effective cap exceeds stage cap')
+        cap = float(eff)
+    return anchor, elapsed, cap, now
 
 
 def check_cumulative_timeout(root, clock=None):
-    """Compute elapsed strictly from immutable launch_anchor; write STOP on cap."""
+    """Compute elapsed strictly from immutable launch_anchor; write STOP on cap.
+
+    Existing cumulative timing is a monotonic watermark: validate it with the
+    shared continuity check before overwriting so a clock that is still after
+    the anchor but earlier than the last recorded reading is rejected without
+    lowering the stored value.  A first legal ledger write (no prior file) is
+    created normally; an actual cap breach writes the exceeded receipt + STOP.
+    """
     root = Path(root)
     anchor, elapsed, cap, now = _anchor_and_elapsed(root, clock)
+    # Validate structure/cap/rollback before any overwrite.  This raises
+    # read-only on rollback, so the original elapsed_cumulative.json stays.
+    validate_elapsed_continuity(root, anchor, now)
     exceeded = bool(elapsed >= cap)
     payload = {
         'tag': root.name,
@@ -1411,9 +2476,11 @@ def supervise_process(cmd, *, root, stdout=None, stderr=None, env=None,
     root = Path(root)
     if (root / 'STOP').is_file():
         raise DualRateStopError(f'{label}: STOP present; refusing dispatch')
-    # Reject missing/corrupt/rolled-back timing evidence before spawning.  An
+    # Reject missing/corrupt/rolled-back timing evidence before spawning,
+    # including a rollback after the anchor relative to persisted elapsed.  An
     # expired anchor is still breached in-loop so a launched child is reclaimed.
-    _anchor_and_elapsed(root, clock)
+    anchor_now, _, _, now = _anchor_and_elapsed(root, clock)
+    validate_elapsed_continuity(root, anchor_now, now)
     proc = subprocess.Popen(
         cmd, env=env, stdout=stdout, stderr=stderr, cwd=cwd,
         start_new_session=True)
@@ -1431,7 +2498,8 @@ def supervise_process(cmd, *, root, stdout=None, stderr=None, env=None,
                     f'{label}: STOP received during child; terminated process '
                     f'group rc={rc}')
             try:
-                _, elapsed, cap, _ = _anchor_and_elapsed(root, clock)
+                anchor_now, elapsed, cap, now = _anchor_and_elapsed(root, clock)
+                validate_elapsed_continuity(root, anchor_now, now)
             except Exception as exc:
                 rc = _terminate_process_group(proc)
                 pre_terminated = True

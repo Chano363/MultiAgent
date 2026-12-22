@@ -20,6 +20,7 @@ Key invariants:
 """
 import argparse
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -98,6 +99,8 @@ def _validate_resume_state(root, stop_after, resume):
     if not resume:
         bad = [f'{arm}:{states[arm]["state"]}' for arm in DUAL_RATE_ARMS
                if states[arm]['state'] != 'clean']
+        if (root / 'handoff_verified.json').exists():
+            bad.append('root:handoff_verified.json')
         if bad or pair_exists or stops or (root / 'stage_stop.json').exists():
             raise RuntimeError(
                 'existing arm/stop/pair artifacts present; refusing fresh launch '
@@ -152,6 +155,7 @@ def _load_anchor_and_check_rollback(root, auth, clock=None):
         raise e4.DualRateContractError(
             'clock is earlier than immutable launch_anchor created_epoch; '
             'refusing fabricated delay/rollback')
+    e4.validate_elapsed_continuity(root, anchor, now)
     return anchor, now
 
 
@@ -396,6 +400,10 @@ def _ensure_launch_anchor(root, clock, auth=None, cap_hours=None):
             'approved_stop_after': auth['approved_stop_after'],
             'deployment_root': auth['runtime_version']['deployment_root'],
         })
+        if auth.get('handoff') is not None:
+            timing = e4.handoff_effective_timing(auth['handoff'], now=now)
+            anchor['handoff'] = e4.handoff_anchor_payload(
+                auth['handoff'], timing)
     _create_json_exclusive(path, anchor)
     return anchor
 
@@ -736,6 +744,78 @@ def _finalize_fit_boundary(root, clock):
     return group
 
 
+def _copy_handoff_file(src, dst, expected_sha):
+    src = Path(src)
+    dst = Path(dst)
+    if src.is_symlink() or not src.is_file():
+        raise RuntimeError(f'handoff source file missing/alias: {src}')
+    if dst.is_symlink() or dst.exists():
+        raise RuntimeError(f'handoff target file already exists: {dst}')
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    source_bytes = src.read_bytes()
+    if hashlib.sha256(source_bytes).hexdigest() != expected_sha:
+        raise RuntimeError(f'handoff source file digest mismatch: {src}')
+    tmp = dst.with_name(f'.{dst.name}.{os.getpid()}.handoff.tmp')
+    if tmp.exists() or tmp.is_symlink():
+        raise RuntimeError(f'handoff temp file exists: {tmp}')
+    with tmp.open('xb') as handle:
+        handle.write(source_bytes)
+        handle.flush()
+        os.fsync(handle.fileno())
+    if _sha256_file(tmp) != expected_sha:
+        raise RuntimeError(f'handoff copied temp digest mismatch: {tmp}')
+    os.replace(tmp, dst)
+    if dst.is_symlink() or _sha256_file(dst) != expected_sha:
+        raise RuntimeError(f'handoff copied target digest mismatch: {dst}')
+    return dst
+
+
+def _ensure_handoff_ready(root, handoff, clock):
+    """Copy 14 verified artifacts byte-for-byte, verify, publish target markers."""
+    root = Path(root)
+    if (root / 'handoff_verified.json').is_file():
+        e4.validate_handoff_receipt(root, handoff)
+        return True
+    source_root = Path(handoff['source_root'])
+    for arm in DUAL_RATE_ARMS:
+        for name in e4.handoff_artifact_names(arm):
+            guard_dispatch(root, clock)
+            _copy_handoff_file(
+                source_root / arm / name, root / arm / name,
+                handoff['artifact_digests'][arm][name])
+    for arm in DUAL_RATE_ARMS:
+        for name in e4.handoff_artifact_names(arm):
+            path = root / arm / name
+            if not path.is_file() or path.is_symlink():
+                raise RuntimeError(
+                    f'handoff target artifact missing: {arm}/{name}')
+            if _sha256_file(path) != handoff['artifact_digests'][arm][name]:
+                raise RuntimeError(
+                    f'handoff target artifact hash mismatch: {arm}/{name}')
+    guard_dispatch(root, clock)
+    e4.validate_handoff_source_unchanged(handoff)
+    try:
+        group = verify_dual_rate_bc_group(root)
+    except Exception as exc:
+        raise RuntimeError(
+            f'handoff target BC verification failed: {exc}') from exc
+    if not e4._strict_json_equal(group, handoff['source_bc_group']):
+        raise RuntimeError('handoff target BC group differs from source')
+    now_iso = _now_iso(clock())
+    for arm in DUAL_RATE_ARMS:
+        payload = {
+            'arm': arm, 'stage': 'fit', 'at': now_iso,
+            'files': _fingerprint_files(root / arm, _arm_artifact_names(arm)),
+        }
+        _atomic_json(root / f'arm_bc_verified.{arm}.json', payload)
+    _atomic_json(root / 'bc_pair_verified.json', group)
+    receipt = e4.build_handoff_receipt(
+        root, handoff, group, created_at=now_iso)
+    _atomic_json(root / 'handoff_verified.json', receipt)
+    e4.validate_handoff_receipt(root, handoff)
+    return True
+
+
 def _training_progress(arm_dir):
     arm_dir = Path(arm_dir)
     latest = int(latest_completed_ep(arm_dir))
@@ -899,6 +979,7 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
     if not (root / 'gate.ok').is_file() or not (root / 'inputs.json').is_file():
         raise RuntimeError('missing gate.ok or inputs.json; run prepare first')
     auth = e4.validate_stage_authorization(root, stop_after)
+    handoff = auth.get('handoff')
     if wall_cap_hours is not None:
         try:
             override = float(wall_cap_hours)
@@ -915,6 +996,10 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
                     'never touches existing outputs')
         if (root / 'FINISHED').exists() or (root / 'FAILED').exists():
             raise RuntimeError('tag already terminal; refusing fresh launch')
+        if handoff is not None:
+            e4.validate_handoff_fresh_target(root, handoff)
+            now = float(clock() if clock is not None else time.time())
+            e4.handoff_effective_timing(handoff, now=now)
         _validate_resume_state(root, stop_after, resume=False)
     else:
         if not (root / 'started').is_file() or not (
@@ -926,10 +1011,16 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
             raise RuntimeError('already FINISHED; refusing resume')
         if (root / 'FAILED').exists():
             raise RuntimeError('refusing resume after FAILED')
+        e4.validate_stage_stop_state(
+            root, approved_stage=auth['approved_stop_after'])
         anchor, now = _load_anchor_and_check_rollback(root, auth, clock)
         _validate_resume_state(root, stop_after, resume=True)
-        if clock is not None:
-            e4.check_cumulative_timeout(root, clock)
+        if handoff is not None:
+            e4.validate_handoff_receipt(root, handoff)
+        _checked_anchor, elapsed, cap, _checked_now = e4._anchor_and_elapsed(
+            root, lambda: now)
+        if elapsed >= cap:
+            e4.check_cumulative_timeout(root, lambda: now)
     return auth
 
 
@@ -989,23 +1080,33 @@ def execute(root, *, resume=False, stop_after=None, worker=None, clock=None,
             _write_heartbeat(root, 'init', clock, {'resume': bool(resume)})
 
             # ---- Stage 1: independent serial collection/fitting ----
-            if stop_after == 'collect':
+            auth_handoff = auth.get('handoff')
+            if auth_handoff is not None:
+                if stop_after != 'bc_eval':
+                    raise e4.DualRateContractError(
+                        'handoff target only supports bc_eval stop')
+                guard_dispatch(root, clock)
+                _write_heartbeat(root, 'handoff', clock)
+                _ensure_handoff_ready(root, auth_handoff, clock)
+                guard_dispatch(root, clock)
+            else:
+                if stop_after == 'collect':
+                    for arm in DUAL_RATE_ARMS:
+                        guard_dispatch(root, clock)
+                        _write_heartbeat(root, f'collect:{arm}', clock)
+                        _ensure_collect_done(root, arm, worker, clock)
+                        guard_dispatch(root, clock)
+                    return _stop_after_marker(root, 'collect', clock,
+                                              ['F', 'R collection artifacts retained'])
                 for arm in DUAL_RATE_ARMS:
                     guard_dispatch(root, clock)
-                    _write_heartbeat(root, f'collect:{arm}', clock)
-                    _ensure_collect_done(root, arm, worker, clock)
+                    _write_heartbeat(root, f'fit:{arm}', clock)
+                    _ensure_bc_fit(root, arm, worker, clock)
                     guard_dispatch(root, clock)
-                return _stop_after_marker(root, 'collect', clock,
-                                          ['F', 'R collection artifacts retained'])
-            for arm in DUAL_RATE_ARMS:
-                guard_dispatch(root, clock)
-                _write_heartbeat(root, f'fit:{arm}', clock)
-                _ensure_bc_fit(root, arm, worker, clock)
-                guard_dispatch(root, clock)
-            _finalize_fit_boundary(root, clock)
-            if stop_after == 'fit':
-                return _stop_after_marker(root, 'fit', clock,
-                                          ['F', 'R frozen BC retained; no BC eval/PPO'])
+                _finalize_fit_boundary(root, clock)
+                if stop_after == 'fit':
+                    return _stop_after_marker(root, 'fit', clock,
+                                              ['F', 'R frozen BC retained; no BC eval/PPO'])
 
             # ---- Dual-side consistency before BC evaluation ----
             guard_dispatch(root, clock)

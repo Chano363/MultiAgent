@@ -3,10 +3,14 @@ import copy
 import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,6 +48,46 @@ from scripts.probes.paired_reward_collector import Recorder, decision_sums
 V_MIN, V_MAX = 11.111, 20.833333333333332
 FIXTURE_COMMIT = 'a' * 40
 TEST_T0 = time.time() - 60.0
+
+
+class _ControlledTime:
+    def __init__(self, clock):
+        self._clock = clock
+
+    def time(self):
+        return float(self._clock())
+
+    def __getattr__(self, key):
+        return getattr(time, key)
+
+
+@contextmanager
+def _unified_clock(clock):
+    """Use one simulated wall clock in coordinator, evaluator and supervisor."""
+    proxy = _ControlledTime(clock)
+    old_e4_time = e4.time
+    old_dp_time = dp.time
+    e4.time = proxy
+    dp.time = proxy
+    try:
+        yield
+    finally:
+        e4.time = old_e4_time
+        dp.time = old_dp_time
+
+
+@pytest.fixture(autouse=True)
+def _unify_execute_clock(monkeypatch):
+    original = dp.execute
+
+    def execute_with_unified_clock(*args, **kwargs):
+        clock = kwargs.get('clock')
+        if clock is None:
+            return original(*args, **kwargs)
+        with _unified_clock(clock):
+            return original(*args, **kwargs)
+
+    monkeypatch.setattr(dp, 'execute', execute_with_unified_clock)
 
 
 def _sha(path):
@@ -1623,10 +1667,10 @@ def test_e4_update_resume_strict_and_missing_eval_repair_only(
         worker_calls.append(args)
         raise AssertionError('worker must not be dispatched for finished ep20')
 
-    with _coordinator_lock(root):
+    eval_clock = lambda: t0 + 100.0
+    with _coordinator_lock(root), _unified_clock(eval_clock):
         dp._ensure_update_arm(
-            root, 'F', no_worker, lambda: t0 + 100.0,
-            reward_pilot.evaluate_checkpoint)
+            root, 'F', no_worker, eval_clock, reward_pilot.evaluate_checkpoint)
     assert worker_calls == []
     assert _sha(root / 'F' / 'eval' / 'bc.json') == bc_before
     for ep in (5, 10, 15, 20):
@@ -1638,10 +1682,10 @@ def test_e4_update_resume_strict_and_missing_eval_repair_only(
         for name in ('bc', 'fixed_ep05', 'fixed_ep10', 'fixed_ep15',
                      'fixed_ep20')}
     # Second call is an idempotent verified reuse (no worker, same files).
-    with _coordinator_lock(root):
+    eval_clock2 = lambda: t0 + 200.0
+    with _coordinator_lock(root), _unified_clock(eval_clock2):
         dp._ensure_update_arm(
-            root, 'F', no_worker, lambda: t0 + 200.0,
-            reward_pilot.evaluate_checkpoint)
+            root, 'F', no_worker, eval_clock2, reward_pilot.evaluate_checkpoint)
     for name, digest in fixed_hashes.items():
         assert _sha(root / 'F' / 'eval' / f'{name}.json') == digest
     # Fixed-point evidence also uses the shared verifier and rejects tamper.
@@ -1730,12 +1774,21 @@ def test_e4_wrappers_resume_mode_and_exit_code_propagation():
     root = Path(__file__).resolve().parents[1]
     ps1 = (root / 'scripts/local/dual_rate_pair.ps1').read_text(encoding='ascii')
     vbs = (root / 'scripts/local/dual_rate_pair.vbs').read_text(encoding='ascii')
-    # Explicit stop-after is threaded from PS1 into VBS and Python.
-    assert "dual_rate_pair.vbs`\" $Tag resume $StopAfter" in ps1
-    assert "dual_rate_pair.vbs`\" $Tag run $StopAfter" in ps1
-    assert "ValidateSet('collect','fit','bc_eval','full')" in ps1
+    # Outer hidden launcher returns immediately; inner wrapper keeps sync VBS and
+    # records a per-attempt receipt keyed by tag/mode/stop/attempt.
+    assert 'hidden_task.vbs' in ps1
+    assert '//B //Nologo `"$hidden`" powershell.exe $launchArg' in ps1
+    assert '-Mode launch -InnerMode $ActionMode -StopAfter $StopStage -AttemptId $Attempt' in ps1
+    assert 'New-LaunchAction \'resume\' $StopAfter $resumeAttempt' in ps1
+    assert 'New-LaunchAction \'run\' $StopAfter $runAttempt' in ps1
+    assert 'dual_rate_launch_receipt_v1' in ps1
+    assert 'Join-Path $PSScriptRoot \'dual_rate_pair.vbs\'' in ps1
+    assert '$psi.Arguments = "//B //Nologo `"$vbs`" $Tag $InnerMode $StopAfter"' in ps1
+    assert 'ValidateSet(\'collect\',\'fit\',\'bc_eval\',\'full\')' in ps1
     assert 'Set-ScheduledTask -TaskName $task -Action $resumeAction' in ps1
     assert 'Set-ScheduledTask -TaskName $task -Action $runAction' in ps1
+    assert 'LaunchApproved' in ps1 and 'Owner window approval required' in ps1
+    assert 'STOP present; refusing start/resume/register' in ps1
     assert 'rc = sh.Run(' in vbs
     assert 'WScript.Arguments.Count <> 3' in vbs
     assert 'dual_rate_pair.py ' in vbs
@@ -2688,8 +2741,10 @@ def test_e4_wrapper_relative_deployment_and_explicit_stop_contract():
     assert "(Join-Path $PSScriptRoot '..\\..')" in ps1
     assert 'WScript.ScriptFullName' in vbs
     assert "ValidateSet('collect','fit','bc_eval','full')" in ps1
-    assert 'vbs`" $Tag run $StopAfter' in ps1
-    assert 'vbs`" $Tag resume $StopAfter' in ps1
+    assert 'New-LaunchAction \'run\' $StopAfter $runAttempt' in ps1
+    assert 'New-LaunchAction \'resume\' $StopAfter $resumeAttempt' in ps1
+    assert '-Mode launch -InnerMode $ActionMode -StopAfter $StopStage -AttemptId $Attempt' in ps1
+    assert 'hidden_task.vbs' in ps1
     assert 'Register-ScheduledTask' in ps1
     assert 'rev-parse --verify HEAD' in ps1
     assert '.git_commit' in ps1 and 'wall_cap_hours' in ps1
@@ -3486,3 +3541,2541 @@ def test_e4_finished_update_resume_repairs_fixed_evals_via_dispatch(
         for name in e4.DUAL_RATE_EVAL_POINTS:
             assert (root / arm / 'eval' / f'{name}.json').is_file()
             e4.verify_dual_rate_eval(root, arm, name, require_marker=True)
+
+
+# ---------------------------------------------------------------------------
+# Cross-label BC handoff (fit-stop source -> fresh bc_eval target)
+# ---------------------------------------------------------------------------
+def _write_handoff_fingerprint(root, **overrides):
+    doc = {
+        'hostname': 'fixture-host', 'machine': 'x86_64',
+        'platform': 'Linux-fixture', 'executable': sys.executable,
+        'python': sys.version.split()[0],
+        'collected_at': '2026-12-21T00:00:00+08:00',
+    }
+    doc.update(overrides)
+    (Path(root) / 'fingerprint.json').write_text(
+        json.dumps(doc), encoding='utf-8')
+
+
+def _make_fit_stopped_source(tmp_path, tag, *, elapsed_s=0.0,
+                             wall_cap_hours=4.0, t0=None):
+    root = _prepare(tmp_path, tag, approve='fit',
+                    approval_kwargs={'criteria': False,
+                                     'wall_cap_hours': float(wall_cap_hours)})
+    _write_handoff_fingerprint(root)
+    start_t0 = TEST_T0 if t0 is None else float(t0)
+    now = [start_t0]
+
+    def clock():
+        return now[0]
+
+    def worker(root_path, arm, stage, log_path):
+        assert stage == 'fit'
+        _write_synthetic_arm(root_path, arm)
+        if arm == 'R' and elapsed_s:
+            now[0] = start_t0 + float(elapsed_s)
+
+    dp.execute(root, stop_after='fit', worker=worker, clock=clock)
+    return root
+
+
+def _handoff_approval_doc(source, target, *, policy='counted',
+                          cumulative_total_hours=4.0,
+                          target_wall_cap_hours=2.0,
+                          source_stop_epoch=None,
+                          artifact_digests=None,
+                          source_inputs_sha256=None,
+                          target_inputs_sha256=None,
+                          source_commit=FIXTURE_COMMIT,
+                          handoff_updates=None, approval_updates=None):
+    source = Path(source)
+    target = Path(target)
+    stop_data = json.loads((source / 'stage_stop.json').read_text(
+        encoding='utf-8'))
+    stop_epoch = e4._iso_utc_epoch(stop_data['stopped_at'],
+                                   'fixture source stop')
+    if source_stop_epoch is not None:
+        stop_epoch = float(source_stop_epoch)
+    digests = artifact_digests
+    if digests is None:
+        digests = {
+            arm: {name: _sha(source / arm / name)
+                  for name in e4.handoff_artifact_names(arm)}
+            for arm in DUAL_RATE_ARMS
+        }
+    if source_inputs_sha256 is None:
+        source_inputs_sha256 = e4.canonical_json_sha256(json.loads(
+            (source / 'inputs.json').read_text(encoding='utf-8')))
+    if target_inputs_sha256 is None:
+        target_inputs_sha256 = e4.canonical_json_sha256(json.loads(
+            (target / 'inputs.json').read_text(encoding='utf-8')))
+    handoff = {
+        'source_tag': source.name,
+        'source_commit': source_commit,
+        'source_inputs_sha256': source_inputs_sha256,
+        'target_inputs_sha256': target_inputs_sha256,
+        'source_stop_sha256': _sha(source / 'stage_stop.json'),
+        'source_anchor_sha256': _sha(source / 'launch_anchor.json'),
+        'source_stop_epoch': stop_epoch,
+        'artifact_digests': digests,
+        'cumulative_total_hours': float(cumulative_total_hours),
+        'inter_stage_wait_policy': policy,
+    }
+    if handoff_updates:
+        handoff.update(handoff_updates)
+    doc = {
+        'owner_approved': True,
+        'criteria_approved': False,
+        'scope': 'synthetic handoff fixture',
+        'tag': target.name,
+        'arms': list(DUAL_RATE_ARMS),
+        'approved_commit': FIXTURE_COMMIT,
+        'stop_after': 'bc_eval',
+        'wall_cap_hours': float(target_wall_cap_hours),
+        'handoff': handoff,
+    }
+    if approval_updates:
+        doc.update(approval_updates)
+    return doc
+
+
+def _write_handoff_approval(target, doc):
+    (Path(target) / 'owner_approval.json').write_text(
+        json.dumps(doc), encoding='utf-8')
+
+
+def _make_handoff_target(tmp_path, source, tag, **approval_kwargs):
+    target = _prepare(tmp_path, tag, write_approval=False)
+    _write_handoff_fingerprint(target)
+    doc = _handoff_approval_doc(source, target, **approval_kwargs)
+    _write_handoff_approval(target, doc)
+    return target
+
+
+def _setup_ok_collector(tmp_path, monkeypatch):
+    control = tmp_path / 'ok_control.json'
+    control.write_text(json.dumps({'mode': 'ok'}), encoding='utf-8')
+    monkeypatch.setenv('DUAL_RATE_FAKE_CONTROL', str(control))
+
+
+def _install_unified_collector_guard(monkeypatch, epoch):
+    """Run the real collector authorization in a fake collector child.
+
+    The child reads the same controlled epoch as the coordinator and evaluator
+    instead of mixing the system clock with the test simulated clock.
+    """
+    original_supervise = reward_pilot.supervise_process
+    fake = Path(reward_pilot.COLLECTOR).resolve()
+    guard = r'''
+import os, runpy, sys
+from pathlib import Path
+sys.path.insert(0, str(Path.cwd()))
+import src.metadata as metadata_mod
+from src.trainer import dual_rate_e4 as e4_mod
+e4_mod._actual_git_head = lambda _root: __FIXTURE_COMMIT__
+e4_mod._frozen_git_paths_clean = lambda _root: True
+metadata_mod.git_commit = lambda _root: __FIXTURE_COMMIT__
+from src.trainer import reward_pilot as rp_mod
+from src.trainer.dual_rate_e4 import validate_dual_evaluation_authorization
+target = sys.argv[1]
+args = sys.argv[2:]
+rp_mod.COLLECTOR = Path(target)
+def val(flag):
+    return args[args.index(flag) + 1]
+validate_dual_evaluation_authorization(
+    experiment=val('--experiment'), checkpoint=val('--checkpoint'),
+    out_dir=val('--out-dir'),
+    clock=lambda: float(os.environ['UNIFIED_TEST_EPOCH']),
+    dispatch_role='collector')
+sys.argv = [target] + args
+runpy.run_path(target, run_name='__main__')
+'''.replace('__FIXTURE_COMMIT__', repr(FIXTURE_COMMIT))
+
+    def wrapper(cmd, **kwargs):
+        cmd = list(cmd)
+        assert Path(cmd[1]).resolve() == fake
+        env = dict(kwargs.get('env') or os.environ)
+        env['UNIFIED_TEST_EPOCH'] = str(float(epoch()))
+        kwargs = dict(kwargs, env=env)
+        return original_supervise(
+            [cmd[0], '-c', guard, str(fake), *cmd[2:]], **kwargs)
+
+    monkeypatch.setattr(reward_pilot, 'supervise_process', wrapper)
+
+
+def _tree_hashes(root):
+    root = Path(root)
+    return {p.relative_to(root).as_posix(): _sha(p)
+            for p in sorted(root.rglob('*')) if p.is_file()}
+
+
+def test_e4_handoff_copy_and_bc_eval_enters_collector_once(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160001')
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160002')
+    source_before = _tree_hashes(source)
+    eval_calls = []
+
+    def evaluator(cfg, ep, filename):
+        eval_calls.append((Path(cfg.checkpoint_dir).name, ep, filename))
+        return reward_pilot.evaluate_checkpoint(cfg, ep, filename)
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('handoff target must never dispatch collect/fit')
+
+    t_start = TEST_T0 + 30.0
+    out = dp.execute(target, stop_after='bc_eval', worker=no_worker,
+                     evaluator=evaluator, clock=lambda: t_start)
+    assert out['stage'] == 'bc_eval'
+    assert eval_calls == [('F', 0, 'bc_warmstart.pt'),
+                          ('R', 0, 'bc_warmstart.pt')]
+    assert _tree_hashes(source) == source_before
+    assert (target / 'handoff_verified.json').is_file()
+    assert (target / 'bc_pair_verified.json').is_file()
+    for arm in DUAL_RATE_ARMS:
+        assert (target / f'arm_bc_verified.{arm}.json').is_file()
+        e4.validate_bc_arm_marker(target, arm)
+        assert (target / arm / 'eval' / 'bc.json').is_file()
+        assert (target / f'bc_evaluated.{arm}.json').is_file()
+        assert (target / f'eval_verified.{arm}.bc.json').is_file()
+        for name in e4.handoff_artifact_names(arm):
+            assert _sha(target / arm / name) == _sha(source / arm / name)
+    assert not (target / 'STOPPED_AFTER_fit').exists()
+    assert not (target / 'arm_collect_done.F.json').exists()
+    assert (target / 'STOPPED_AFTER_bc_eval').is_file()
+    assert not (target / 'FAILED').exists()
+    assert not (target / 'FINISHED').exists()
+    assert json.loads((target / 'stage_stop.json').read_text())['stage'] \
+        == 'bc_eval'
+    info = e4.validate_stage_authorization(target, 'bc_eval')['handoff']
+    receipt = e4.validate_handoff_receipt(target, info)
+    assert receipt['target_tag'] == target.name
+    assert receipt['source_tag'] == source.name
+    anchor = json.loads((target / 'launch_anchor.json').read_text())
+    eff = anchor['handoff']['effective_wall_cap_s']
+    assert eff == pytest.approx(2 * 3600.0)
+    assert anchor['handoff']['limited_by'] == 'stage'
+    assert abs(anchor['handoff']['source_elapsed_s']) < 1e-3
+    assert anchor['handoff']['inter_stage_wait_s'] == pytest.approx(30.0)
+    elapsed = json.loads((target / 'elapsed_cumulative.json').read_text())
+    assert elapsed['cap_s'] == pytest.approx(2 * 3600.0)
+
+
+def test_e4_handoff_timing_policy_min_cap_and_exhaustion(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    base_t0 = time.time() - 5000.0
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160010', elapsed_s=3600.0,
+        wall_cap_hours=4.0, t0=base_t0)
+    # source stop is at base+3600; cumulative total 1.5h => 5400s.
+    counted = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160011',
+        cumulative_total_hours=1.5, target_wall_cap_hours=2.0,
+        policy='counted')
+    excluded = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160012',
+        cumulative_total_hours=1.5, target_wall_cap_hours=2.0,
+        policy='excluded_authorized_review')
+
+    def evaluator(cfg, ep, filename):
+        return reward_pilot.evaluate_checkpoint(cfg, ep, filename)
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('no worker in handoff')
+
+    t_start = base_t0 + 3600.0 + 600.0
+    dp.execute(counted, stop_after='bc_eval', worker=no_worker,
+               evaluator=evaluator, clock=lambda: t_start)
+    anchor_c = json.loads((counted / 'launch_anchor.json').read_text())
+    assert anchor_c['handoff']['inter_stage_wait_s'] == pytest.approx(600.0)
+    assert anchor_c['handoff']['effective_wall_cap_s'] == pytest.approx(1200.0)
+    assert anchor_c['handoff']['limited_by'] == 'cumulative'
+
+    dp.execute(excluded, stop_after='bc_eval', worker=no_worker,
+               evaluator=evaluator, clock=lambda: t_start)
+    anchor_e = json.loads((excluded / 'launch_anchor.json').read_text())
+    assert anchor_e['handoff']['inter_stage_wait_s'] == pytest.approx(600.0)
+    assert anchor_e['handoff']['effective_wall_cap_s'] == pytest.approx(1800.0)
+    assert anchor_e['handoff']['inter_stage_wait_policy'] == \
+        'excluded_authorized_review'
+
+    # Resume beyond effective cumulative cap writes STOP/TIMEOUT, anchor stays.
+    anchor_sha = _sha(counted / 'launch_anchor.json')
+    receipt_sha = _sha(counted / 'handoff_verified.json')
+    with pytest.raises(e4.DualRateTimeoutError,
+                       match='cumulative wall time cap exceeded'):
+        dp.execute(counted, resume=True, stop_after='bc_eval',
+                   worker=no_worker, evaluator=evaluator,
+                   clock=lambda: t_start + 1200.0)
+    assert (counted / 'STOP').is_file()
+    assert _sha(counted / 'launch_anchor.json') == anchor_sha
+    assert _sha(counted / 'handoff_verified.json') == receipt_sha
+    paid = json.loads((counted / 'elapsed_cumulative.json').read_text())
+    assert paid['cap_s'] == pytest.approx(1200.0)
+    assert paid['exceeded'] is True
+
+    # Budget already consumed by source elapsed: fresh rejection read-only.
+    exhausted = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160013',
+        cumulative_total_hours=1.0, target_wall_cap_hours=2.0,
+        policy='counted')
+    before = _tree_hashes(exhausted)
+    with pytest.raises(e4.DualRateTimeoutError,
+                       match='budget exhausted'):
+        dp.execute(exhausted, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: t_start)
+    assert _tree_hashes(exhausted) == before
+    assert not (exhausted / 'FAILED').exists()
+
+
+def test_e4_handoff_resume_after_eval_interrupt_no_reimport(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160020')
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160021')
+    source_before = _tree_hashes(source)
+    calls = []
+    interrupted = {'done': False}
+
+    def first_eval(cfg, ep, filename):
+        arm = Path(cfg.checkpoint_dir).name
+        calls.append((arm, ep, filename))
+        if arm == 'R' and not interrupted['done']:
+            interrupted['done'] = True
+            raise dp.PairInterrupted('fixture interrupt in R BC eval')
+        return reward_pilot.evaluate_checkpoint(cfg, ep, filename)
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('no worker in handoff')
+
+    t_start = TEST_T0 + 30.0
+    now = [t_start]
+    _install_unified_collector_guard(monkeypatch, lambda: now[0])
+    with pytest.raises(dp.PairInterrupted):
+        dp.execute(target, stop_after='bc_eval', worker=no_worker,
+                   evaluator=first_eval, clock=lambda: now[0])
+    assert calls == [('F', 0, 'bc_warmstart.pt'),
+                     ('R', 0, 'bc_warmstart.pt')]
+    assert (target / 'handoff_verified.json').is_file()
+    assert (target / 'INTERRUPTED').is_file()
+    assert not (target / 'FAILED').exists()
+    assert (target / 'F' / 'eval' / 'bc.json').is_file()
+    assert not (target / 'R' / 'eval' / 'bc.json').exists()
+    assert not (target / 'STOPPED_AFTER_bc_eval').exists()
+    anchor_sha = _sha(target / 'launch_anchor.json')
+    receipt_sha = _sha(target / 'handoff_verified.json')
+    f_eval_sha = _sha(target / 'F' / 'eval' / 'bc.json')
+    target_artifacts = {
+        f'{arm}/{name}': _sha(target / arm / name)
+        for arm in DUAL_RATE_ARMS
+        for name in e4.handoff_artifact_names(arm)
+    }
+
+    def no_copy(*args, **kwargs):
+        raise AssertionError('resume must not re-import handoff artifacts')
+
+    monkeypatch.setattr(dp, '_copy_handoff_file', no_copy)
+    resume_calls = []
+
+    def second_eval(cfg, ep, filename):
+        arm = Path(cfg.checkpoint_dir).name
+        resume_calls.append((arm, ep, filename))
+        return reward_pilot.evaluate_checkpoint(cfg, ep, filename)
+
+    now[0] = t_start + 60.0
+    out = dp.execute(target, resume=True, stop_after='bc_eval',
+                     worker=no_worker, evaluator=second_eval,
+                     clock=lambda: now[0])
+    assert out['stage'] == 'bc_eval'
+    assert json.loads((target / 'elapsed_cumulative.json').read_text(
+        encoding='utf-8'))['elapsed_s'] == pytest.approx(60.0)
+    assert resume_calls == [('R', 0, 'bc_warmstart.pt')]
+    assert (target / 'R' / 'eval' / 'bc.json').is_file()
+    assert (target / 'STOPPED_AFTER_bc_eval').is_file()
+    assert not (target / 'INTERRUPTED').exists()
+    assert not (target / 'FAILED').exists()
+    assert _sha(target / 'launch_anchor.json') == anchor_sha
+    assert _sha(target / 'handoff_verified.json') == receipt_sha
+    assert _sha(target / 'F' / 'eval' / 'bc.json') == f_eval_sha
+    assert {k: _sha(target / k) for k in target_artifacts} == target_artifacts
+    assert _tree_hashes(source) == source_before
+
+
+def test_e4_handoff_rejects_fake_stop_source_tamper_and_missing_files(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+
+    def evaluator(cfg, ep, filename):
+        raise AssertionError('rejected handoff must not evaluate')
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('rejected handoff must not dispatch worker')
+
+    # Fake stop stage with matching approval digest still rejected.
+    source_a = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160030')
+    target_a = _make_handoff_target(
+        tmp_path, source_a, 'dual_rate_e_pair_s2_20261221_160031')
+    stop_path = source_a / 'stage_stop.json'
+    stop_doc = json.loads(stop_path.read_text(encoding='utf-8'))
+    stop_doc['stage'] = 'bc_eval'
+    stop_path.write_text(json.dumps(stop_doc), encoding='utf-8')
+    _write_handoff_approval(
+        target_a, _handoff_approval_doc(source_a, target_a))
+    before_a = _tree_hashes(target_a)
+    with pytest.raises(e4.DualRateContractError,
+                       match='stage_stop must be a fit stop'):
+        dp.execute(target_a, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+    assert _tree_hashes(target_a) == before_a
+    assert not (target_a / 'FAILED').exists()
+
+    # Source artifact changed after approval is rejected.
+    source_b = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160032')
+    target_b = _make_handoff_target(
+        tmp_path, source_b, 'dual_rate_e_pair_s2_20261221_160033')
+    (source_b / 'F' / 'bc_warmstart.pt').write_bytes(b'changed weight bytes')
+    before_b = _tree_hashes(target_b)
+    with pytest.raises(e4.DualRateContractError, match='handoff source'):
+        dp.execute(target_b, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+    assert _tree_hashes(target_b) == before_b
+    assert not (target_b / 'started').exists()
+
+    # Missing required source artifact is rejected without target writes.
+    source_c = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160034')
+    target_c = _make_handoff_target(
+        tmp_path, source_c, 'dual_rate_e_pair_s2_20261221_160035')
+    (source_c / 'R' / 'bc_slow_data.npz').unlink()
+    before_c = _tree_hashes(target_c)
+    with pytest.raises((e4.DualRateContractError, RuntimeError)):
+        dp.execute(target_c, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+    assert _tree_hashes(target_c) == before_c
+    assert not (target_c / 'FAILED').exists()
+
+
+def test_e4_handoff_rejects_config_drift_dir_alias_and_preplaced(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+
+    def evaluator(cfg, ep, filename):
+        raise AssertionError('rejected handoff must not evaluate')
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('rejected handoff must not dispatch worker')
+
+    # Config drift with consistent inputs/approval still rejected.
+    source_a = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160040')
+    target_a = _make_handoff_target(
+        tmp_path, source_a, 'dual_rate_e_pair_s2_20261221_160041')
+    cfg_path = target_a / 'F' / 'experiment.yaml'
+    raw = yaml.safe_load(cfg_path.read_text(encoding='utf-8'))
+    raw['seed'] = 3
+    cfg_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding='utf-8')
+    (target_a / 'inputs.json').write_text(
+        json.dumps(e4.collected_input_hashes(target_a)), encoding='utf-8')
+    _write_handoff_approval(
+        target_a, _handoff_approval_doc(source_a, target_a))
+    before_a = _tree_hashes(target_a)
+    with pytest.raises(e4.DualRateContractError,
+                       match='frozen config invalid'):
+        dp.execute(target_a, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+    assert _tree_hashes(target_a) == before_a
+    assert not (target_a / 'FAILED').exists()
+
+    # Directory alias (F symlink to source F) rejected before writes.
+    source_b = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160042')
+    target_b = _make_handoff_target(
+        tmp_path, source_b, 'dual_rate_e_pair_s2_20261221_160043')
+    backup_f = tmp_path / 'F_alias_backup'
+    (target_b / 'F').rename(backup_f)
+    os.symlink(source_b / 'F', target_b / 'F', target_is_directory=True)
+    (target_b / 'inputs.json').write_text(
+        json.dumps(e4.collected_input_hashes(target_b)), encoding='utf-8')
+    _write_handoff_approval(
+        target_b, _handoff_approval_doc(source_b, target_b))
+    source_before_b = _tree_hashes(source_b)
+    with pytest.raises(e4.DualRateContractError,
+                       match='symlink|alias|directory'):
+        dp.execute(target_b, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+    assert not (target_b / 'started').exists()
+    assert not (target_b / 'FAILED').exists()
+    assert _tree_hashes(source_b) == source_before_b
+
+    # Pre-placed/partial target artifact rejected with zero writes.
+    source_c = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160044')
+    target_c = _make_handoff_target(
+        tmp_path, source_c, 'dual_rate_e_pair_s2_20261221_160045')
+    pre = target_c / 'F' / 'bc_slow_data.npz'
+    pre.write_bytes(b'preplaced partial copy')
+    before_c = _tree_hashes(target_c)
+    with pytest.raises((e4.DualRateContractError, RuntimeError),
+                       match='not clean|existing'):
+        dp.execute(target_c, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+    assert _tree_hashes(target_c) == before_c
+    assert not (target_c / 'FAILED').exists()
+
+
+def test_e4_handoff_rejects_missing_fields_stage_and_downgrade(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160050')
+
+    def evaluator(cfg, ep, filename):
+        raise AssertionError('rejected handoff must not evaluate')
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('rejected handoff must not dispatch worker')
+
+    # Missing timing policy / cumulative total and unknown policy reject.
+    for suffix, kwargs, needle in (
+            ('160051', {'handoff_updates': {'_delete': 'inter_stage_wait_policy'}},
+             'missing/extra'),
+            ('160052', {'handoff_updates': {'_delete': 'cumulative_total_hours'}},
+             'missing/extra'),
+            ('160053', {'policy': 'free_for_all'}, 'inter_stage_wait_policy')):
+        target = _make_handoff_target(
+            tmp_path, source, f'dual_rate_e_pair_s2_20261221_{suffix}',
+            **{})
+        doc = _handoff_approval_doc(source, target, **{
+            k: v for k, v in kwargs.items() if k != 'handoff_updates'})
+        for key in (kwargs.get('handoff_updates') or {}):
+            if key == '_delete':
+                doc['handoff'].pop(
+                    kwargs['handoff_updates'][key], None)
+        _write_handoff_approval(target, doc)
+        before = _tree_hashes(target)
+        with pytest.raises(e4.DualRateContractError, match=needle):
+            dp.execute(target, stop_after='bc_eval', worker=no_worker,
+                       evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+        assert _tree_hashes(target) == before
+        assert not (target / 'FAILED').exists()
+
+    # Wrong approval stage (full/fit) rejected; target stage only bc_eval.
+    for suffix, stage in (('160054', 'full'), ('160055', 'fit')):
+        target = _make_handoff_target(
+            tmp_path, source, f'dual_rate_e_pair_s2_20261221_{suffix}',
+            approval_updates={'stop_after': stage})
+        before = _tree_hashes(target)
+        with pytest.raises(e4.DualRateContractError,
+                           match='bc_eval|handoff target approval'):
+            dp.execute(target, stop_after=stage, worker=no_worker,
+                       evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+        assert _tree_hashes(target) == before
+
+    # Valid handoff approval executed with lower stage is rejected.
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160056')
+    before = _tree_hashes(target)
+    with pytest.raises(e4.DualRateContractError,
+                       match='handoff target only authorizes bc_eval'):
+        dp.execute(target, stop_after='fit', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 10.0)
+    assert _tree_hashes(target) == before
+    assert not (target / 'started').exists()
+
+
+def test_e4_handoff_source_timeout_and_clock_rollback(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+
+    def evaluator(cfg, ep, filename):
+        raise AssertionError('rejected handoff must not evaluate')
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('rejected handoff must not dispatch worker')
+
+    # Source stop beyond source approved cap is rejected as timeout.
+    source_a = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160060',
+        wall_cap_hours=2.0)
+    target_a = _make_handoff_target(
+        tmp_path, source_a, 'dual_rate_e_pair_s2_20261221_160061')
+    anchor = json.loads((source_a / 'launch_anchor.json').read_text(
+        encoding='utf-8'))
+    late = float(anchor['created_epoch']) + 2.0 * 3600.0 + 1.0
+    stop = json.loads((source_a / 'stage_stop.json').read_text(
+        encoding='utf-8'))
+    stop['stopped_at'] = dp._now_iso(late)
+    (source_a / 'stage_stop.json').write_text(
+        json.dumps(stop), encoding='utf-8')
+    _write_handoff_approval(
+        target_a, _handoff_approval_doc(source_a, target_a))
+    before_a = _tree_hashes(target_a)
+    with pytest.raises(e4.DualRateTimeoutError,
+                       match='source fit stop reached/exceeded'):
+        dp.execute(target_a, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: late + 10.0)
+    assert _tree_hashes(target_a) == before_a
+    assert not (target_a / 'FAILED').exists()
+
+    # Target clock before source stop is a rollback rejection.
+    source_b = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160062', elapsed_s=3600.0)
+    target_b = _make_handoff_target(
+        tmp_path, source_b, 'dual_rate_e_pair_s2_20261221_160063')
+    before_b = _tree_hashes(target_b)
+    with pytest.raises(e4.DualRateContractError,
+                       match='precedes source fit stop|rollback'):
+        dp.execute(target_b, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator,
+                   clock=lambda: TEST_T0 + 1800.0)
+    assert _tree_hashes(target_b) == before_b
+    assert not (target_b / 'started').exists()
+
+
+def test_e4_handoff_partial_copy_preserves_site_and_no_auto_retry(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160070')
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160071')
+    source_before = _tree_hashes(source)
+    original_copy = dp._copy_handoff_file
+    state = {'calls': 0}
+
+    def flaky_copy(src, dst, expected_sha):
+        state['calls'] += 1
+        if state['calls'] >= 3:
+            raise RuntimeError('fixture partial copy failure')
+        return original_copy(src, dst, expected_sha)
+
+    monkeypatch.setattr(dp, '_copy_handoff_file', flaky_copy)
+    eval_calls = []
+
+    def evaluator(cfg, ep, filename):
+        eval_calls.append((cfg, ep, filename))
+        raise AssertionError('partial import must not evaluate')
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('partial import must not dispatch worker')
+
+    with pytest.raises(RuntimeError, match='partial copy failure'):
+        dp.execute(target, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: TEST_T0 + 20.0)
+    assert eval_calls == []
+    assert state['calls'] == 3
+    assert (target / 'FAILED').is_file()
+    assert not (target / 'handoff_verified.json').exists()
+    assert not (target / 'bc_pair_verified.json').exists()
+    for arm in DUAL_RATE_ARMS:
+        assert not (target / f'arm_bc_verified.{arm}.json').exists()
+        assert not (target / arm / 'eval').exists()
+    copied = [p for p in target.rglob('*')
+              if p.is_file() and p.relative_to(target).as_posix().startswith(
+                  ('F/', 'R/')) and p.name != 'experiment.yaml'
+              and not p.name.startswith('.')]
+    assert len(copied) == 2
+    assert _tree_hashes(source) == source_before
+    before_resume = _tree_hashes(target)
+
+    def must_not_copy(*args, **kwargs):
+        raise AssertionError('FAILED handoff must not retry copy')
+
+    monkeypatch.setattr(dp, '_copy_handoff_file', must_not_copy)
+    with pytest.raises(RuntimeError, match='refusing resume after FAILED'):
+        dp.execute(target, resume=True, stop_after='bc_eval',
+                   worker=no_worker, evaluator=evaluator,
+                   clock=lambda: TEST_T0 + 30.0)
+    assert _tree_hashes(target) == before_resume
+
+
+def test_e4_handoff_direct_eval_requires_target_receipt(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160080')
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160081')
+
+    def evaluator(cfg, ep, filename):
+        return reward_pilot.evaluate_checkpoint(cfg, ep, filename)
+
+    dp.execute(target, stop_after='bc_eval', worker=lambda *a, **k: None,
+               evaluator=evaluator, clock=lambda: TEST_T0 + 30.0)
+    receipt = target / 'handoff_verified.json'
+    receipt.unlink()
+    before = _tree_hashes(target)
+    with pytest.raises(e4.DualRateContractError,
+                       match='missing handoff_verified.json'):
+        reward_pilot.evaluate_checkpoint(
+            parse_experiment_yaml(target / 'F' / 'experiment.yaml'), 0,
+            'bc_warmstart.pt')
+    assert _tree_hashes(target) == before
+
+
+def test_e4_handoff_machine_fingerprint_mismatch_rejected(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160090')
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160091')
+    fp_path = target / 'fingerprint.json'
+    fp = json.loads(fp_path.read_text(encoding='utf-8'))
+    fp['hostname'] = 'different-machine'
+    fp_path.write_text(json.dumps(fp), encoding='utf-8')
+    before = _tree_hashes(target)
+    with pytest.raises(e4.DualRateContractError,
+                       match='machine/environment fingerprint mismatch'):
+        dp.execute(target, stop_after='bc_eval', worker=lambda *a, **k: None,
+                   evaluator=lambda *a, **k: None,
+                   clock=lambda: TEST_T0 + 10.0)
+    assert _tree_hashes(target) == before
+    assert not (target / 'FAILED').exists()
+
+
+def test_e4_handoff_copy_time_counts_and_blocks_partial_import(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_160092')
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_160093',
+        target_wall_cap_hours=10.0 / 3600.0, cumulative_total_hours=1.0,
+        policy='counted')
+    source_before = _tree_hashes(source)
+    original_copy = dp._copy_handoff_file
+    now = [TEST_T0 + 5.0]
+
+    def slow_first_copy(src, dst, expected_sha):
+        result = original_copy(src, dst, expected_sha)
+        now[0] += 11.0
+        return result
+
+    monkeypatch.setattr(dp, '_copy_handoff_file', slow_first_copy)
+    eval_calls = []
+
+    def evaluator(cfg, ep, filename):
+        eval_calls.append((cfg, ep, filename))
+        raise AssertionError('timeout during copy must not evaluate')
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('timeout during copy must not dispatch worker')
+
+    with pytest.raises(e4.DualRateTimeoutError,
+                       match='cumulative wall time cap exceeded'):
+        dp.execute(target, stop_after='bc_eval', worker=no_worker,
+                   evaluator=evaluator, clock=lambda: now[0])
+    assert eval_calls == []
+    assert (target / 'FAILED').is_file()
+    assert (target / 'STOP').is_file()
+    assert not (target / 'handoff_verified.json').exists()
+    assert not (target / 'bc_pair_verified.json').exists()
+    assert not (target / 'F' / 'eval').exists()
+    assert _tree_hashes(source) == source_before
+    elapsed = json.loads((target / 'elapsed_cumulative.json').read_text(
+        encoding='utf-8'))
+    assert elapsed['exceeded'] is True
+    assert elapsed['cap_s'] == pytest.approx(10.0)
+
+
+# ---------------------------------------------------------------------------
+# Recovery/source-integrity blocker closure
+# ---------------------------------------------------------------------------
+_SOURCE_TAG = 'dual_rate_e_pair_s2_20261221_180001'
+_TARGET_TAG = 'dual_rate_e_pair_s2_20261221_180002'
+
+
+def _no_dispatch(*args, **kwargs):
+    raise AssertionError('rejected handoff must not dispatch worker')
+
+
+def _reject_evaluator(calls):
+    def evaluator(cfg, ep, filename):
+        calls.append((Path(cfg.checkpoint_dir).name, ep, filename))
+        raise AssertionError('rejected handoff must not evaluate')
+    return evaluator
+
+
+def _make_interrupted_handoff(tmp_path, suffix):
+    source = _make_fit_stopped_source(
+        tmp_path, f'dual_rate_e_pair_s2_20261221_1810{suffix}')
+    target = _make_handoff_target(
+        tmp_path, source, f'dual_rate_e_pair_s2_20261221_1820{suffix}')
+    calls = []
+
+    def evaluator(cfg, ep, filename):
+        calls.append((Path(cfg.checkpoint_dir).name, ep, filename))
+        raise dp.PairInterrupted('initial handoff eval interrupt')
+
+    with pytest.raises(dp.PairInterrupted):
+        dp.execute(target, stop_after='bc_eval', worker=_no_dispatch,
+                   evaluator=evaluator, clock=lambda: TEST_T0)
+    assert calls == [('F', 0, 'bc_warmstart.pt')]
+    assert (target / 'handoff_verified.json').is_file()
+    return source, target
+
+
+@pytest.mark.parametrize('case', [
+    'missing_gate', 'missing_elapsed', 'exceeded_true', 'elapsed_at_cap',
+    'wrong_tag', 'wrong_anchor', 'wrong_cap', 'stop_before_last_rebound',
+    'update_history_json',
+])
+def test_e4_handoff_source_integrity_rejects_before_dispatch(
+        tmp_path, case):
+    source = _make_fit_stopped_source(
+        tmp_path, _SOURCE_TAG, elapsed_s=5.0)
+    target = _make_handoff_target(tmp_path, source, _TARGET_TAG)
+    anchor = json.loads((source / 'launch_anchor.json').read_text(
+        encoding='utf-8'))
+    anchor_epoch = float(anchor['created_epoch'])
+    elapsed_path = source / 'elapsed_cumulative.json'
+    elapsed_doc = json.loads(elapsed_path.read_text(encoding='utf-8'))
+    if case == 'missing_gate':
+        (source / 'gate.ok').unlink()
+        needle = 'gate.ok'
+    elif case == 'missing_elapsed':
+        elapsed_path.unlink()
+        needle = 'missing elapsed_cumulative'
+    elif case == 'exceeded_true':
+        elapsed_doc.update({
+            'now_epoch': anchor_epoch + float(elapsed_doc['cap_s']),
+            'elapsed_s': float(elapsed_doc['cap_s']),
+            'exceeded': True,
+        })
+        elapsed_path.write_text(json.dumps(elapsed_doc), encoding='utf-8')
+        needle = 'last cumulative timing reached/exceeded|exceeded'
+    elif case == 'elapsed_at_cap':
+        elapsed_doc.update({
+            'now_epoch': anchor_epoch + float(elapsed_doc['cap_s']),
+            'elapsed_s': float(elapsed_doc['cap_s']),
+            'exceeded': False,
+        })
+        elapsed_path.write_text(json.dumps(elapsed_doc), encoding='utf-8')
+        needle = 'exceeded/cap inconsistent'
+    elif case == 'wrong_tag':
+        elapsed_doc['tag'] = 'dual_rate_e_pair_s2_20260101_000000'
+        elapsed_path.write_text(json.dumps(elapsed_doc), encoding='utf-8')
+        needle = 'elapsed_cumulative.json tag mismatch'
+    elif case == 'wrong_anchor':
+        elapsed_doc['anchor_created_epoch'] = anchor_epoch + 1.0
+        elapsed_path.write_text(json.dumps(elapsed_doc), encoding='utf-8')
+        needle = 'anchor_created_epoch differs'
+    elif case == 'wrong_cap':
+        elapsed_doc['cap_s'] = float(elapsed_doc['cap_s']) + 10.0
+        elapsed_path.write_text(json.dumps(elapsed_doc), encoding='utf-8')
+        needle = 'cap_s differs'
+    elif case == 'stop_before_last_rebound':
+        stop_path = source / 'stage_stop.json'
+        stop_doc = json.loads(stop_path.read_text(encoding='utf-8'))
+        stop_doc['stopped_at'] = dp._now_iso(anchor_epoch + 2.0)
+        stop_path.write_text(json.dumps(stop_doc), encoding='utf-8')
+        # Re-bind the source stop digest/epoch in the target approval.
+        _write_handoff_approval(
+            target, _handoff_approval_doc(source, target))
+        needle = 'precedes last cumulative timing check'
+    else:
+        results = source / 'F' / 'results'
+        results.mkdir(parents=True, exist_ok=True)
+        (results / 'train_history_fleet_seed2.json').write_text(
+            json.dumps({'episode': 1}), encoding='utf-8')
+        needle = 'update history traces'
+    source_before = _tree_hashes(source)
+    target_before = _tree_hashes(target)
+    eval_calls = []
+    expected = (e4.DualRateTimeoutError if case == 'exceeded_true'
+                else e4.DualRateContractError)
+    with pytest.raises(expected, match=needle):
+        dp.execute(target, stop_after='bc_eval', worker=_no_dispatch,
+                   evaluator=_reject_evaluator(eval_calls),
+                   clock=lambda: TEST_T0 + 30.0)
+    assert eval_calls == []
+    assert _tree_hashes(target) == target_before
+    assert _tree_hashes(source) == source_before
+    assert not (target / 'started').exists()
+    assert not (target / 'FAILED').exists()
+
+
+def test_e4_handoff_source_elapsed_uses_fit_stop_not_last_check(tmp_path):
+    source = _make_fit_stopped_source(
+        tmp_path, _SOURCE_TAG, elapsed_s=5.0)
+    anchor = json.loads((source / 'launch_anchor.json').read_text(
+        encoding='utf-8'))
+    anchor_epoch = float(anchor['created_epoch'])
+    elapsed_path = source / 'elapsed_cumulative.json'
+    doc = json.loads(elapsed_path.read_text(encoding='utf-8'))
+    # Last timing check is slightly earlier than the formal fit stop.
+    doc['now_epoch'] = anchor_epoch + 4.0
+    doc['elapsed_s'] = 4.0
+    elapsed_path.write_text(json.dumps(doc), encoding='utf-8')
+    target = _make_handoff_target(tmp_path, source, _TARGET_TAG)
+    info = e4.validate_stage_authorization(target, 'bc_eval')['handoff']
+    assert info['source_elapsed_s'] == pytest.approx(5.0)
+    assert info['source_elapsed_s'] > doc['elapsed_s']
+
+
+@pytest.mark.parametrize('case', [
+    'rewind_120_to_10', 'hardlink_R', 'conflict_full_marker',
+    'orphan_marker', 'missing_marker',
+])
+def test_e4_handoff_recovery_rejects_before_timing_or_dispatch(
+        tmp_path, case):
+    suffix = f'{sum(map(ord, case)) % 100:02d}'
+    source, target = _make_interrupted_handoff(tmp_path, suffix)
+    state = {'clock': TEST_T0}
+    if case == 'rewind_120_to_10':
+        # A valid resume at +120 records the elapsed timing, then a later
+        # request at +10 (still after launch) must not rewind it.
+        with pytest.raises(dp.PairInterrupted):
+            dp.execute(
+                target, resume=True, stop_after='bc_eval',
+                worker=_no_dispatch,
+                evaluator=lambda cfg, ep, fn: (
+                    (_ for _ in ()).throw(dp.PairInterrupted('valid +120'))),
+                clock=lambda: state['clock'] + 120.0)
+        recorded = json.loads((target / 'elapsed_cumulative.json').read_text(
+            encoding='utf-8'))
+        assert recorded['elapsed_s'] == pytest.approx(120.0)
+        attempt_clock = state['clock'] + 10.0
+        needle = 'rollback'
+    elif case == 'hardlink_R':
+        path = target / 'R' / 'bc_warmstart.pt'
+        path.unlink()
+        os.link(source / 'R' / 'bc_warmstart.pt', path)
+        assert os.path.samefile(path, source / 'R' / 'bc_warmstart.pt')
+        attempt_clock = state['clock'] + 130.0
+        needle = 'hardlink|independent copy'
+    elif case == 'conflict_full_marker':
+        (target / 'stage_stop.json').write_text(json.dumps({
+            'tag': target.name, 'stage': 'bc_eval',
+            'stopped_at': dp._now_iso(TEST_T0 + 1.0),
+            'scope': 'intentional stage stop; resume with mode=resume',
+            'detail': 'conflict fixture'}), encoding='utf-8')
+        (target / 'STOPPED_AFTER_full').write_text(
+            'stage stop requested\n', encoding='utf-8')
+        attempt_clock = state['clock'] + 135.0
+        needle = 'conflicting stage stop markers|conflicting.*stop'
+    elif case == 'orphan_marker':
+        (target / 'STOPPED_AFTER_full').write_text(
+            'stage stop requested\n', encoding='utf-8')
+        attempt_clock = state['clock'] + 136.0
+        needle = 'incomplete/conflicting stage stop state'
+    else:
+        (target / 'stage_stop.json').write_text(json.dumps({
+            'tag': target.name, 'stage': 'bc_eval',
+            'stopped_at': dp._now_iso(TEST_T0 + 1.0),
+            'scope': 'intentional stage stop; resume with mode=resume',
+            'detail': 'missing marker fixture'}), encoding='utf-8')
+        attempt_clock = state['clock'] + 137.0
+        needle = 'incomplete/conflicting stage stop markers'
+    before = _tree_hashes(target)
+    source_before = _tree_hashes(source)
+    eval_calls = []
+    with pytest.raises(e4.DualRateContractError, match=needle):
+        dp.execute(target, resume=True, stop_after='bc_eval',
+                   worker=_no_dispatch,
+                   evaluator=_reject_evaluator(eval_calls),
+                   clock=lambda: attempt_clock)
+    assert eval_calls == []
+    assert _tree_hashes(target) == before
+    assert _tree_hashes(source) == source_before
+    if case == 'rewind_120_to_10':
+        elapsed = json.loads((target / 'elapsed_cumulative.json').read_text(
+            encoding='utf-8'))
+        assert elapsed['elapsed_s'] == pytest.approx(120.0)
+    assert not (target / 'FAILED').exists()
+
+
+@pytest.mark.parametrize('case', ['hardlink_R', 'rollback_elapsed'])
+def test_e4_handoff_eval_entry_checks_independence_and_elapsed(
+        tmp_path, fake_collector, monkeypatch, case):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    suffix = f'{sum(map(ord, case)) % 100:02d}'
+    source = _make_fit_stopped_source(
+        tmp_path, f'dual_rate_e_pair_s2_20261221_1830{suffix}')
+    target = _make_handoff_target(
+        tmp_path, source, f'dual_rate_e_pair_s2_20261221_1840{suffix}')
+    dp.execute(
+        target, stop_after='bc_eval', worker=_no_dispatch,
+        evaluator=lambda cfg, ep, fn: reward_pilot.evaluate_checkpoint(
+            cfg, ep, fn),
+        clock=lambda: TEST_T0)
+    assert (target / 'handoff_verified.json').is_file()
+    assert (target / 'STOPPED_AFTER_bc_eval').is_file()
+    assert not (target / 'INTERRUPTED').exists()
+    if case == 'hardlink_R':
+        path = target / 'R' / 'bc_warmstart.pt'
+        path.unlink()
+        os.link(source / 'R' / 'bc_warmstart.pt', path)
+        check_clock = TEST_T0 + 130.0
+        needle = 'hardlink|independent copy'
+    else:
+        anchor = json.loads((target / 'launch_anchor.json').read_text(
+            encoding='utf-8'))
+        anchor_epoch = float(anchor['created_epoch'])
+        elapsed_path = target / 'elapsed_cumulative.json'
+        doc = json.loads(elapsed_path.read_text(encoding='utf-8'))
+        doc['now_epoch'] = anchor_epoch + 120.0
+        doc['elapsed_s'] = 120.0
+        doc['exceeded'] = False
+        elapsed_path.write_text(json.dumps(doc), encoding='utf-8')
+        check_clock = TEST_T0 + 10.0
+        needle = 'rollback'
+    cfg = parse_experiment_yaml(target / 'R' / 'experiment.yaml')
+    before = _tree_hashes(target)
+    with pytest.raises(e4.DualRateContractError, match=needle):
+        e4.validate_dual_evaluation_authorization(
+            cfg=cfg, ep=0, checkpoint=target / 'R' / 'bc_warmstart.pt',
+            out_dir=target / 'R' / 'eval' / 'bc', clock=lambda: check_clock)
+    assert _tree_hashes(target) == before
+
+
+# ---------------------------------------------------------------------------
+# Runtime cumulative timing: shared monotonic watermark and unified clocks
+# ---------------------------------------------------------------------------
+def _timing_anchor(root, t0, *, cap_s=3600.0):
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'launch_anchor.json').write_text(json.dumps({
+        'tag': root.name,
+        'created_at': dp._now_iso(t0),
+        'created_epoch': float(t0),
+        'wall_cap_hours': float(cap_s) / 3600.0,
+        'wall_cap_s': float(cap_s),
+        'immutable': True,
+    }), encoding='utf-8')
+    return root
+
+
+def test_e4_shared_timing_writeback_and_direct_entry_reject_rollback(
+        tmp_path):
+    t0 = TEST_T0
+    root = _timing_anchor(tmp_path / 'timing_shared', t0)
+    elapsed_path = root / 'elapsed_cumulative.json'
+    # First legal ledger write (no prior record).
+    assert not elapsed_path.exists()
+    first = e4.check_cumulative_timeout(root, clock=lambda: t0 + 10.0)
+    assert first['elapsed_s'] == pytest.approx(10.0)
+    saved = elapsed_path.read_bytes()
+    # A clock after the anchor but earlier than the persisted reading is a
+    # rollback: reject before overwrite, never lower the stored value.
+    with pytest.raises(e4.DualRateContractError, match='rollback'):
+        e4.check_cumulative_timeout(root, clock=lambda: t0 + 5.0)
+    assert elapsed_path.read_bytes() == saved
+    with pytest.raises(e4.DualRateContractError, match='rollback'):
+        e4.guard_dispatch(root, clock=lambda: t0 + 4.0)
+    assert elapsed_path.read_bytes() == saved
+    assert not (root / 'STOP').exists()
+    # Direct-entry wall clock (clock=None) also validates the watermark.
+    direct = _make_real_like_root(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_190201', approve='fit',
+        approval_kwargs={'criteria': False, 'wall_cap_hours': 1.0})
+    _write_handoff_fingerprint(direct)
+    _write_launch_fixture(direct, created_epoch=t0, wall_cap_hours=1.0)
+    auth = e4.validate_stage_authorization(direct, 'fit')
+    e4.check_cumulative_timeout(direct, clock=lambda: t0 + 10.0)
+    direct_saved = (direct / 'elapsed_cumulative.json').read_bytes()
+    with _unified_clock(lambda: t0 + 5.0):
+        with pytest.raises(e4.DualRateContractError, match='rollback'):
+            e4.validate_launch_credentials(direct, auth)
+    assert (direct / 'elapsed_cumulative.json').read_bytes() == direct_saved
+    # Normal advance and genuine cap breach still write the timeout receipt.
+    later = e4.check_cumulative_timeout(root, clock=lambda: t0 + 20.0)
+    assert later['elapsed_s'] == pytest.approx(20.0)
+    with pytest.raises(e4.DualRateTimeoutError,
+                       match='cumulative wall time cap exceeded'):
+        e4.check_cumulative_timeout(root, clock=lambda: t0 + 3600.0)
+    assert (root / 'STOP').is_file()
+    final = json.loads(elapsed_path.read_text(encoding='utf-8'))
+    assert final['elapsed_s'] == pytest.approx(3600.0)
+    assert final['exceeded'] is True
+
+
+def test_e4_supervise_rollback_reclaims_child_and_preserves_watermark(tmp_path):
+    t0 = TEST_T0
+    root = _timing_anchor(tmp_path / 'timing_supervise', t0)
+    e4.check_cumulative_timeout(root, clock=lambda: t0 + 10.0)
+    elapsed_path = root / 'elapsed_cumulative.json'
+    saved = elapsed_path.read_bytes()
+    # Pre-spawn rollback after the anchor relative to persisted elapsed.
+    with patch.object(e4.subprocess, 'Popen') as popen:
+        with pytest.raises(e4.DualRateContractError, match='rollback'):
+            e4.supervise_process(
+                ['stub'], root=root, clock=lambda: t0 + 5.0,
+                poll_interval=0)
+        assert popen.call_count == 0
+    assert elapsed_path.read_bytes() == saved
+    assert not (root / 'STOP').exists()
+    # Mid-child rollback (still after anchor) terminates and reaps the child.
+    proc = MagicMock()
+    proc.poll.return_value = None
+    clock_t = [t0 + 10.0]
+
+    def popen_and_rewind(*args, **kwargs):
+        clock_t[0] = t0 + 5.0
+        return proc
+
+    terminate = MagicMock(return_value=7)
+    with patch.object(e4.subprocess, 'Popen',
+                      side_effect=popen_and_rewind), patch.object(
+            e4, '_terminate_process_group', terminate):
+        with pytest.raises(
+                e4.DualRateContractError,
+                match='rolled back during child.*terminated process group rc=7'):
+            e4.supervise_process(
+                ['stub'], root=root, clock=lambda: clock_t[0],
+                poll_interval=0)
+    assert terminate.call_count == 1
+    assert elapsed_path.read_bytes() == saved
+    assert not (root / 'STOP').exists()
+
+
+def _run_clock_fit(tmp_path, tag, end_s):
+    root = _prepare(tmp_path, tag, approve='fit',
+                    approval_kwargs={'criteria': False,
+                                     'wall_cap_hours': 1.0})
+    _write_handoff_fingerprint(root)
+    t0 = TEST_T0
+    now = [t0]
+    calls = []
+
+    def worker(root_path, arm, stage, log_path):
+        calls.append((arm, stage, float(now[0] - t0)))
+        if arm == 'F':
+            now[0] = t0 + 120.0
+        else:
+            now[0] = t0 + float(end_s)
+        _write_synthetic_arm(root_path, arm)
+
+    return root, calls, now, t0, worker
+
+
+def test_e4_runtime_fit_rollback_at_R_return_no_success_stop(tmp_path):
+    root, calls, now, t0, worker = _run_clock_fit(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_190101', 10.0)
+    with pytest.raises(e4.DualRateContractError, match='rollback'):
+        dp.execute(root, stop_after='fit', worker=worker,
+                   clock=lambda: now[0])
+    assert calls == [('F', 'fit', 0.0), ('R', 'fit', 120.0)]
+    elapsed = json.loads((root / 'elapsed_cumulative.json').read_text(
+        encoding='utf-8'))
+    assert elapsed['elapsed_s'] == pytest.approx(120.0)
+    assert elapsed['now_epoch'] == pytest.approx(t0 + 120.0)
+    assert (root / 'arm_bc_verified.F.json').is_file()
+    assert not (root / 'arm_bc_verified.R.json').exists()
+    assert not (root / 'bc_pair_verified.json').exists()
+    assert not (root / 'stage_stop.json').exists()
+    assert not (root / 'STOPPED_AFTER_fit').exists()
+    assert (root / 'FAILED').is_file()
+    assert not (root / 'STOP').exists()
+
+
+def test_e4_runtime_fit_normal_180_charges_formal_stop(tmp_path):
+    root, calls, now, t0, worker = _run_clock_fit(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_190102', 180.0)
+    out = dp.execute(root, stop_after='fit', worker=worker,
+                     clock=lambda: now[0])
+    assert out['stage'] == 'fit'
+    assert calls == [('F', 'fit', 0.0), ('R', 'fit', 120.0)]
+    elapsed = json.loads((root / 'elapsed_cumulative.json').read_text(
+        encoding='utf-8'))
+    assert elapsed['elapsed_s'] == pytest.approx(180.0)
+    assert elapsed['now_epoch'] == pytest.approx(t0 + 180.0)
+    assert elapsed['exceeded'] is False
+    assert (root / 'STOPPED_AFTER_fit').is_file()
+    stop = json.loads((root / 'stage_stop.json').read_text(encoding='utf-8'))
+    stop_epoch = e4._iso_utc_epoch(stop['stopped_at'], 'fit stop')
+    assert stop_epoch == pytest.approx(t0 + 180.0)
+    f_marker = json.loads((root / 'arm_bc_verified.F.json').read_text(
+        encoding='utf-8'))
+    assert e4._iso_utc_epoch(f_marker['at'], 'F marker') == pytest.approx(
+        t0 + 120.0)
+    target = _make_handoff_target(
+        tmp_path, root, 'dual_rate_e_pair_s2_20261221_190103',
+        policy='excluded_authorized_review', cumulative_total_hours=1.0,
+        target_wall_cap_hours=0.5)
+    info = e4.validate_stage_authorization(target, 'bc_eval')['handoff']
+    assert info['source_elapsed_s'] == pytest.approx(180.0)
+
+
+def test_e4_handoff_runtime_rollback_after_F_eval_stops_before_R(
+        tmp_path, fake_collector, monkeypatch):
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        tmp_path, 'dual_rate_e_pair_s2_20261221_190111')
+    target = _make_handoff_target(
+        tmp_path, source, 'dual_rate_e_pair_s2_20261221_190112')
+    source_before = _tree_hashes(source)
+    t_start = TEST_T0 + 30.0
+    now = [t_start]
+    _install_unified_collector_guard(monkeypatch, lambda: now[0])
+    seen = []
+
+    def evaluator(cfg, ep, filename):
+        arm = Path(cfg.checkpoint_dir).name
+        seen.append((arm, float(now[0] - t_start)))
+        if len(seen) == 1:
+            raise dp.PairInterrupted('pause before first F evaluation')
+        result = reward_pilot.evaluate_checkpoint(cfg, ep, filename)
+        if arm == 'F':
+            prior = json.loads((target / 'elapsed_cumulative.json').read_text(
+                encoding='utf-8'))
+            assert prior['elapsed_s'] == pytest.approx(120.0)
+            now[0] = t_start + 10.0
+        return result
+
+    with pytest.raises(dp.PairInterrupted):
+        dp.execute(target, stop_after='bc_eval', worker=_no_dispatch,
+                   evaluator=evaluator, clock=lambda: now[0])
+    assert seen == [('F', 0.0)]
+    assert (target / 'handoff_verified.json').is_file()
+    assert (target / 'INTERRUPTED').is_file()
+    immutable = [target / 'handoff_verified.json',
+                 target / 'launch_anchor.json']
+    immutable += [target / arm / name for arm in DUAL_RATE_ARMS
+                  for name in e4.handoff_artifact_names(arm)]
+    before = {p.relative_to(target).as_posix(): _sha(p) for p in immutable}
+    now[0] = t_start + 120.0
+
+    def no_copy(*args, **kwargs):
+        raise AssertionError('resume must not re-import handoff artifacts')
+
+    monkeypatch.setattr(dp, '_copy_handoff_file', no_copy)
+    with pytest.raises(e4.DualRateContractError, match='rollback'):
+        dp.execute(target, resume=True, stop_after='bc_eval',
+                   worker=_no_dispatch, evaluator=evaluator,
+                   clock=lambda: now[0])
+    assert seen == [('F', 0.0), ('F', 120.0)]
+    elapsed = json.loads((target / 'elapsed_cumulative.json').read_text(
+        encoding='utf-8'))
+    assert elapsed['elapsed_s'] == pytest.approx(120.0)
+    assert (target / 'F' / 'eval' / 'bc.json').is_file()
+    assert not (target / 'R' / 'eval').exists()
+    assert not (target / 'STOPPED_AFTER_bc_eval').exists()
+    assert not (target / 'stage_stop.json').exists()
+    assert (target / 'FAILED').is_file()
+    assert not (target / 'STOP').exists()
+    assert {p.relative_to(target).as_posix(): _sha(p)
+            for p in immutable} == before
+    assert _tree_hashes(source) == source_before
+
+
+# ---------------------------------------------------------------------------
+# Windows scheduled-task/outer-hidden-launch stubs (no real task registration)
+_STUB_VBS = r'''Option Explicit
+Dim fso, sh, tag, mode, stopAfter, markerDir, sleepMs, rc, f, waitFile, loops
+Set fso = CreateObject("Scripting.FileSystemObject")
+Set sh = CreateObject("WScript.Shell")
+If WScript.Arguments.Count <> 3 Then WScript.Quit 2
+tag = WScript.Arguments(0)
+mode = WScript.Arguments(1)
+stopAfter = WScript.Arguments(2)
+markerDir = sh.Environment("PROCESS")("DR_TEST_MARKER_DIR")
+If markerDir = "" Then WScript.Quit 3
+sleepMs = CLng(sh.Environment("PROCESS")("DR_TEST_SLEEP_MS"))
+If sleepMs < 0 Then sleepMs = 0
+rc = CInt(sh.Environment("PROCESS")("DR_TEST_RC"))
+waitFile = sh.Environment("PROCESS")("DR_TEST_WAIT_FILE")
+Set f = fso.CreateTextFile(markerDir & "\started.txt", True)
+f.WriteLine tag & "|" & mode & "|" & stopAfter
+f.Close
+If waitFile <> "" Then
+    loops = 0
+    Do While Not fso.FileExists(waitFile) And loops < 1200
+        WScript.Sleep 50
+        loops = loops + 1
+    Loop
+End If
+If sleepMs > 0 Then WScript.Sleep sleepMs
+Set f = fso.CreateTextFile(markerDir & "\finished.txt", True)
+f.WriteLine CStr(rc)
+f.Close
+WScript.Quit rc
+'''
+
+_PS_HARNESS = r"""$ErrorActionPreference = 'Stop'
+$global:StubTaskExists = ($env:STUB_TASK_EXISTS -eq '1')
+function Get-ScheduledTask {
+    param([string]$TaskName)
+    if ($global:StubTaskExists) {
+        return [pscustomobject]@{
+            TaskName = $TaskName
+            Settings = [pscustomobject]@{ MultipleInstances = 'IgnoreNew' }
+            Triggers = @()
+        }
+    }
+    return $null
+}
+function New-ScheduledTaskSettingsSet {
+    param([switch]$AllowStartIfOnBatteries, [switch]$DontStopIfGoingOnBatteries,
+          [switch]$StartWhenAvailable, [int]$RestartCount, [TimeSpan]$RestartInterval,
+          [string]$MultipleInstances, [TimeSpan]$ExecutionTimeLimit)
+    return [pscustomobject]@{ MultipleInstances = $MultipleInstances; RestartCount = $RestartCount }
+}
+function New-ScheduledTaskPrincipal {
+    param([string]$UserId, [string]$LogonType)
+    return [pscustomobject]@{ UserId = $UserId; LogonType = $LogonType }
+}
+function New-ScheduledTaskAction {
+    param([string]$Execute, [string]$Argument)
+    return [pscustomobject]@{ Execute = $Execute; Arguments = $Argument }
+}
+function Register-ScheduledTask {
+    param([string]$TaskName, $Settings, $Principal, $Action)
+    $doc = [pscustomobject]@{ verb = 'register'; task = $TaskName; execute = $Action.Execute; arguments = $Action.Arguments }
+    [IO.File]::WriteAllText($env:STUB_ACTION_FILE, ($doc | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+    return [pscustomobject]@{ TaskName = $TaskName }
+}
+function Set-ScheduledTask {
+    param([string]$TaskName, $Action)
+    $doc = [pscustomobject]@{ verb = 'set'; task = $TaskName; execute = $Action.Execute; arguments = $Action.Arguments }
+    [IO.File]::WriteAllText($env:STUB_ACTION_FILE, ($doc | ConvertTo-Json -Depth 5), (New-Object System.Text.UTF8Encoding($false)))
+    return [pscustomobject]@{ TaskName = $TaskName }
+}
+function Start-ScheduledTask {
+    param([string]$TaskName)
+    if ($env:STUB_START_FILE) {
+        [IO.File]::WriteAllText($env:STUB_START_FILE, $TaskName, (New-Object System.Text.UTF8Encoding($false)))
+    }
+}
+function Get-CimInstance { param($Filter) return $null }
+$cmdArgs = @{}
+if ($env:STUB_TAG) { $cmdArgs['Tag'] = $env:STUB_TAG }
+if ($env:STUB_MODE) { $cmdArgs['Mode'] = $env:STUB_MODE }
+if ($env:STUB_STOP) { $cmdArgs['StopAfter'] = $env:STUB_STOP }
+if ($env:STUB_LAUNCH_APPROVED -eq '1') { $cmdArgs['LaunchApproved'] = $true }
+& $env:STUB_PS1 @cmdArgs
+exit $LASTEXITCODE
+"""
+
+_PS_BATCH_HARNESS = _PS_HARNESS.split('$cmdArgs = @{}')[0] + r"""
+$jobs = Get-Content -LiteralPath $args[0] -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach ($job in @($jobs)) {
+    $env:STUB_PS1 = [string]$job.ps1
+    $env:STUB_TAG = [string]$job.tag
+    $env:STUB_MODE = [string]$job.mode
+    $env:STUB_ACTION_FILE = [string]$job.action_file
+    $env:STUB_START_FILE = [string]$job.start_file
+    $env:STUB_TASK_EXISTS = if ($job.task_exists) { '1' } else { '0' }
+    $env:STUB_LAUNCH_APPROVED = if ($job.launch_approved) { '1' } else { '0' }
+    if ($job.stop) { $env:STUB_STOP = [string]$job.stop }
+    else { Remove-Item Env:STUB_STOP -ErrorAction SilentlyContinue }
+    $global:StubTaskExists = [bool]$job.task_exists
+    $cmdArgs = @{}
+    $cmdArgs['Tag'] = [string]$job.tag
+    $cmdArgs['Mode'] = [string]$job.mode
+    if ($job.stop) { $cmdArgs['StopAfter'] = [string]$job.stop }
+    if ($job.launch_approved) { $cmdArgs['LaunchApproved'] = $true }
+    $out = & $env:STUB_PS1 @cmdArgs 2>&1 | Out-String
+    $code = $LASTEXITCODE
+    $text = "RC=$code`n$out"
+    [IO.File]::WriteAllText([string]$job.log_file, $text, (New-Object System.Text.UTF8Encoding($false)))
+}
+"""
+
+_RUN_ACTION_PS1 = r"""$ErrorActionPreference = 'Stop'
+$action = Get-Content -LiteralPath $env:TEST_ACTION_FILE -Raw -Encoding UTF8 | ConvertFrom-Json
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+$p = [System.Diagnostics.Process]::Start($action.execute, $action.arguments)
+$p.WaitForExit()
+$sw.Stop()
+$line = 'OUTER_RC=' + $p.ExitCode + ' OUTER_S=' + $sw.Elapsed.TotalSeconds.ToString('0.000')
+Write-Output $line
+exit $p.ExitCode
+"""
+
+
+def _ps_tool(name):
+    found = shutil.which(name)
+    if found:
+        return found
+    if os.name == 'nt':
+        return shutil.which(name.replace('.exe', ''))
+    return None
+
+
+def _ps_temp_base():
+    ps = _ps_tool('powershell.exe')
+    wscript = _ps_tool('wscript.exe')
+    if not (ps and wscript):
+        pytest.skip('Windows PowerShell/WScript interop not available')
+    if os.name == 'nt':
+        base = Path(tempfile.mkdtemp(prefix='dual_rate_ps_wrap_'))
+        return base, str(base)
+    wslpath = _ps_tool('wslpath')
+    if not wslpath:
+        pytest.skip('wslpath unavailable')
+    out = subprocess.run(
+        [ps, '-NoProfile', '-Command', '[IO.Path]::GetTempPath()'],
+        capture_output=True, text=True, timeout=20, check=True)
+    win_temp = out.stdout.strip().replace('\r', '').replace('\n', '')
+    uni = subprocess.run([wslpath, '-u', win_temp], capture_output=True,
+                         text=True, timeout=20, check=True).stdout.strip()
+    base = Path(uni) / ('dual_rate_ps_wrap_' + uuid.uuid4().hex[:8] + ' spaces')
+    base.mkdir(parents=True, exist_ok=False)
+    win = subprocess.run([wslpath, '-w', str(base)], capture_output=True,
+                         text=True, timeout=20, check=True).stdout.strip()
+    return base, win
+
+
+def _win_for(win_base, local_base, local_path):
+    rel = Path(local_path).relative_to(Path(local_base)).parts
+    sep = '\\' if '\\' in str(win_base) else '/'
+    return sep.join([str(win_base).rstrip('\\/')] + [str(x) for x in rel])
+
+
+def _win_env(extra):
+    env = os.environ.copy()
+    env.update(extra)
+    if os.name != 'nt':
+        current = [x for x in env.get('WSLENV', '').split(':') if x]
+        names = [x.split('/')[0] for x in current]
+        for key in extra:
+            if key not in names and key != 'WSLENV':
+                current.append(key)
+                names.append(key)
+        env['WSLENV'] = ':'.join(current)
+    return env
+
+
+def _ps_project(base, win_base):
+    project = Path(__file__).resolve().parents[1]
+    proj_dir = base / 'project with spaces'
+    scripts = proj_dir / 'scripts' / 'local'
+    scripts.mkdir(parents=True)
+    shutil.copyfile(project / 'scripts/local/dual_rate_pair.ps1',
+                    scripts / 'dual_rate_pair.ps1')
+    shutil.copyfile(project / 'scripts/local/hidden_task.vbs',
+                    scripts / 'hidden_task.vbs')
+    (scripts / 'dual_rate_pair.vbs').write_text(_STUB_VBS, encoding='ascii')
+    subprocess.run(['git', '-C', str(proj_dir), 'init', '-q'], check=True)
+    subprocess.run(['git', '-C', str(proj_dir), 'config', 'core.autocrlf', 'false'],
+                   check=True)
+    subprocess.run(['git', '-C', str(proj_dir), 'config', 'user.email',
+                    'fixture@example.invalid'], check=True)
+    subprocess.run(['git', '-C', str(proj_dir), 'config', 'user.name',
+                    'fixture'], check=True)
+    subprocess.run(['git', '-C', str(proj_dir), 'add', 'scripts'], check=True)
+    subprocess.run(['git', '-C', str(proj_dir), 'commit', '-q', '-m', 'fixture'],
+                   check=True)
+    head = subprocess.run(['git', '-C', str(proj_dir), 'rev-parse', 'HEAD'],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    harness = base / 'task_stub_harness.ps1'
+    harness.write_text(_PS_HARNESS, encoding='ascii')
+    batch = base / 'task_batch_harness.ps1'
+    batch.write_text(_PS_BATCH_HARNESS, encoding='ascii')
+    runner = base / 'run_action.ps1'
+    runner.write_text(_RUN_ACTION_PS1, encoding='ascii')
+    return {
+        'base': base,
+        'win_base': win_base,
+        'local_proj': proj_dir,
+        'win_proj': _win_for(win_base, base, proj_dir),
+        'ps1': scripts / 'dual_rate_pair.ps1',
+        'win_ps1': _win_for(win_base, base, scripts / 'dual_rate_pair.ps1'),
+        'harness_win': _win_for(win_base, base, harness),
+        'batch_harness_win': _win_for(win_base, base, batch),
+        'runner_win': _win_for(win_base, base, runner),
+        'head': head,
+    }
+
+
+def _ps_fixture(project, tag, *, launch_state=False):
+    base = project['base']
+    win_base = project['win_base']
+    root = project['local_proj'] / 'outputs' / 'checkpoints' / 'formation_10kt_1plus108' / tag
+    root.mkdir(parents=True)
+    (root / 'inputs.json').write_text('{}\n', encoding='utf-8')
+    (root / 'gate.ok').write_text('ok\n', encoding='utf-8')
+    approval = {
+        'owner_approved': True, 'tag': tag, 'arms': ['F', 'R'],
+        'approved_commit': project['head'], 'stop_after': 'full',
+        'wall_cap_hours': 4.0,
+    }
+    (root / 'owner_approval.json').write_text(json.dumps(approval), encoding='utf-8')
+    (root / 'criteria.json').write_text(
+        json.dumps({'approved': True, 'status': 'APPROVED',
+                    'tag': tag, 'arms': ['F', 'R'],
+                    'absolute_gate': {'approved': True}},
+                   separators=(',', ':')),
+        encoding='utf-8')
+    (root / 'prepared.json').write_text(
+        json.dumps({'tag': tag, 'synthetic_acceptance': True,
+                    'preflight_skipped': True}), encoding='utf-8')
+    (root / 'fingerprint.json').write_text('{}\n', encoding='utf-8')
+    (root / 'synthetic_acceptance.json').write_text('{}\n', encoding='utf-8')
+    for arm in 'FR':
+        (root / arm).mkdir()
+        (root / arm / 'experiment.yaml').write_text('{}\n', encoding='utf-8')
+    if launch_state:
+        created = time.time() - 2.0
+        (root / 'started').write_text('12345\n', encoding='utf-8')
+        (root / 'launched').write_text(dp._now_iso(created) + '\n', encoding='utf-8')
+        (root / 'launch_anchor.json').write_text(json.dumps({
+            'tag': tag, 'created_epoch': created,
+            'created_at': dp._now_iso(created),
+            'wall_cap_hours': 4.0, 'wall_cap_s': 14400.0,
+            'approved_commit': project['head'], 'approved_stop_after': 'full',
+            'arms': ['F', 'R'], 'deployment_root': project['win_proj'],
+        }), encoding='utf-8')
+    return {
+        'local': root,
+        'win': _win_for(win_base, base, root),
+    }
+
+
+def _state_base(project):
+    return (project['local_proj'] / 'outputs' / 'checkpoints' /
+            'formation_10kt_1plus108' / '.dual_rate_launch_state')
+
+
+def _deployment_key(project):
+    norm = project['win_proj'].replace('/', '\\').rstrip('\\').lower()
+    return hashlib.sha256(norm.encode('utf-8')).hexdigest()[:16]
+
+
+def _state_tag_dir(project, tag):
+    return _state_base(project) / _deployment_key(project) / tag
+
+
+def _attempt_dir(project, tag, attempt):
+    return _state_tag_dir(project, tag) / 'attempts' / attempt
+
+
+def _receipt_path(project, tag, attempt):
+    return _attempt_dir(project, tag, attempt) / 'receipt.json'
+
+
+def _claim_path(project, tag, attempt):
+    return _attempt_dir(project, tag, attempt) / 'claim.json'
+
+
+def _grant_path(project, tag, attempt):
+    return _state_tag_dir(project, tag) / 'dispatches' / f'{attempt}.json'
+
+
+def _active_lock_path(project, tag):
+    return _state_tag_dir(project, tag) / 'active.lock'
+
+
+def _launch_state_files(project, tag):
+    tag_dir = _state_tag_dir(project, tag)
+    if not tag_dir.exists():
+        return []
+    return sorted(p for p in tag_dir.rglob('*') if p.is_file())
+
+
+def _run_ps_stub(project, fixture, tag, mode, stop, *, task_exists=False,
+                 launch_approved=False):
+    base = project['base']
+    action_local = base / f'action_{uuid.uuid4().hex}.json'
+    start_local = base / f'start_{uuid.uuid4().hex}.txt'
+    extra = {
+        'STUB_PS1': project['win_ps1'],
+        'STUB_TAG': tag,
+        'STUB_MODE': mode,
+        'STUB_TASK_EXISTS': '1' if task_exists else '0',
+        'STUB_LAUNCH_APPROVED': '1' if launch_approved else '0',
+        'STUB_ACTION_FILE': _win_for(project['win_base'], base, action_local),
+        'STUB_START_FILE': _win_for(project['win_base'], base, start_local),
+    }
+    if stop is not None:
+        extra['STUB_STOP'] = stop
+    env = _win_env(extra)
+    result = subprocess.run(
+        [_ps_tool('powershell.exe'), '-NoProfile', '-ExecutionPolicy', 'Bypass',
+         '-File', project['harness_win']],
+        env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=30)
+    action = (json.loads(action_local.read_text(encoding='utf-8'))
+              if action_local.is_file() else None)
+    return result, action, action_local, start_local.exists()
+
+
+def _run_outer_action(project, action_file_local, *, sleep_ms=0, rc=0,
+                      wait_file_local=None):
+    base = project['base']
+    marker = base / f'marker_{uuid.uuid4().hex}'
+    marker.mkdir()
+    extra = {
+        'TEST_ACTION_FILE': _win_for(project['win_base'], base, action_file_local),
+        'DR_TEST_MARKER_DIR': _win_for(project['win_base'], base, marker),
+        'DR_TEST_SLEEP_MS': str(int(sleep_ms)),
+        'DR_TEST_RC': str(int(rc)),
+    }
+    if wait_file_local is not None:
+        extra['DR_TEST_WAIT_FILE'] = _win_for(
+            project['win_base'], base, wait_file_local)
+    env = _win_env(extra)
+    started = time.monotonic()
+    result = subprocess.run(
+        [_ps_tool('powershell.exe'), '-NoProfile', '-ExecutionPolicy', 'Bypass',
+         '-File', project['runner_win']],
+        env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=30)
+    return result, time.monotonic() - started, marker
+
+
+def _run_launch_direct(project, tag, inner_mode, stop, attempt, *,
+                       sleep_ms=0, rc=0, timeout=30):
+    base = project['base']
+    marker = base / f'marker_{uuid.uuid4().hex}'
+    marker.mkdir()
+    env = _win_env({
+        'DR_TEST_MARKER_DIR': _win_for(project['win_base'], base, marker),
+        'DR_TEST_SLEEP_MS': str(int(sleep_ms)),
+        'DR_TEST_RC': str(int(rc)),
+    })
+    result = subprocess.run(
+        [_ps_tool('powershell.exe'), '-NoProfile', '-NonInteractive',
+         '-ExecutionPolicy', 'Bypass', '-File', project['win_ps1'],
+         '-Tag', tag, '-Mode', 'launch', '-InnerMode', inner_mode,
+         '-StopAfter', stop, '-AttemptId', attempt],
+        env=env, capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=timeout)
+    return result, marker
+
+
+def _wait_file(path, timeout=12.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if Path(path).is_file():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _run_verify(project, tag, mode, stop, attempt):
+    return subprocess.run(
+        [_ps_tool('powershell.exe'), '-NoProfile', '-ExecutionPolicy', 'Bypass',
+         '-File', project['win_ps1'], '-Tag', tag, '-Mode', 'verify',
+         '-InnerMode', mode, '-StopAfter', stop, '-AttemptId', attempt],
+        capture_output=True, text=True, encoding='utf-8', errors='replace',
+        timeout=30)
+
+
+def _parse_outer_elapsed(text):
+    m = re.search(r'OUTER_RC=(-?\d+) OUTER_S=([0-9.]+)', text)
+    return (int(m.group(1)), float(m.group(2))) if m else (None, None)
+
+
+def _attempt_from_action(action):
+    m = re.search(r'-AttemptId ([A-Za-z0-9_.-]+)', action['arguments'])
+    assert m, action['arguments']
+    return m.group(1)
+
+
+def test_e4_ps1_hidden_launch_actions_keep_all_stops_and_modes():
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    jobs = []
+    specs = []
+    for idx, (mode, task_exists, launch_state, approved, inner_mode) in enumerate((
+            ('register', False, False, False, 'run'),
+            ('start', True, False, True, 'run'),
+            ('resume', True, True, False, 'resume'))):
+        tag = f'dual_rate_e_pair_s2_20261222_15100{idx}'
+        fixture = _ps_fixture(project, tag, launch_state=launch_state)
+        for stop in ('collect', 'fit', 'bc_eval', 'full'):
+            action_local = base / f'action_{uuid.uuid4().hex}.json'
+            start_local = base / f'start_{uuid.uuid4().hex}.txt'
+            log_local = base / f'log_{uuid.uuid4().hex}.txt'
+            jobs.append({
+                'ps1': project['win_ps1'], 'tag': tag, 'mode': mode, 'stop': stop,
+                'task_exists': task_exists, 'launch_approved': approved,
+                'action_file': _win_for(win_base, base, action_local),
+                'start_file': _win_for(win_base, base, start_local),
+                'log_file': _win_for(win_base, base, log_local),
+            })
+            specs.append((mode, stop, inner_mode, action_local, start_local, log_local))
+    jobs_file = base / 'action_jobs.json'
+    jobs_file.write_text(json.dumps(jobs), encoding='utf-8')
+    batch = subprocess.run(
+        [_ps_tool('powershell.exe'), '-NoProfile', '-ExecutionPolicy', 'Bypass',
+         '-File', project['batch_harness_win'],
+         _win_for(win_base, base, jobs_file)],
+        env=_win_env({}), capture_output=True, text=True,
+        encoding='utf-8', errors='replace', timeout=60)
+    assert batch.returncode == 0, (batch.stdout, batch.stderr)
+    for job, (mode, stop, inner_mode, action_local, start_local, log_local) in zip(jobs, specs):
+        text = log_local.read_text(encoding='utf-8')
+        assert text.startswith('RC=0\n'), (mode, stop, text)
+        assert action_local.is_file(), (mode, stop, text)
+        action = json.loads(action_local.read_text(encoding='utf-8'))
+        assert action['verb'] == ('register' if mode == 'register' else 'set')
+        assert action['execute'] == 'wscript.exe'
+        args = action['arguments']
+        assert 'hidden_task.vbs' in args
+        assert 'powershell.exe' in args
+        assert '-Mode launch' in args
+        assert f'-InnerMode {inner_mode}' in args
+        assert f'-StopAfter {stop}' in args
+        assert 'dual_rate_pair.vbs' not in args
+        assert project['win_ps1'] in args
+        attempt = _attempt_from_action(action)
+        if mode == 'register':
+            assert not start_local.exists()
+        else:
+            assert start_local.exists()
+            assert f'LAUNCH_ATTEMPT={attempt}' in text
+            assert _grant_path(project, job['tag'], attempt).is_file()
+
+
+def test_e4_ps1_hidden_outer_returns_before_inner_and_receipt_records_real_rc():
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    tag = 'dual_rate_e_pair_s2_20261222_152001'
+    fixture = _ps_fixture(project, tag)
+    result, action, action_file, start_called = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit', task_exists=True, launch_approved=True)
+    assert result.returncode == 0 and action is not None and start_called
+    attempt = _attempt_from_action(action)
+    outer_result, outer_s, marker = _run_outer_action(
+        project, action_file, sleep_ms=2000, rc=0)
+    assert outer_result.returncode == 0, outer_result.stderr
+    outer_rc, outer_process_s = _parse_outer_elapsed(outer_result.stdout)
+    assert outer_rc == 0 and outer_process_s is not None and outer_process_s < 1.5
+    assert not (marker / 'finished.txt').exists(), 'outer action must return before inner exits'
+    assert _wait_file(marker / 'started.txt', timeout=10), 'inner stub did not start'
+    assert (marker / 'started.txt').read_text(encoding='ascii').strip() == f'{tag}|run|fit'
+    assert not (marker / 'finished.txt').exists(), 'inner stub must still be alive after outer return'
+    receipt_path = _receipt_path(project, tag, attempt)
+    assert not receipt_path.is_relative_to(fixture['local'])
+    assert _wait_file(receipt_path, timeout=12), 'per-attempt receipt not written'
+    receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+    assert receipt['schema'] == 'dual_rate_launch_receipt_v1'
+    assert receipt['completion_scope'] == 'launch_receipt_only_not_experiment_completion'
+    assert receipt['tag'] == tag and receipt['mode'] == 'run'
+    assert receipt['stop_after'] == 'fit' and receipt['attempt_id'] == attempt
+    assert receipt['inner_returncode'] == 0
+    assert receipt['inner_error'] in (None, '')
+    assert receipt['inner_pid'] and receipt['wrapper_pid']
+    assert receipt['outer_launcher'] == 'hidden_task.vbs'
+    assert receipt['inner_script'] == 'dual_rate_pair.vbs'
+    assert receipt['deployment_root'].lower() == project['win_proj'].lower()
+    assert receipt['owner_approval_sha256'] == _sha(fixture['local'] / 'owner_approval.json')
+    assert receipt['dispatch_grant_sha256'] == _sha(_grant_path(project, tag, attempt))
+    verify = _run_verify(project, tag, 'run', 'fit', attempt)
+    assert verify.returncode == 0 and f'LAUNCH_RECEIPT_OK attempt={attempt}' in verify.stdout
+    assert 'EXPERIMENT_COMPLETE=false' in verify.stdout
+
+
+def test_e4_ps1_nonzero_missing_stale_receipts_and_duplicate_trigger_not_success():
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    tag = 'dual_rate_e_pair_s2_20261222_153001'
+    fixture = _ps_fixture(project, tag)
+    result, action, action_file, _ = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit', task_exists=True, launch_approved=True)
+    assert result.returncode == 0 and action is not None
+    attempt_a = _attempt_from_action(action)
+    outer, _, marker = _run_outer_action(project, action_file, sleep_ms=200, rc=7)
+    assert outer.returncode == 0, 'outer wrapper exit must not represent inner failure'
+    assert _parse_outer_elapsed(outer.stdout)[0] == 0
+    receipt_a = _receipt_path(project, tag, attempt_a)
+    assert _wait_file(receipt_a, timeout=12)
+    rec_a = json.loads(receipt_a.read_text(encoding='utf-8'))
+    assert rec_a['inner_returncode'] == 7
+    verify_a = _run_verify(project, tag, 'run', 'fit', attempt_a)
+    assert verify_a.returncode == 7
+    assert 'LAUNCH_RECEIPT_FAILED' in verify_a.stdout
+    assert 'LAUNCH_RECEIPT_OK' not in verify_a.stdout
+    assert 'EXPERIMENT_COMPLETE=false' in verify_a.stdout
+
+    # Missing receipt is not success even if another old receipt is valid.
+    missing = _run_verify(project, tag, 'run', 'fit', 'missing_attempt_0001')
+    assert missing.returncode == 5 and 'missing launch receipt' in missing.stderr
+    wrong_stop = _run_verify(project, tag, 'run', 'full', attempt_a)
+    assert wrong_stop.returncode == 5 and 'stop_after_mismatch' in wrong_stop.stderr
+    wrong_mode = _run_verify(project, tag, 'resume', 'fit', attempt_a)
+    assert wrong_mode.returncode == 5 and 'mode_mismatch' in wrong_mode.stderr
+
+    # A new attempt with an outer success but not-yet-written receipt must not
+    # reuse attempt A's old receipt.
+    result_b, action_b, action_file_b, _ = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit', task_exists=True, launch_approved=True)
+    assert result_b.returncode == 0 and action_b is not None
+    attempt_b = _attempt_from_action(action_b)
+    assert attempt_b != attempt_a
+    outer_b, _, marker_b = _run_outer_action(project, action_file_b, sleep_ms=1800, rc=0)
+    assert outer_b.returncode == 0
+    assert not (marker_b / 'finished.txt').exists()
+    assert _wait_file(_claim_path(project, tag, attempt_b), timeout=12)
+    early = _run_verify(project, tag, 'run', 'fit', attempt_b)
+    assert early.returncode == 5 and 'incomplete launch' in early.stderr
+    receipt_b = _receipt_path(project, tag, attempt_b)
+    assert _wait_file(receipt_b, timeout=12)
+    verify_b = _run_verify(project, tag, 'run', 'fit', attempt_b)
+    assert verify_b.returncode == 0 and f'LAUNCH_RECEIPT_OK attempt={attempt_b}' in verify_b.stdout
+    assert rec_a['inner_returncode'] == 7
+
+    # Duplicate trigger (existing started marker) and duplicate launch attempt
+    # are rejected without overwriting receipt A.
+    dup_tag = 'dual_rate_e_pair_s2_20261222_153002'
+    dup_fixture = _ps_fixture(project, dup_tag)
+    (dup_fixture['local'] / 'started').write_text('1\n', encoding='utf-8')
+    dup_res, dup_action, dup_file, _ = _run_ps_stub(
+        project, dup_fixture, dup_tag, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert dup_res.returncode == 5
+    assert 'Repeated trigger rejected' in dup_res.stderr
+    assert dup_action is None and not dup_file.exists()
+    before = receipt_a.read_bytes()
+    dup_launch, dup_marker = _run_launch_direct(project, tag, 'run', 'fit', attempt_a)
+    assert dup_launch.returncode == 5
+    assert 'already exists' in dup_launch.stderr
+    assert not (dup_marker / 'started.txt').exists()
+    assert receipt_a.read_bytes() == before
+
+
+def test_e4_ps1_launch_state_outside_tag_and_synthetic_handoff_flow(
+        tmp_path, fake_collector, monkeypatch):
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    monkeypatch.setattr(sys.modules[__name__], 'FIXTURE_COMMIT', project['head'])
+    parent = (project['local_proj'] / 'outputs' / 'checkpoints' /
+              'formation_10kt_1plus108')
+    parent.mkdir(parents=True, exist_ok=True)
+    _setup_ok_collector(tmp_path, monkeypatch)
+    source = _make_fit_stopped_source(
+        parent, 'dual_rate_e_pair_s2_20261222_180001')
+    target = _make_handoff_target(
+        parent, source, 'dual_rate_e_pair_s2_20261222_180002',
+        source_commit=project['head'])
+    tag = target.name
+    source_before = _tree_hashes(source)
+    target_before = _tree_hashes(target)
+
+    def preflight():
+        with _unified_clock(lambda: TEST_T0 + 30):
+            return dp._preflight_execute(
+                target, False, 'bc_eval', lambda: TEST_T0 + 30)
+
+    assert preflight()['handoff']
+    result, action, action_file, start_called = _run_ps_stub(
+        project, {'local': target}, tag, 'start', 'bc_eval',
+        task_exists=True, launch_approved=True)
+    assert result.returncode == 0 and action is not None and start_called
+    attempt = _attempt_from_action(action)
+    release = base / f'release_{uuid.uuid4().hex}.txt'
+    outer, _, marker = _run_outer_action(
+        project, action_file, wait_file_local=release)
+    assert outer.returncode == 0
+    assert _parse_outer_elapsed(outer.stdout)[0] == 0
+    assert _wait_file(marker / 'started.txt', timeout=10)
+    assert (marker / 'started.txt').read_text(encoding='ascii').strip() == \
+        f'{tag}|run|bc_eval'
+    # During the live stub: state is outside tag/arms, preflight still clean.
+    assert not (marker / 'finished.txt').exists()
+    assert _active_lock_path(project, tag).is_file()
+    assert preflight()['handoff']
+    assert _tree_hashes(target) == target_before
+    state_files = _launch_state_files(project, tag)
+    assert state_files
+    for path in state_files:
+        assert not path.is_relative_to(target)
+        assert not path.is_relative_to(source)
+    assert _grant_path(project, tag, attempt).is_file()
+    assert _claim_path(project, tag, attempt).is_file()
+    assert not _receipt_path(project, tag, attempt).exists()
+    assert not (marker / 'finished.txt').exists()
+    release.write_text('go\n', encoding='ascii')
+    # After the inner stub exits: receipt outside tag, preflight still clean.
+    receipt_path = _receipt_path(project, tag, attempt)
+    assert _wait_file(receipt_path, timeout=15)
+    receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+    assert receipt['inner_returncode'] == 0
+    assert _tree_hashes(target) == target_before
+    assert preflight()['handoff']
+    assert not _active_lock_path(project, tag).exists()
+    verify = _run_verify(project, tag, 'run', 'bc_eval', attempt)
+    assert verify.returncode == 0 and 'EXPERIMENT_COMPLETE=false' in verify.stdout
+
+    # Complete synthetic fit -> bc_eval handoff via the existing fake collector
+    # in the same directory layout: one evaluation per arm, source unchanged,
+    # and no collect/fit worker dispatch.
+    eval_calls = []
+
+    def evaluator(cfg, ep, filename):
+        eval_calls.append((Path(cfg.checkpoint_dir).name, ep, filename))
+        return reward_pilot.evaluate_checkpoint(cfg, ep, filename)
+
+    def no_worker(*args, **kwargs):
+        raise AssertionError('handoff target must never dispatch collect/fit')
+
+    out = dp.execute(target, stop_after='bc_eval', worker=no_worker,
+                     evaluator=evaluator, clock=lambda: TEST_T0 + 30)
+    assert out['stage'] == 'bc_eval'
+    assert eval_calls == [('F', 0, 'bc_warmstart.pt'),
+                          ('R', 0, 'bc_warmstart.pt')]
+    assert _tree_hashes(source) == source_before
+    assert (target / 'handoff_verified.json').is_file()
+    assert (target / 'bc_pair_verified.json').is_file()
+    for arm in DUAL_RATE_ARMS:
+        assert (target / f'arm_bc_verified.{arm}.json').is_file()
+        e4.validate_bc_arm_marker(target, arm)
+        assert (target / arm / 'eval' / 'bc.json').is_file()
+        for name in e4.handoff_artifact_names(arm):
+            assert _sha(target / arm / name) == _sha(source / arm / name)
+    assert (target / 'STOPPED_AFTER_bc_eval').is_file()
+    assert not (target / 'FAILED').exists()
+    assert not (target / 'FINISHED').exists()
+    assert all(not p.is_relative_to(target)
+               for p in _launch_state_files(project, tag))
+
+
+@pytest.mark.parametrize('rc', [0, 7])
+def test_e4_ps1_same_attempt_duplicate_and_overlap_single_dispatch(rc):
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    tag = f'dual_rate_e_pair_s2_20261222_18100{rc % 10}'
+    fixture = _ps_fixture(project, tag)
+    res_a, action_a, action_file_a, _ = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert res_a.returncode == 0 and action_a is not None
+    attempt_a = _attempt_from_action(action_a)
+    res_b, action_b, action_file_b, _ = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert res_b.returncode == 0 and action_b is not None
+    attempt_b = _attempt_from_action(action_b)
+    assert attempt_b != attempt_a
+
+    release_a = base / f'release_{uuid.uuid4().hex}.txt'
+    outer, _, marker_a = _run_outer_action(
+        project, action_file_a, wait_file_local=release_a, rc=rc)
+    assert outer.returncode == 0
+    outer_rc, outer_s = _parse_outer_elapsed(outer.stdout)
+    assert outer_rc == 0 and outer_s is not None and outer_s < 1.5
+    assert _wait_file(marker_a / 'started.txt', timeout=10)
+    assert not (marker_a / 'finished.txt').exists()
+    receipt_a = _receipt_path(project, tag, attempt_a)
+    assert not receipt_a.exists()
+    assert _active_lock_path(project, tag).is_file()
+
+    dup, marker_dup = _run_launch_direct(
+        project, tag, 'run', 'fit', attempt_a, sleep_ms=200, rc=99)
+    assert dup.returncode == 5
+    assert 'attempt already claimed' in dup.stderr
+    assert not (marker_dup / 'started.txt').exists()
+    overlap, marker_b = _run_launch_direct(
+        project, tag, 'run', 'fit', attempt_b, sleep_ms=200, rc=88)
+    assert overlap.returncode == 5
+    assert 'overlapping active launch for tag' in overlap.stderr
+    assert f'attempt={attempt_a}' in overlap.stderr
+    assert not (marker_b / 'started.txt').exists()
+    assert not _receipt_path(project, tag, attempt_b).exists()
+    assert not (marker_a / 'finished.txt').exists()
+    release_a.write_text('go\n', encoding='ascii')
+
+    assert _wait_file(receipt_a, timeout=15)
+    receipt = json.loads(receipt_a.read_text(encoding='utf-8'))
+    assert receipt['inner_returncode'] == rc
+    assert _wait_file(marker_a / 'finished.txt', timeout=5)
+    assert int((marker_a / 'finished.txt').read_text(encoding='ascii').strip()) == rc
+    verify_a = _run_verify(project, tag, 'run', 'fit', attempt_a)
+    assert verify_a.returncode == rc
+    if rc:
+        assert 'LAUNCH_RECEIPT_FAILED' in verify_a.stdout
+    else:
+        assert 'LAUNCH_RECEIPT_OK' in verify_a.stdout
+    verify_b = _run_verify(project, tag, 'run', 'fit', attempt_b)
+    assert verify_b.returncode == 5 and 'missing launch receipt' in verify_b.stderr
+    assert 'LAUNCH_RECEIPT_OK' not in verify_b.stdout
+    assert not _receipt_path(project, tag, attempt_b).exists()
+
+    before = receipt_a.read_bytes()
+    replay, marker_replay = _run_launch_direct(
+        project, tag, 'run', 'fit', attempt_a, sleep_ms=200, rc=55)
+    assert replay.returncode == 5
+    assert 'already exists' in replay.stderr
+    assert not (marker_replay / 'started.txt').exists()
+    assert receipt_a.read_bytes() == before
+
+
+def test_e4_ps1_interrupted_claim_without_receipt_reports_incomplete():
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    tag = 'dual_rate_e_pair_s2_20261222_182001'
+    fixture = _ps_fixture(project, tag)
+    res_a, action_a, _, _ = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert res_a.returncode == 0 and action_a is not None
+    attempt_a = _attempt_from_action(action_a)
+    res_b, action_b, _, _ = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert res_b.returncode == 0 and action_b is not None
+    attempt_b = _attempt_from_action(action_b)
+    marker = base / f'marker_{uuid.uuid4().hex}'
+    marker.mkdir()
+    env = _win_env({
+        'DR_TEST_MARKER_DIR': _win_for(project['win_base'], base, marker),
+        'DR_TEST_SLEEP_MS': '2500',
+        'DR_TEST_RC': '0',
+    })
+    proc = subprocess.Popen(
+        [_ps_tool('powershell.exe'), '-NoProfile', '-NonInteractive',
+         '-ExecutionPolicy', 'Bypass', '-File', project['win_ps1'],
+         '-Tag', tag, '-Mode', 'launch', '-InnerMode', 'run',
+         '-StopAfter', 'fit', '-AttemptId', attempt_a],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True, encoding='utf-8', errors='replace')
+    try:
+        assert _wait_file(marker / 'started.txt', timeout=12)
+        assert _wait_file(_claim_path(project, tag, attempt_a), timeout=12)
+        assert _wait_file(_active_lock_path(project, tag), timeout=12)
+        assert not _receipt_path(project, tag, attempt_a).exists()
+        proc.kill()
+        proc.wait(timeout=10)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=10)
+    assert _wait_file(marker / 'finished.txt', timeout=10)
+    receipt_a = _receipt_path(project, tag, attempt_a)
+    assert not receipt_a.exists()
+    assert _claim_path(project, tag, attempt_a).is_file()
+    assert _active_lock_path(project, tag).is_file()
+
+    verify_a = _run_verify(project, tag, 'run', 'fit', attempt_a)
+    assert verify_a.returncode == 5
+    assert 'incomplete launch (claim exists without receipt)' in verify_a.stderr
+    assert 'LAUNCH_RECEIPT_OK' not in verify_a.stdout
+    retry_a, marker_retry = _run_launch_direct(
+        project, tag, 'run', 'fit', attempt_a, sleep_ms=200, rc=0)
+    assert retry_a.returncode == 5
+    assert 'attempt already claimed' in retry_a.stderr
+    assert not (marker_retry / 'started.txt').exists()
+    overlap_b, marker_b = _run_launch_direct(
+        project, tag, 'run', 'fit', attempt_b, sleep_ms=200, rc=0)
+    assert overlap_b.returncode == 5
+    assert 'overlapping active launch for tag' in overlap_b.stderr
+    assert not (marker_b / 'started.txt').exists()
+    assert not receipt_a.exists()
+    verify_b = _run_verify(project, tag, 'run', 'fit', attempt_b)
+    assert verify_b.returncode == 5 and 'missing launch receipt' in verify_b.stderr
+
+
+def test_e4_ps1_launch_requires_grant_approval_anchor_and_unexpired():
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+
+    # Register alone creates an action but no dispatch grant and no launch.
+    tag_reg = 'dual_rate_e_pair_s2_20261222_183001'
+    fx_reg = _ps_fixture(project, tag_reg)
+    r_reg, a_reg, _, _ = _run_ps_stub(
+        project, fx_reg, tag_reg, 'register', 'fit',
+        task_exists=False, launch_approved=False)
+    assert r_reg.returncode == 0 and a_reg is not None
+    att_reg = _attempt_from_action(a_reg)
+    assert not _grant_path(project, tag_reg, att_reg).exists()
+    launch_reg, marker_reg = _run_launch_direct(
+        project, tag_reg, 'run', 'fit', att_reg)
+    assert launch_reg.returncode == 5
+    assert 'missing dispatch grant' in launch_reg.stderr
+    assert not (marker_reg / 'started.txt').exists()
+    assert not _receipt_path(project, tag_reg, att_reg).exists()
+
+    # Invalid approval rejected even when the grant exists.
+    tag_appr = 'dual_rate_e_pair_s2_20261222_183002'
+    fx_appr = _ps_fixture(project, tag_appr)
+    r_appr, a_appr, _, _ = _run_ps_stub(
+        project, fx_appr, tag_appr, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert r_appr.returncode == 0 and a_appr is not None
+    att_appr = _attempt_from_action(a_appr)
+    approval_path = fx_appr['local'] / 'owner_approval.json'
+    doc = json.loads(approval_path.read_text(encoding='utf-8'))
+    doc['owner_approved'] = False
+    approval_path.write_text(json.dumps(doc), encoding='utf-8')
+    launch_appr, marker_appr = _run_launch_direct(
+        project, tag_appr, 'run', 'fit', att_appr)
+    assert launch_appr.returncode == 5
+    assert 'owner_approved is not true' in launch_appr.stderr
+    assert not (marker_appr / 'started.txt').exists()
+
+    # Missing recovery anchor rejected for resume.
+    tag_anchor = 'dual_rate_e_pair_s2_20261222_183003'
+    fx_anchor = _ps_fixture(project, tag_anchor, launch_state=True)
+    r_anchor, a_anchor, _, _ = _run_ps_stub(
+        project, fx_anchor, tag_anchor, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert r_anchor.returncode == 0 and a_anchor is not None
+    att_anchor = _attempt_from_action(a_anchor)
+    (fx_anchor['local'] / 'launch_anchor.json').unlink()
+    launch_anchor, marker_anchor = _run_launch_direct(
+        project, tag_anchor, 'resume', 'fit', att_anchor)
+    assert launch_anchor.returncode == 5
+    assert 'recovery anchor missing' in launch_anchor.stderr
+    assert not (marker_anchor / 'started.txt').exists()
+
+    # Expired dispatch grant rejected.
+    tag_grant = 'dual_rate_e_pair_s2_20261222_183004'
+    fx_grant = _ps_fixture(project, tag_grant, launch_state=True)
+    r_grant, a_grant, _, _ = _run_ps_stub(
+        project, fx_grant, tag_grant, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert r_grant.returncode == 0 and a_grant is not None
+    att_grant = _attempt_from_action(a_grant)
+    grant_path = _grant_path(project, tag_grant, att_grant)
+    grant = json.loads(grant_path.read_text(encoding='utf-8'))
+    now = time.time()
+    grant['dispatched_at'] = dp._now_iso(now - 120.0)
+    grant['expires_at'] = dp._now_iso(now - 60.0)
+    grant_path.write_text(json.dumps(grant), encoding='utf-8')
+    launch_grant, marker_grant = _run_launch_direct(
+        project, tag_grant, 'resume', 'fit', att_grant)
+    assert launch_grant.returncode == 5
+    assert 'dispatch_grant_expired' in launch_grant.stderr
+    assert not (marker_grant / 'started.txt').exists()
+
+    # Expired wall-cap anchor rejected read-only (no STOP mutation, no stub).
+    tag_cap = 'dual_rate_e_pair_s2_20261222_183005'
+    fx_cap = _ps_fixture(project, tag_cap, launch_state=True)
+    r_cap, a_cap, _, _ = _run_ps_stub(
+        project, fx_cap, tag_cap, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert r_cap.returncode == 0 and a_cap is not None
+    att_cap = _attempt_from_action(a_cap)
+    anchor_path = fx_cap['local'] / 'launch_anchor.json'
+    anchor = json.loads(anchor_path.read_text(encoding='utf-8'))
+    old = time.time() - 4 * 3600.0 - 10.0
+    anchor['created_epoch'] = old
+    anchor['created_at'] = dp._now_iso(old)
+    anchor_path.write_text(json.dumps(anchor), encoding='utf-8')
+    launch_cap, marker_cap = _run_launch_direct(
+        project, tag_cap, 'resume', 'fit', att_cap)
+    assert launch_cap.returncode == 5
+    assert 'wall_cap_expired' in launch_cap.stderr
+    assert not (marker_cap / 'started.txt').exists()
+    assert not (fx_cap['local'] / 'STOP').exists()
+
+    # Mode/stop/current-version identity mismatches rejected before stub start.
+    tag_id = 'dual_rate_e_pair_s2_20261222_183006'
+    fx_id = _ps_fixture(project, tag_id)
+    r_id, a_id, _, _ = _run_ps_stub(
+        project, fx_id, tag_id, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert r_id.returncode == 0 and a_id is not None
+    att_id = _attempt_from_action(a_id)
+    launch_stop, marker_stop = _run_launch_direct(
+        project, tag_id, 'run', 'full', att_id)
+    assert launch_stop.returncode == 5 and 'stop_after_mismatch' in launch_stop.stderr
+    assert not (marker_stop / 'started.txt').exists()
+    launch_mode, marker_mode = _run_launch_direct(
+        project, tag_id, 'resume', 'fit', att_id)
+    assert launch_mode.returncode == 5 and 'mode_mismatch' in launch_mode.stderr
+    assert not (marker_mode / 'started.txt').exists()
+    (project['local_proj'] / '.git_commit').write_text('b' * 40 + '\n', encoding='utf-8')
+    try:
+        launch_ver, marker_ver = _run_launch_direct(
+            project, tag_id, 'run', 'fit', att_id)
+        assert launch_ver.returncode == 5
+        assert 'does not match actual HEAD' in launch_ver.stderr
+        assert not (marker_ver / 'started.txt').exists()
+    finally:
+        (project['local_proj'] / '.git_commit').unlink()
+
+
+def test_e4_ps1_verify_rejects_malformed_receipts_and_preserves_rc():
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    tag = 'dual_rate_e_pair_s2_20261222_184001'
+    fixture = _ps_fixture(project, tag)
+    result, action, action_file, _ = _run_ps_stub(
+        project, fixture, tag, 'start', 'fit',
+        task_exists=True, launch_approved=True)
+    assert result.returncode == 0 and action is not None
+    attempt = _attempt_from_action(action)
+    outer, _, _ = _run_outer_action(project, action_file, sleep_ms=100, rc=0)
+    assert outer.returncode == 0
+    receipt_path = _receipt_path(project, tag, attempt)
+    assert _wait_file(receipt_path, timeout=12)
+    valid_bytes = receipt_path.read_bytes()
+    valid = json.loads(valid_bytes.decode('utf-8'))
+    ok = _run_verify(project, tag, 'run', 'fit', attempt)
+    assert ok.returncode == 0 and 'LAUNCH_RECEIPT_OK' in ok.stdout
+
+    def partial(doc):
+        for key in ('inner_pid', 'wrapper_pid', 'completion_scope', 'inner_error'):
+            doc.pop(key, None)
+
+    def wrong_tag(doc):
+        doc['tag'] = 'dual_rate_e_pair_s2_20000101_000001'
+
+    def wrong_mode(doc):
+        doc['mode'] = 'resume'
+
+    def wrong_stop(doc):
+        doc['stop_after'] = 'full'
+
+    def wrong_script(doc):
+        doc['inner_script'] = 'direct'
+
+    def extra_field(doc):
+        doc['unexpected'] = True
+
+    def invert_end(doc):
+        doc['inner_ended_at'] = '2000-01-01T00:00:00+00:00'
+
+    def invert_receipt(doc):
+        doc['receipt_written_at'] = '2000-01-01T00:00:00+00:00'
+
+    def success_with_error(doc):
+        doc['inner_returncode'] = 0
+        doc['inner_error'] = 'simulated failure'
+        doc['inner_pid'] = valid['inner_pid'] or 1234
+
+    def success_without_pid(doc):
+        doc['inner_returncode'] = 0
+        doc['inner_error'] = None
+        doc['inner_pid'] = None
+
+    def approval_hash_mismatch(doc):
+        doc['owner_approval_sha256'] = '0' * 64
+
+    cases = (
+        ('partial', partial, 'missing:'),
+        ('wrong_tag', wrong_tag, 'tag_mismatch'),
+        ('wrong_mode', wrong_mode, 'mode_mismatch'),
+        ('wrong_stop', wrong_stop, 'stop_after_mismatch'),
+        ('wrong_script', wrong_script, 'inner_script_mismatch'),
+        ('extra_field', extra_field, 'extra:unexpected'),
+        ('invert_end', invert_end, 'time_inversion_inner'),
+        ('invert_receipt', invert_receipt, 'time_inversion_receipt'),
+        ('success_with_error', success_with_error, 'success_with_error'),
+        ('success_without_pid', success_without_pid, 'success_without_inner_pid'),
+        ('approval_hash', approval_hash_mismatch, 'owner_approval_sha256_mismatch'),
+    )
+    try:
+        for name, mutate, expected in cases:
+            doc = json.loads(valid_bytes.decode('utf-8'))
+            mutate(doc)
+            receipt_path.write_text(json.dumps(doc), encoding='utf-8')
+            bad = _run_verify(project, tag, 'run', 'fit', attempt)
+            assert bad.returncode == 5, (name, bad.stdout, bad.stderr)
+            assert expected in bad.stderr, (name, bad.stderr)
+            assert 'LAUNCH_RECEIPT_OK' not in bad.stdout
+    finally:
+        receipt_path.write_bytes(valid_bytes)
+    assert _run_verify(project, tag, 'run', 'fit', attempt).returncode == 0
+
+def test_e4_ps1_resume_launch_checks_anchor_and_records_receipt():
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    tag = 'dual_rate_e_pair_s2_20261222_185001'
+    fixture = _ps_fixture(project, tag, launch_state=True)
+    res, action, _, start_called = _run_ps_stub(
+        project, fixture, tag, 'resume', 'bc_eval',
+        task_exists=True, launch_approved=False)
+    assert res.returncode == 0 and action is not None and start_called
+    attempt = _attempt_from_action(action)
+    grant = json.loads(_grant_path(project, tag, attempt).read_text(encoding='utf-8'))
+    assert grant['mode'] == 'resume' and grant['stop_after'] == 'bc_eval'
+    launch, marker = _run_launch_direct(
+        project, tag, 'resume', 'bc_eval', attempt, sleep_ms=100, rc=0)
+    assert launch.returncode == 0, launch.stderr
+    started = marker / 'started.txt'
+    assert started.is_file()
+    assert started.read_text(encoding='ascii').strip() == f'{tag}|resume|bc_eval'
+    receipt_path = _receipt_path(project, tag, attempt)
+    assert _wait_file(receipt_path, timeout=12)
+    receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+    assert receipt['mode'] == 'resume' and receipt['stop_after'] == 'bc_eval'
+    assert receipt['inner_returncode'] == 0
+    assert not _active_lock_path(project, tag).exists()
+    verify = _run_verify(project, tag, 'resume', 'bc_eval', attempt)
+    assert verify.returncode == 0 and 'EXPERIMENT_COMPLETE=false' in verify.stdout
+
+
+def _wsl_runtime_for_project(project):
+    runtime = e4.collect_runtime_version(project['local_proj'])
+    assert runtime['deployment_root'] == str(project['local_proj'].resolve())
+    assert runtime['git_commit'] == project['head']
+    assert runtime['metadata_git_commit'] == project['head']
+    assert runtime['frozen_source_clean'] is True
+    return runtime
+
+
+def _rewrite_anchor_fields(root, **fields):
+    path = Path(root) / 'launch_anchor.json'
+    doc = json.loads(path.read_text(encoding='utf-8'))
+    doc.update(fields)
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    return path
+
+
+def _make_wsl_resume_fixture(project, tag, *, stop_after='fit',
+                             wall_cap_hours=4.0, created_epoch=None):
+    fixture = _ps_fixture(project, tag, launch_state=False)
+    root = fixture['local']
+    approval_path = root / 'owner_approval.json'
+    approval = json.loads(approval_path.read_text(encoding='utf-8'))
+    approval['stop_after'] = stop_after
+    approval['wall_cap_hours'] = float(wall_cap_hours)
+    approval_path.write_text(json.dumps(approval), encoding='utf-8')
+    runtime = _wsl_runtime_for_project(project)
+    auth = {
+        'approval': approval,
+        'approved_commit': runtime['git_commit'],
+        'approved_stop_after': stop_after,
+        'wall_cap_hours': float(wall_cap_hours),
+        'runtime_version': runtime,
+    }
+    created = time.time() - 5.0 if created_epoch is None else float(created_epoch)
+    anchor = dp._ensure_launch_anchor(root, lambda: created, auth=auth)
+    assert e4.validate_anchor_authorization(anchor, auth)
+    assert anchor['deployment_root'] == str(project['local_proj'].resolve())
+    (root / 'started').write_text('12345\n', encoding='utf-8')
+    (root / 'launched').write_text(dp._now_iso(created) + '\n', encoding='utf-8')
+    return fixture, anchor
+
+
+def _make_wsl_handoff_resume_fixture(project, source_tag, target_tag, *,
+                                     anchor_age_s=60.0, wait_s=600.0,
+                                     source_elapsed_s=3600.0):
+    parent = (project['local_proj'] / 'outputs' / 'checkpoints' /
+              'formation_10kt_1plus108')
+    parent.mkdir(parents=True, exist_ok=True)
+    now = time.time()
+    t_anchor = now - float(anchor_age_s)
+    source_stop = t_anchor - float(wait_s)
+    base_t0 = source_stop - float(source_elapsed_s)
+    source = _make_fit_stopped_source(
+        parent, source_tag, elapsed_s=source_elapsed_s,
+        wall_cap_hours=4.0, t0=base_t0)
+    target = _make_handoff_target(
+        parent, source, target_tag, cumulative_total_hours=1.5,
+        target_wall_cap_hours=2.0, policy='counted',
+        source_commit=project['head'])
+    with _unified_clock(lambda: t_anchor):
+        auth = dp._preflight_execute(
+            target, False, 'bc_eval', lambda: t_anchor)
+        runtime = dict(auth['runtime_version'])
+        runtime['deployment_root'] = str(project['local_proj'].resolve())
+        auth = dict(auth, runtime_version=runtime)
+        anchor = dp._ensure_launch_anchor(target, lambda: t_anchor, auth=auth)
+    assert e4.validate_anchor_authorization(anchor, auth)
+    assert anchor['deployment_root'] == str(project['local_proj'].resolve())
+    assert anchor['handoff']['effective_wall_cap_s'] == pytest.approx(1200.0)
+    (target / 'started').write_text('12345\n', encoding='utf-8')
+    (target / 'launched').write_text(dp._now_iso(t_anchor) + '\n', encoding='utf-8')
+    fixture = {
+        'local': target,
+        'win': _win_for(project['win_base'], project['base'], target),
+    }
+    return fixture, source, target, anchor
+
+
+def test_e4_ps1_wsl_anchor_fit_resume_and_path_negatives(monkeypatch):
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    monkeypatch.setattr(sys.modules[__name__], 'FIXTURE_COMMIT', project['head'])
+
+    # 1) Raw WSL anchor in the same space-containing deployment starts once and verifies.
+    tag_ok = 'dual_rate_e_pair_s2_20261222_200001'
+    fx_ok, _ = _make_wsl_resume_fixture(
+        project, tag_ok, stop_after='fit', wall_cap_hours=4.0)
+    anchor_ok = fx_ok['local'] / 'launch_anchor.json'
+    before_ok = anchor_ok.read_bytes()
+    assert json.loads(before_ok)['deployment_root'] == \
+        str(project['local_proj'].resolve())
+    res, action, _, start_called = _run_ps_stub(
+        project, fx_ok, tag_ok, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert res.returncode == 0 and action is not None and start_called
+    attempt = _attempt_from_action(action)
+    launch, marker = _run_launch_direct(
+        project, tag_ok, 'resume', 'fit', attempt, sleep_ms=100, rc=0)
+    assert launch.returncode == 0, launch.stderr
+    started = marker / 'started.txt'
+    assert started.is_file()
+    assert started.read_text(encoding='ascii').strip() == \
+        f'{tag_ok}|resume|fit'
+    receipt_path = _receipt_path(project, tag_ok, attempt)
+    assert _wait_file(receipt_path, timeout=12)
+    receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+    assert receipt['mode'] == 'resume' and receipt['stop_after'] == 'fit'
+    assert receipt['inner_returncode'] == 0
+    verify = _run_verify(project, tag_ok, 'resume', 'fit', attempt)
+    assert verify.returncode == 0
+    assert 'EXPERIMENT_COMPLETE=false' in verify.stdout
+    assert anchor_ok.read_bytes() == before_ok
+
+    # 2) Windows-native path control is preserved.
+    tag_win = 'dual_rate_e_pair_s2_20261222_200002'
+    fx_win = _ps_fixture(project, tag_win, launch_state=True)
+    anchor_win = fx_win['local'] / 'launch_anchor.json'
+    before_win = anchor_win.read_bytes()
+    assert json.loads(before_win)['deployment_root'] == project['win_proj']
+    res_w, action_w, _, start_w = _run_ps_stub(
+        project, fx_win, tag_win, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert res_w.returncode == 0 and action_w is not None and start_w
+    attempt_w = _attempt_from_action(action_w)
+    launch_w, marker_w = _run_launch_direct(
+        project, tag_win, 'resume', 'fit', attempt_w, sleep_ms=100, rc=0)
+    assert launch_w.returncode == 0, launch_w.stderr
+    assert (marker_w / 'started.txt').is_file()
+    assert _wait_file(_receipt_path(project, tag_win, attempt_w), timeout=12)
+    verify_w = _run_verify(project, tag_win, 'resume', 'fit', attempt_w)
+    assert verify_w.returncode == 0
+    assert anchor_win.read_bytes() == before_win
+
+    # 3) A different real directory with the same tail basename is rejected.
+    tag_other = 'dual_rate_e_pair_s2_20261222_200003'
+    fx_other, _ = _make_wsl_resume_fixture(project, tag_other, stop_after='fit')
+    other_root = base / 'other existing' / 'project with spaces'
+    other_root.mkdir(parents=True, exist_ok=True)
+    anchor_other = _rewrite_anchor_fields(
+        fx_other['local'], deployment_root=str(other_root.resolve()))
+    before_other = anchor_other.read_bytes()
+    assert other_root.name == project['local_proj'].name
+    res_o, action_o, _, start_o = _run_ps_stub(
+        project, fx_other, tag_other, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert res_o.returncode == 0 and action_o is not None and start_o
+    attempt_o = _attempt_from_action(action_o)
+    launch_o, marker_o = _run_launch_direct(
+        project, tag_other, 'resume', 'fit', attempt_o, sleep_ms=100, rc=0)
+    assert launch_o.returncode == 5
+    assert 'deployment_root_mismatch' in launch_o.stderr
+    assert not (marker_o / 'started.txt').exists()
+    assert not _receipt_path(project, tag_other, attempt_o).exists()
+    assert anchor_other.read_bytes() == before_other
+
+    # 4) Missing deployment directory is rejected.
+    tag_missing = 'dual_rate_e_pair_s2_20261222_200004'
+    fx_missing, _ = _make_wsl_resume_fixture(
+        project, tag_missing, stop_after='fit')
+    missing = str(project['local_proj'].resolve()) + '-missing'
+    assert not Path(missing).exists()
+    anchor_missing = _rewrite_anchor_fields(
+        fx_missing['local'], deployment_root=missing)
+    before_missing = anchor_missing.read_bytes()
+    res_m, action_m, _, start_m = _run_ps_stub(
+        project, fx_missing, tag_missing, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert res_m.returncode == 0 and action_m is not None and start_m
+    attempt_m = _attempt_from_action(action_m)
+    launch_m, marker_m = _run_launch_direct(
+        project, tag_missing, 'resume', 'fit', attempt_m, sleep_ms=100, rc=0)
+    assert launch_m.returncode == 5
+    assert 'deployment_root_mismatch' in launch_m.stderr
+    assert not (marker_m / 'started.txt').exists()
+    assert not _receipt_path(project, tag_missing, attempt_m).exists()
+    assert anchor_missing.read_bytes() == before_missing
+
+    # 5) Expired WSL anchor is rejected at resume dispatch without touching anchor bytes.
+    tag_exp = 'dual_rate_e_pair_s2_20261222_200005'
+    expired_created = time.time() - 4 * 3600.0 - 10.0
+    fx_exp, _ = _make_wsl_resume_fixture(
+        project, tag_exp, stop_after='fit', wall_cap_hours=4.0,
+        created_epoch=expired_created)
+    anchor_exp = fx_exp['local'] / 'launch_anchor.json'
+    before_exp = anchor_exp.read_bytes()
+    res_e, action_e, _, start_e = _run_ps_stub(
+        project, fx_exp, tag_exp, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert res_e.returncode == 4
+    assert action_e is None and not start_e
+    assert anchor_exp.read_bytes() == before_exp
+
+    # 6) Expired WSL anchor at launch is rejected read-only after a valid dispatch.
+    tag_lexp = 'dual_rate_e_pair_s2_20261222_200006'
+    fx_lexp, _ = _make_wsl_resume_fixture(
+        project, tag_lexp, stop_after='fit', wall_cap_hours=4.0)
+    res_l, action_l, _, start_l = _run_ps_stub(
+        project, fx_lexp, tag_lexp, 'resume', 'fit',
+        task_exists=True, launch_approved=False)
+    assert res_l.returncode == 0 and action_l is not None and start_l
+    attempt_l = _attempt_from_action(action_l)
+    old = time.time() - 4 * 3600.0 - 10.0
+    anchor_lexp = _rewrite_anchor_fields(
+        fx_lexp['local'], created_epoch=old, created_at=dp._now_iso(old))
+    before_lexp = anchor_lexp.read_bytes()
+    launch_l, marker_l = _run_launch_direct(
+        project, tag_lexp, 'resume', 'fit', attempt_l, sleep_ms=100, rc=0)
+    assert launch_l.returncode == 5
+    assert 'wall_cap_expired' in launch_l.stderr
+    assert not (marker_l / 'started.txt').exists()
+    assert not _receipt_path(project, tag_lexp, attempt_l).exists()
+    assert anchor_lexp.read_bytes() == before_lexp
+    assert not (fx_lexp['local'] / 'STOP').exists()
+
+
+def test_e4_ps1_wsl_anchor_handoff_bc_eval_resume(monkeypatch):
+    base, win_base = _ps_temp_base()
+    project = _ps_project(base, win_base)
+    monkeypatch.setattr(sys.modules[__name__], 'FIXTURE_COMMIT', project['head'])
+
+    # Positive cross-label bc_eval resume keeps consumed time and effective cap.
+    tag_src = 'dual_rate_e_pair_s2_20261222_201001'
+    tag_tgt = 'dual_rate_e_pair_s2_20261222_201002'
+    fx_t, source, target, anchor = _make_wsl_handoff_resume_fixture(
+        project, tag_src, tag_tgt, anchor_age_s=60.0, wait_s=600.0,
+        source_elapsed_s=3600.0)
+    anchor_path = target / 'launch_anchor.json'
+    before = anchor_path.read_bytes()
+    assert anchor['deployment_root'] == str(project['local_proj'].resolve())
+    assert anchor['handoff']['source_elapsed_s'] == pytest.approx(3600.0)
+    assert anchor['handoff']['inter_stage_wait_s'] == pytest.approx(600.0)
+    assert anchor['handoff']['inter_stage_wait_policy'] == 'counted'
+    assert anchor['handoff']['cumulative_total_s'] == pytest.approx(5400.0)
+    assert anchor['handoff']['target_stage_cap_s'] == pytest.approx(7200.0)
+    assert anchor['handoff']['effective_wall_cap_s'] == pytest.approx(1200.0)
+    res, action, _, start_called = _run_ps_stub(
+        project, fx_t, tag_tgt, 'resume', 'bc_eval',
+        task_exists=True, launch_approved=False)
+    assert res.returncode == 0 and action is not None and start_called
+    attempt = _attempt_from_action(action)
+    launch, marker = _run_launch_direct(
+        project, tag_tgt, 'resume', 'bc_eval', attempt, sleep_ms=100, rc=0)
+    assert launch.returncode == 0, launch.stderr
+    started = marker / 'started.txt'
+    assert started.is_file()
+    assert started.read_text(encoding='ascii').strip() == \
+        f'{tag_tgt}|resume|bc_eval'
+    receipt_path = _receipt_path(project, tag_tgt, attempt)
+    assert _wait_file(receipt_path, timeout=12)
+    receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+    assert receipt['mode'] == 'resume' and receipt['stop_after'] == 'bc_eval'
+    assert receipt['inner_returncode'] == 0
+    verify = _run_verify(project, tag_tgt, 'resume', 'bc_eval', attempt)
+    assert verify.returncode == 0
+    assert 'EXPERIMENT_COMPLETE=false' in verify.stdout
+    assert anchor_path.read_bytes() == before
+    kept = json.loads(anchor_path.read_text(encoding='utf-8'))
+    assert kept['handoff']['effective_wall_cap_s'] == pytest.approx(1200.0)
+    assert kept['handoff']['source_elapsed_s'] == pytest.approx(3600.0)
+    assert kept['handoff']['inter_stage_wait_s'] == pytest.approx(600.0)
+
+    # Expired effective cap (below stage cap) is rejected using effective cap.
+    tag_src2 = 'dual_rate_e_pair_s2_20261222_201003'
+    tag_tgt2 = 'dual_rate_e_pair_s2_20261222_201004'
+    fx_t2, source2, target2, anchor2 = _make_wsl_handoff_resume_fixture(
+        project, tag_src2, tag_tgt2, anchor_age_s=1300.0, wait_s=600.0,
+        source_elapsed_s=3600.0)
+    anchor_path2 = target2 / 'launch_anchor.json'
+    before2 = anchor_path2.read_bytes()
+    assert anchor2['handoff']['effective_wall_cap_s'] == pytest.approx(1200.0)
+    assert anchor2['wall_cap_s'] == pytest.approx(7200.0)
+    res2, action2, _, start2 = _run_ps_stub(
+        project, fx_t2, tag_tgt2, 'resume', 'bc_eval',
+        task_exists=True, launch_approved=False)
+    assert res2.returncode == 4
+    assert action2 is None and not start2
+    assert anchor_path2.read_bytes() == before2
+    assert (target2 / 'STOP').is_file()
