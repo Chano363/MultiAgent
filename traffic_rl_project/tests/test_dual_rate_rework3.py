@@ -11,6 +11,9 @@ import torch
 from src.algorithms.fast_chase_agent import FastChaseAgent
 from src.algorithms.mappo_agent import MAPPOAgent
 from src.trainer.dual_rate import DualRateFleetAgent
+from src.trainer.specs.fast_chase_spec import (
+    compute_fast_chase_input_standardization,
+)
 from test_dual_rate_rework2 import (
     _assert_bundle_unchanged, _bundle, _capture, _capture_fast,
     _equal_nested,
@@ -31,8 +34,18 @@ def _cuda_bundle(arm):
         num_drones=3, obs_per_drone=12, act_per_drone=2, device='cuda',
         critic='per_agent', decision_interval=10, physics_dt=0.1,
     )
-    fast = (FastChaseAgent(num_followers=2, device='cuda')
-            if arm == 'learned' else None)
+    if arm == 'learned':
+        fast = FastChaseAgent(num_followers=2, device='cuda')
+        meta = compute_fast_chase_input_standardization(
+            np.array([
+                [100.0, 5000.0, 15.0, 14.0, 100.0, 1.0, 0.0, 0.0],
+                [120.0, 5200.0, 17.0, 15.0, 110.0, 1.0, 1.0, 1.0],
+                [90.0, 4800.0, 13.0, 12.0, 90.0, 0.0, 0.0, 1.0],
+                [110.0, 5100.0, 16.0, 16.0, 105.0, 1.0, 1.0, 0.0],
+            ], dtype=np.float32))
+        fast.bind_input_standardization(meta)
+    else:
+        fast = None
     return DualRateFleetAgent(slow, fast, arm)
 
 

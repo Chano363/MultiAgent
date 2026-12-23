@@ -17,11 +17,137 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from src.algorithms.fast_chase_agent import (
+    FAST_CHASE_INPUT_STD_SCHEMA, FAST_CHASE_INPUT_STD_SCALE_FLOOR,
+    FAST_CHASE_INPUT_STD_DTYPE, FAST_CHASE_INPUT_STD_PRECISION,
+    FAST_CHASE_OBS_FIELDS, canonical_fast_chase_input_std_digest,
+    validate_fast_chase_input_std_metadata,
+)
+
 EXPERT_DEADBAND_M = 25.0
 EXPERT_SPEED_DELTA_MPS = 0.8
 FAST_CHASE_BC_SPLIT_SCHEMA = 'contiguous_time_blocks_v1'
 FAST_CHASE_BC_BLOCK_STEPS = 512
 FAST_CHASE_BC_TRAIN_FRACTION = 0.8
+
+
+def _require_fast_input_bound(fast_agent):
+    requirer = getattr(fast_agent, 'require_input_standardization', None)
+    if callable(requirer):
+        return requirer()
+    policy = getattr(fast_agent, 'policy', None)
+    if not getattr(policy, '_input_norm_ready', False):
+        raise RuntimeError(
+            'fast chase input standardization not bound; refusing to run policy')
+    return None
+
+
+def compute_fast_chase_input_standardization(
+        train_obs, *, fields=None, split_meta=None) -> dict:
+    """Compute train-split-only float64 standardization metadata.
+
+    Only the supplied training rows are used (both follower columns and
+    switch-off rows).  Statistics are population std (ddof=0), computed in
+    float64; scales are floored at 1e-6.  The returned dict carries schema,
+    field order, sample count, split boundary, constant/floored column names,
+    mean/std/scale and a canonical digest.  No holdout rows are accepted or
+    consulted by this function.
+    """
+    fields_list = (list(FAST_CHASE_OBS_FIELDS) if fields is None
+                   else list(fields))
+    if fields_list != list(FAST_CHASE_OBS_FIELDS):
+        raise ValueError(
+            'fast chase input standardization fields must match fixed 8-field order')
+    try:
+        arr = np.asarray(train_obs, dtype=np.float64)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            'fast chase input standardization train obs must be numeric') from exc
+    if arr.ndim != 2 or arr.shape[1] != len(fields_list) or arr.shape[0] <= 0:
+        raise ValueError(
+            'fast chase input standardization train obs shape must be (N, 8) with N>0')
+    if not np.isfinite(arr).all():
+        raise ValueError(
+            'fast chase input standardization train obs contains non-finite values')
+    n_rows = int(arr.shape[0])
+    mean = arr.mean(axis=0, dtype=np.float64)
+    std = arr.std(axis=0, ddof=0, dtype=np.float64)
+    scale = np.maximum(std, FAST_CHASE_INPUT_STD_SCALE_FLOOR)
+    constant_cols = [fields_list[j] for j in range(len(fields_list))
+                     if float(std[j]) == 0.0]
+    floored_cols = [fields_list[j] for j in range(len(fields_list))
+                    if float(std[j]) < FAST_CHASE_INPUT_STD_SCALE_FLOOR]
+    meta = {
+        'schema': FAST_CHASE_INPUT_STD_SCHEMA,
+        'fields': fields_list,
+        'obs_dim': len(fields_list),
+        'stat_dtype': FAST_CHASE_INPUT_STD_DTYPE,
+        'std_ddof': 0,
+        'scale_floor': FAST_CHASE_INPUT_STD_SCALE_FLOOR,
+        'normalization_precision': FAST_CHASE_INPUT_STD_PRECISION,
+        'n_train_rows': n_rows,
+        'train_row_slice': [0, n_rows],
+        'holdout_start_row': n_rows,
+        'constant_columns': constant_cols,
+        'scale_floored_columns': floored_cols,
+        'mean': [float(v) for v in mean],
+        'std': [float(v) for v in std],
+        'scale': [float(v) for v in scale],
+    }
+    if split_meta is not None:
+        if not isinstance(split_meta, dict):
+            raise ValueError('fast chase input standardization split_meta must be a dict')
+        tr_slice = split_meta.get('train_row_slice')
+        if tr_slice is not None:
+            if (not isinstance(tr_slice, (list, tuple)) or len(tr_slice) != 2
+                    or [int(v) for v in tr_slice] != [0, n_rows]):
+                raise ValueError(
+                    'fast chase input standardization train_row_slice does not '
+                    'match the supplied training rows')
+        ho_start = split_meta.get('holdout_start_row')
+        if ho_start is not None and int(ho_start) != n_rows:
+            raise ValueError(
+                'fast chase input standardization holdout_start_row does not '
+                'match the supplied training rows')
+        for src, dst in (
+            ('schema', 'split_schema'),
+            ('num_followers', 'num_followers'),
+            ('block_steps', 'block_steps'),
+            ('n_blocks', 'n_blocks'),
+            ('split_block', 'split_block'),
+            ('train_fraction', 'train_fraction'),
+            ('total_steps', 'total_steps'),
+            ('total_rows', 'total_rows'),
+            ('holdout_start_step', 'holdout_start_step'),
+            ('holdout_row_slice', 'holdout_row_slice'),
+        ):
+            if split_meta.get(src) is not None:
+                value = split_meta[src]
+                if dst in ('holdout_row_slice',):
+                    value = [int(v) for v in value]
+                elif dst in ('num_followers', 'block_steps', 'n_blocks',
+                             'split_block', 'total_steps', 'total_rows',
+                             'holdout_start_step'):
+                    value = int(value)
+                elif dst == 'train_fraction':
+                    value = float(value)
+                meta[dst] = value
+    meta['digest'] = canonical_fast_chase_input_std_digest(meta)
+    return validate_fast_chase_input_std_metadata(
+        meta, expected_fields=FAST_CHASE_OBS_FIELDS,
+        expected_obs_dim=len(FAST_CHASE_OBS_FIELDS))
+
+
+def bind_fast_chase_input_standardization(
+        fast_agent, train_obs, *, fields=None, split_meta=None) -> dict:
+    """Compute and install standardization on a FastChaseAgent."""
+    meta = compute_fast_chase_input_standardization(
+        train_obs, fields=fields, split_meta=split_meta)
+    binder = getattr(fast_agent, 'bind_input_standardization', None)
+    if not callable(binder):
+        raise ValueError('fast_agent does not support input standardization binding')
+    binder(meta)
+    return meta
 
 
 def _bytes_sha256(payload: bytes) -> str:
@@ -165,12 +291,16 @@ def labels_from_fast_events(events: list, v_min: float, v_max: float,
 
 
 def _bc_tensors(fast_agent, obs_arr, b_arr, x_arr):
-    obs_t = torch.as_tensor(np.asarray(obs_arr, dtype=np.float32),
-                            dtype=torch.float32, device=fast_agent.device)
+    obs_np = np.asarray(obs_arr, dtype=np.float32)
+    if not np.isfinite(obs_np).all():
+        raise ValueError('fast BC obs contains non-finite values')
+    x_np = np.asarray(x_arr, dtype=np.float32).reshape(-1)
+    if not np.isfinite(x_np).all():
+        raise ValueError('fast BC labels contain non-finite values')
+    obs_t = torch.as_tensor(obs_np, dtype=torch.float32, device=fast_agent.device)
     b_t = torch.as_tensor(np.asarray(b_arr, dtype=np.float32).reshape(-1),
                           dtype=torch.float32, device=fast_agent.device)
-    x_t = torch.as_tensor(np.asarray(x_arr, dtype=np.float32).reshape(-1),
-                          dtype=torch.float32, device=fast_agent.device)
+    x_t = torch.as_tensor(x_np, dtype=torch.float32, device=fast_agent.device)
     if obs_t.ndim != 2 or obs_t.shape[1] != fast_agent.obs_dim:
         raise ValueError('fast BC obs shape mismatch')
     if b_t.shape[0] != obs_t.shape[0] or x_t.shape[0] != obs_t.shape[0]:
@@ -179,6 +309,7 @@ def _bc_tensors(fast_agent, obs_arr, b_arr, x_arr):
 
 
 def fast_chase_bc_loss(fast_agent, obs_arr, b_arr, x_arr):
+    _require_fast_input_bound(fast_agent)
     obs_t, b_t, x_t = _bc_tensors(fast_agent, obs_arr, b_arr, x_arr)
     logits, mu, log_std = fast_agent.policy(obs_t)
     switch_bce = F.binary_cross_entropy_with_logits(logits, b_t)
@@ -209,6 +340,7 @@ def fit_fast_chase_bc(fast_agent, obs_arr, b_arr, x_arr, epochs: int = 5,
     """
     if epochs < 0:
         raise ValueError('epochs must be non-negative')
+    _require_fast_input_bound(fast_agent)
     # Fixture fitter must not advance slow/global RNG streams either.
     pre_rng = rng_state_digests(fast_agent)
     _torch_state = torch.get_rng_state()
@@ -381,6 +513,7 @@ def split_fast_chase_time_blocks(obs_arr, b_arr, x_arr, *,
 
 
 def fast_chase_bc_judge(fast_agent, obs_arr, b_arr, x_arr) -> dict:
+    _require_fast_input_bound(fast_agent)
     with torch.no_grad():
         loss, comps = fast_chase_bc_loss(fast_agent, obs_arr, b_arr, x_arr)
         obs_t, b_t, x_t = _bc_tensors(fast_agent, obs_arr, b_arr, x_arr)

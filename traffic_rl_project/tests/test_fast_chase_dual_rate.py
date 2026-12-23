@@ -22,9 +22,24 @@ from src.trainer.dual_rate import (
     RuleFastProvider, attach_fast_provider,
 )
 from src.trainer.specs.fast_chase_spec import (
+    compute_fast_chase_input_standardization,
     expert_label_from_detail, fast_chase_bc_judge, fast_chase_bc_loss,
     fit_fast_chase_bc, labels_from_fast_events, split_fast_chase_time_blocks,
 )
+
+_DEFAULT_FAST_INPUT_TRAIN_OBS = np.array([
+    [100.0, 5000.0, 15.0, 14.0, 100.0, 1.0, 0.0, 0.0],
+    [120.0, 5200.0, 17.0, 15.0, 110.0, 1.0, 1.0, 1.0],
+    [90.0, 4800.0, 13.0, 12.0, 90.0, 0.0, 0.0, 1.0],
+    [110.0, 5100.0, 16.0, 16.0, 105.0, 1.0, 1.0, 0.0],
+], dtype=np.float32)
+
+
+def _fast_agent(**kwargs):
+    agent = FastChaseAgent(**kwargs)
+    agent.bind_input_standardization(
+        compute_fast_chase_input_standardization(_DEFAULT_FAST_INPUT_TRAIN_OBS))
+    return agent
 
 
 def _fleet(num_trains=3, **overrides):
@@ -152,7 +167,7 @@ def test_default_off_schema_has_no_fast_keys_and_no_events():
 
 
 def test_fast_agent_action_probability_endpoints_masks_and_entropy():
-    agent = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    agent = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                            device='cpu', epochs=1, batch_size=1)
     obs = np.zeros((2, FAST_CHASE_OBS_DIM), dtype=np.float32)
     out = agent.act(obs, deterministic=True)
@@ -207,7 +222,7 @@ def test_fast_agent_action_probability_endpoints_masks_and_entropy():
 
 
 def test_fast_agent_gae_masks_dones_and_finite_update():
-    agent = FastChaseAgent(num_followers=2, epochs=2, batch_size=4, device='cpu')
+    agent = _fast_agent(num_followers=2, epochs=2, batch_size=4, device='cpu')
     values = np.array([[1.0, 2.0], [3.0, 4.0], [5.0, 6.0]], dtype=float)
     rewards = np.array([1.0, 1.0, 1.0], dtype=float)
     dones = np.array([0.0, 1.0, 0.0], dtype=float)
@@ -256,7 +271,7 @@ def test_fast_bc_mapping_endpoint_negative_and_all_off_fixture():
     finally:
         env.close()
 
-    agent = FastChaseAgent(num_followers=2, device='cpu')
+    agent = _fast_agent(num_followers=2, device='cpu')
     obs = np.zeros((5, 8), dtype=np.float32)
     b = np.array([0, 1, 1, 0, 1], dtype=np.int64)
     x = np.array([0.0, 1.0, 0.5, 0.0, 1.0], dtype=np.float64)
@@ -289,7 +304,7 @@ def test_fast_discounts_and_composite_checkpoint_roundtrip(tmp_path):
     slow = MAPPOAgent(num_drones=2, obs_per_drone=8, act_per_drone=2,
                       device='cpu', critic='per_agent', decision_interval=10,
                       physics_dt=0.1, learning_rate=1e-4, epochs=1, batch_size=2)
-    fast = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                           device='cpu', epochs=1, batch_size=2)
     bundle = DualRateFleetAgent(slow, fast, supply='learned')
     # composite save has slow payload + fast_chase
@@ -297,7 +312,7 @@ def test_fast_discounts_and_composite_checkpoint_roundtrip(tmp_path):
     bundle.save(str(p), metadata={'kind': 'test'})
     raw = torch.load(p, map_location='cpu', weights_only=False)
     assert 'fast_chase' in raw and raw['dual_rate_signature']['supply'] == 'learned'
-    fast2 = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast2 = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                            device='cpu', epochs=1, batch_size=2)
     bundle2 = DualRateFleetAgent(slow, fast2, supply='learned')
     bundle2.load(str(p))
@@ -315,7 +330,7 @@ def test_fast_discounts_and_composite_checkpoint_roundtrip(tmp_path):
     p2 = tmp_path / 'composite_wo.pt'
     bundle.save(str(p2))
     raw2 = torch.load(p2, map_location='cpu', weights_only=False)
-    fast3 = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast3 = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                            device='cpu', epochs=1, batch_size=2,
                            learning_rate=1e-4)
     slow3 = MAPPOAgent(num_drones=2, obs_per_drone=8, act_per_drone=2,
@@ -360,7 +375,7 @@ def test_dual_rate_interaction_serial_observe_and_fast_update():
     slow = MAPPOAgent(num_drones=3, obs_per_drone=12, act_per_drone=2,
                       device='cpu', critic='per_agent', decision_interval=10,
                       physics_dt=0.1, epochs=1, batch_size=1)
-    fast = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                           device='cpu', epochs=1, batch_size=1)
     bundle = DualRateFleetAgent(slow, fast, supply='learned')
     env = _fleet()
@@ -412,7 +427,7 @@ def test_dual_rate_serial_parallel_equivalence_with_injected_actions():
 
 
 def test_fast_gae_chain_and_column_isolation():
-    agent = FastChaseAgent(num_followers=2, device='cpu', epochs=1, batch_size=1)
+    agent = _fast_agent(num_followers=2, device='cpu', epochs=1, batch_size=1)
     # two episodes separated by done at t=2; two follower columns
     vals = np.array([[1.0, 10.0], [2.0, 20.0], [3.0, 30.0],
                      [4.0, 40.0], [5.0, 50.0]], dtype=float)
@@ -440,7 +455,7 @@ def test_dual_rate_tail_window_sample_counts(n_steps):
     slow = MAPPOAgent(num_drones=3, obs_per_drone=12, act_per_drone=2,
                       device='cpu', critic='per_agent', decision_interval=10,
                       physics_dt=0.1, epochs=1, batch_size=1000)
-    fast = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                           device='cpu', epochs=1, batch_size=1000)
     bundle = DualRateFleetAgent(slow, fast, supply='learned')
     env = TrainFleetEnv({
@@ -494,7 +509,7 @@ def test_dual_rate_weights_payload_roundtrip(tmp_path):
     slow = MAPPOAgent(num_drones=3, obs_per_drone=12, act_per_drone=2,
                       device='cpu', critic='per_agent', decision_interval=10,
                       physics_dt=0.1, epochs=1, batch_size=2)
-    fast = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                           device='cpu', epochs=1, batch_size=2)
     bundle = DualRateFleetAgent(slow, fast, supply='learned')
     payload = bundle.weights_payload()
@@ -502,7 +517,7 @@ def test_dual_rate_weights_payload_roundtrip(tmp_path):
     slow2 = MAPPOAgent(num_drones=3, obs_per_drone=12, act_per_drone=2,
                        device='cpu', critic='per_agent', decision_interval=10,
                        physics_dt=0.1, epochs=1, batch_size=2)
-    fast2 = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast2 = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                            device='cpu', epochs=1, batch_size=2)
     bundle2 = DualRateFleetAgent(slow2, fast2, supply='learned')
     bundle2.load_weights_payload(payload)
@@ -521,7 +536,7 @@ def test_fast_independent_rng_streams_and_update_do_not_touch_slow_rng():
     t0 = torch.get_rng_state().clone()
     n0 = np.random.get_state()
     p0 = random.getstate()
-    fast = FastChaseAgent(num_followers=2, device='cpu', epochs=1, batch_size=4,
+    fast = _fast_agent(num_followers=2, device='cpu', epochs=1, batch_size=4,
                           rng_seed=99)
     assert torch.equal(torch.get_rng_state(), t0)
     n1 = np.random.get_state()
@@ -561,7 +576,7 @@ def test_fast_log_prob_jacobian_transformed_distribution_and_entropy_error():
     from torch.distributions import Normal, TransformedDistribution
     from torch.distributions.transforms import SigmoidTransform
 
-    agent = FastChaseAgent(num_followers=2, device='cpu')
+    agent = _fast_agent(num_followers=2, device='cpu')
     obs = np.zeros((2, FAST_CHASE_OBS_DIM), dtype=np.float32)
     logits, mu, log_std = agent.policy(torch.as_tensor(obs))
     b = np.array([0, 1], dtype=np.int64)
@@ -616,7 +631,7 @@ def test_fast_checkpoint_resume_restores_both_streams_and_weights_only(tmp_path)
         slow = MAPPOAgent(num_drones=2, obs_per_drone=8, act_per_drone=2,
                           device='cpu', critic='per_agent', decision_interval=10,
                           physics_dt=0.1, learning_rate=1e-4, epochs=1, batch_size=1)
-        fast = FastChaseAgent(num_followers=1, device='cpu', epochs=1,
+        fast = _fast_agent(num_followers=1, device='cpu', epochs=1,
                               batch_size=1, rng_seed=13)
         return DualRateFleetAgent(slow, fast, 'learned')
 
@@ -693,7 +708,7 @@ def test_fast_checkpoint_resume_restores_both_streams_and_weights_only(tmp_path)
 
 
 def test_fast_bc_time_block_split_endpoints_and_rng_isolation():
-    agent = FastChaseAgent(num_followers=2, device='cpu', epochs=1,
+    agent = _fast_agent(num_followers=2, device='cpu', epochs=1,
                            batch_size=4, rng_seed=3)
     rng = np.random.RandomState(8)
     obs = rng.randn(100, FAST_CHASE_OBS_DIM).astype(np.float32)
@@ -828,7 +843,7 @@ def test_dual_rate_worker_rollout_matches_serial_fixed_actions_and_imports(tmp_p
         slow = MAPPOAgent(num_drones=3, obs_per_drone=12, act_per_drone=2,
                           device='cpu', critic='per_agent', decision_interval=10,
                           physics_dt=0.1, epochs=1, batch_size=1)
-        fast = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+        fast = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                               device='cpu', epochs=1, batch_size=1, rng_seed=5)
         return DualRateFleetAgent(slow, fast, 'learned')
 
@@ -914,7 +929,7 @@ def test_dual_rate_worker_rollout_matches_serial_fixed_actions_and_imports(tmp_p
 
 def test_fast_ppo_all_off_placeholder_invariance_and_masks():
     def _run(placeholder_z):
-        agent = FastChaseAgent(num_followers=2, device='cpu', epochs=1,
+        agent = _fast_agent(num_followers=2, device='cpu', epochs=1,
                                batch_size=2, rng_seed=21)
         obs = np.zeros((2, FAST_CHASE_OBS_DIM), dtype=np.float32)
         b = np.array([0, 0], dtype=np.int64)
@@ -945,7 +960,7 @@ def test_learned_fast_event_log_prob_is_action_density_not_safety_output():
     slow = MAPPOAgent(num_drones=3, obs_per_drone=12, act_per_drone=2,
                       device='cpu', critic='per_agent', decision_interval=10,
                       physics_dt=0.1, epochs=1, batch_size=1)
-    fast = FastChaseAgent(num_followers=2, v_min=11.111, v_max=20.8333,
+    fast = _fast_agent(num_followers=2, v_min=11.111, v_max=20.8333,
                           device='cpu', epochs=1, batch_size=1, rng_seed=7)
     bundle = DualRateFleetAgent(slow, fast, 'learned')
     env = _fleet(follower_chase_fast_policy=True,

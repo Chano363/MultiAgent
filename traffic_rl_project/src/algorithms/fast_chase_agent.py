@@ -12,6 +12,9 @@ The policy is shared by the follower trains (ti > 0). The value head is a
 local causal value V(o_f, role); no future/post-step/unadvanced-tail state
 is used by the actor or value inputs.
 """
+import copy
+import hashlib
+import json
 import logging
 from typing import Dict, Optional
 
@@ -44,6 +47,219 @@ FAST_CHASE_OBS_FIELDS = (
 )
 FAST_CHASE_OBS_DIM = len(FAST_CHASE_OBS_FIELDS)
 FAST_CHASE_SCHEMA_VERSION = 'fast_chase_v1'
+FAST_CHASE_INPUT_STD_SCHEMA = 'fast_chase_input_std_v1'
+FAST_CHASE_INPUT_STD_SCALE_FLOOR = 1e-6
+FAST_CHASE_INPUT_STD_DTYPE = 'float64'
+FAST_CHASE_INPUT_STD_PRECISION = (
+    'statistics_float64; affine_normalization_float64; '
+    'cast_to_float32_before_first_linear'
+)
+
+_REQUIRED_INPUT_STD_KEYS = (
+    'schema', 'fields', 'obs_dim', 'stat_dtype', 'std_ddof', 'scale_floor',
+    'normalization_precision', 'n_train_rows', 'train_row_slice',
+    'holdout_start_row', 'constant_columns', 'scale_floored_columns',
+    'mean', 'std', 'scale', 'digest',
+)
+
+
+def canonical_fast_chase_input_std_digest(metadata: dict) -> str:
+    """Canonical SHA-256 digest over all metadata except the digest itself."""
+    if not isinstance(metadata, dict):
+        raise ValueError('fast chase input standardization metadata must be a dict')
+    payload = {k: v for k, v in metadata.items() if k != 'digest'}
+    try:
+        raw = json.dumps(payload, sort_keys=True, separators=(',', ':'),
+                         ensure_ascii=True, allow_nan=False).encode('utf-8')
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            'fast chase input standardization metadata is not canonical JSON') from exc
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _validate_float_vector(values, name: str, obs_dim: int) -> list:
+    if not isinstance(values, (list, tuple)) or len(values) != obs_dim:
+        raise ValueError(f'fast chase input standardization {name} shape mismatch')
+    out = []
+    for value in values:
+        if isinstance(value, bool) or not isinstance(
+                value, (int, float, np.integer, np.floating)):
+            raise ValueError(
+                f'fast chase input standardization {name} entries must be numeric')
+        as_float = float(value)
+        if not np.isfinite(as_float):
+            raise ValueError(
+                f'fast chase input standardization {name} contains non-finite values')
+        out.append(as_float)
+    return out
+
+
+def validate_fast_chase_input_std_metadata(
+        metadata: dict, *, expected_fields=FAST_CHASE_OBS_FIELDS,
+        expected_obs_dim: int = FAST_CHASE_OBS_DIM) -> dict:
+    """Validate standardization schema/fields/values and canonical digest.
+
+    This checks internal consistency only.  Callers with access to the saved
+    raw training split must additionally recompute statistics from that split
+    and compare (see dual_rate_e4._check_single_arm).
+    """
+    if not isinstance(metadata, dict):
+        raise ValueError('fast chase input standardization metadata missing/invalid')
+    missing = [key for key in _REQUIRED_INPUT_STD_KEYS if key not in metadata]
+    if missing:
+        raise ValueError(
+            f'fast chase input standardization metadata missing fields: {missing}')
+    fields = list(metadata.get('fields') or [])
+    if tuple(fields) != tuple(expected_fields):
+        raise ValueError(
+            'fast chase input standardization field order mismatch')
+    if len(fields) != expected_obs_dim:
+        raise ValueError('fast chase input standardization obs_dim mismatch')
+    if metadata.get('obs_dim') != expected_obs_dim or isinstance(
+            metadata.get('obs_dim'), bool):
+        raise ValueError('fast chase input standardization obs_dim mismatch')
+    if metadata.get('schema') != FAST_CHASE_INPUT_STD_SCHEMA:
+        raise ValueError(
+            f"fast chase input standardization schema mismatch: "
+            f"{metadata.get('schema')!r}")
+    if metadata.get('stat_dtype') != FAST_CHASE_INPUT_STD_DTYPE:
+        raise ValueError('fast chase input standardization stat_dtype mismatch')
+    if metadata.get('std_ddof') != 0 or isinstance(metadata.get('std_ddof'), bool):
+        raise ValueError('fast chase input standardization std_ddof must be 0')
+    try:
+        scale_floor = float(metadata.get('scale_floor'))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('fast chase input standardization scale_floor invalid') from exc
+    if not np.isfinite(scale_floor) or scale_floor != FAST_CHASE_INPUT_STD_SCALE_FLOOR:
+        raise ValueError('fast chase input standardization scale_floor mismatch')
+    if metadata.get('normalization_precision') != FAST_CHASE_INPUT_STD_PRECISION:
+        raise ValueError('fast chase input standardization precision mismatch')
+    n_rows = metadata.get('n_train_rows')
+    if isinstance(n_rows, bool) or not isinstance(n_rows, (int, np.integer)) or n_rows <= 0:
+        raise ValueError('fast chase input standardization n_train_rows invalid')
+    n_rows = int(n_rows)
+    tr_slice = metadata.get('train_row_slice')
+    if (not isinstance(tr_slice, (list, tuple)) or len(tr_slice) != 2
+            or any(isinstance(v, bool) or not isinstance(v, (int, np.integer))
+                   for v in tr_slice)
+            or [int(v) for v in tr_slice] != [0, n_rows]):
+        raise ValueError('fast chase input standardization train_row_slice invalid')
+    holdout_start = metadata.get('holdout_start_row')
+    if isinstance(holdout_start, bool) or not isinstance(
+            holdout_start, (int, np.integer)) or int(holdout_start) != n_rows:
+        raise ValueError('fast chase input standardization holdout_start_row invalid')
+    mean = _validate_float_vector(metadata.get('mean'), 'mean', expected_obs_dim)
+    std = _validate_float_vector(metadata.get('std'), 'std', expected_obs_dim)
+    scale = _validate_float_vector(metadata.get('scale'), 'scale', expected_obs_dim)
+    if any(v < 0.0 for v in std):
+        raise ValueError('fast chase input standardization std must be non-negative')
+    if any(v <= 0.0 for v in scale):
+        raise ValueError('fast chase input standardization scale must be positive')
+    if any(v < FAST_CHASE_INPUT_STD_SCALE_FLOOR for v in scale):
+        raise ValueError('fast chase input standardization scale below floor')
+    expected_scale = [max(v, FAST_CHASE_INPUT_STD_SCALE_FLOOR) for v in std]
+    if not np.array_equal(np.asarray(scale, dtype=np.float64),
+                          np.asarray(expected_scale, dtype=np.float64)):
+        raise ValueError(
+            'fast chase input standardization scale does not equal max(std, floor)')
+    expected_constant = [fields[j] for j in range(expected_obs_dim) if std[j] == 0.0]
+    expected_floored = [fields[j] for j in range(expected_obs_dim)
+                        if std[j] < FAST_CHASE_INPUT_STD_SCALE_FLOOR]
+    if not isinstance(metadata.get('constant_columns'), list) or \
+            metadata.get('constant_columns') != expected_constant:
+        raise ValueError(
+            'fast chase input standardization constant_columns mismatch')
+    if not isinstance(metadata.get('scale_floored_columns'), list) or \
+            metadata.get('scale_floored_columns') != expected_floored:
+        raise ValueError(
+            'fast chase input standardization scale_floored_columns mismatch')
+    # Optional split metadata (recorded by the production BC split path).
+    optional_ints = ('num_followers', 'block_steps', 'n_blocks', 'split_block',
+                     'total_steps', 'total_rows', 'holdout_start_step')
+    for key in optional_ints:
+        if key in metadata and metadata[key] is not None:
+            val = metadata[key]
+            if isinstance(val, bool) or not isinstance(val, (int, np.integer)):
+                raise ValueError(f'fast chase input standardization {key} invalid')
+            if key in ('num_followers', 'block_steps', 'n_blocks', 'split_block'):
+                if int(val) <= 0:
+                    raise ValueError(f'fast chase input standardization {key} invalid')
+            elif int(val) < 0:
+                raise ValueError(f'fast chase input standardization {key} invalid')
+    if metadata.get('split_schema') is not None and not isinstance(
+            metadata.get('split_schema'), str):
+        raise ValueError('fast chase input standardization split_schema invalid')
+    if metadata.get('train_fraction') is not None:
+        try:
+            tf = float(metadata['train_fraction'])
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                'fast chase input standardization train_fraction invalid') from exc
+        if not (0.0 < tf < 1.0):
+            raise ValueError('fast chase input standardization train_fraction invalid')
+    if metadata.get('total_rows') is not None:
+        total_rows = int(metadata['total_rows'])
+        if total_rows < n_rows:
+            raise ValueError('fast chase input standardization total_rows invalid')
+        if metadata.get('holdout_row_slice') is not None:
+            hrs = metadata['holdout_row_slice']
+            if (not isinstance(hrs, (list, tuple)) or len(hrs) != 2
+                    or [int(v) for v in hrs] != [n_rows, total_rows]):
+                raise ValueError(
+                    'fast chase input standardization holdout_row_slice invalid')
+        if metadata.get('total_steps') is not None:
+            nf = metadata.get('num_followers')
+            if nf is not None and int(metadata['total_steps']) != total_rows // int(nf):
+                raise ValueError('fast chase input standardization total_steps invalid')
+    if metadata.get('holdout_start_step') is not None and \
+            metadata.get('num_followers') is not None:
+        nf = int(metadata['num_followers'])
+        if n_rows % nf != 0 or int(metadata['holdout_start_step']) != n_rows // nf:
+            raise ValueError(
+                'fast chase input standardization holdout_start_step invalid')
+    digest = metadata.get('digest')
+    if not isinstance(digest, str) or len(digest) != 64 or \
+            any(c not in '0123456789abcdef' for c in digest):
+        raise ValueError('fast chase input standardization digest invalid')
+    if canonical_fast_chase_input_std_digest(metadata) != digest:
+        raise ValueError('fast chase input standardization digest mismatch')
+    return copy.deepcopy(metadata)
+
+
+def validate_fast_chase_input_std_state(
+        policy_state: dict, metadata: dict, *,
+        expected_obs_dim: int = FAST_CHASE_OBS_DIM) -> dict:
+    """Validate saved policy input_mean/input_scale buffers against metadata."""
+    meta = validate_fast_chase_input_std_metadata(
+        metadata, expected_obs_dim=expected_obs_dim)
+    if not isinstance(policy_state, dict):
+        raise ValueError('fast chase policy state dict invalid')
+    expected_tensors = {
+        'input_mean': meta['mean'],
+        'input_scale': meta['scale'],
+    }
+    for key, values in expected_tensors.items():
+        if key not in policy_state:
+            raise ValueError(
+                f'fast chase policy state missing input standardization buffer {key}')
+        tensor = policy_state[key]
+        if not torch.is_tensor(tensor):
+            raise ValueError(
+                f'fast chase policy state {key} is not a tensor')
+        if tuple(tensor.shape) != (expected_obs_dim,):
+            raise ValueError(
+                f'fast chase policy state {key} shape mismatch')
+        if tensor.dtype != torch.float64:
+            raise ValueError(
+                f'fast chase policy state {key} must be float64')
+        cpu = tensor.detach().cpu()
+        if not bool(torch.isfinite(cpu).all()):
+            raise ValueError(f'fast chase policy state {key} contains non-finite values')
+        expected = torch.as_tensor(values, dtype=torch.float64)
+        if not torch.equal(cpu, expected):
+            raise ValueError(
+                f'fast chase policy state {key} does not match metadata')
+    return meta
 
 # Gauss-Hermite quadrature for E[log sigmoid(Z) + log sigmoid(-Z)].
 _GH_NODES, _GH_WEIGHTS = np.polynomial.hermite.hermgauss(32)
@@ -52,7 +268,7 @@ _GH_NODES, _GH_WEIGHTS = np.polynomial.hermite.hermgauss(32)
 class FastChasePolicyNetwork(nn.Module):
     def __init__(self, obs_dim: int = FAST_CHASE_OBS_DIM,
                  hidden_sizes=(256, 128), log_std_min: float = -4.0,
-                 log_std_max: float = 2.0):
+                 log_std_max: float = 2.0, input_standardization: dict = None):
         super().__init__()
         layers = []
         dim = obs_dim
@@ -67,9 +283,83 @@ class FastChasePolicyNetwork(nn.Module):
                 nn.init.constant_(m.bias, 0.0)
         self.log_std_min = float(log_std_min)
         self.log_std_max = float(log_std_max)
+        # Non-trainable input standardization buffers.  The buffers exist so
+        # state_dict transfer carries them, but a freshly constructed network is
+        # explicitly unbound and refuses forward until statistics are installed.
+        self.register_buffer('input_mean', torch.zeros(obs_dim, dtype=torch.float64))
+        self.register_buffer('input_scale', torch.ones(obs_dim, dtype=torch.float64))
+        self._input_standardization = None
+        self._input_norm_ready = False
+        if input_standardization is not None:
+            self.set_input_standardization(input_standardization)
+
+    def assert_input_standardization_compatible(self, metadata: dict) -> dict:
+        """Validate metadata and reject a conflicting already-bound statistic.
+
+        Reads and validation only; never writes buffers or metadata.
+        """
+        meta = validate_fast_chase_input_std_metadata(
+            metadata, expected_obs_dim=int(self.input_mean.numel()))
+        if self._input_norm_ready:
+            current = self.input_standardization_payload()
+            if current['digest'] != meta['digest']:
+                raise ValueError(
+                    'fast chase input standardization already bound to '
+                    'different statistics')
+            return current
+        return meta
+
+    def set_input_standardization(self, metadata: dict) -> dict:
+        """Install immutable float64 standardization metadata and buffers.
+
+        A fresh/unbound network may bind once. Binding an identical statistic
+        again is an idempotent no-op. Binding a different valid statistic to an
+        already-bound network is rejected before any buffer or metadata write.
+        """
+        meta = self.assert_input_standardization_compatible(metadata)
+        if self._input_norm_ready:
+            return copy.deepcopy(self._input_standardization)
+        mean_t = torch.as_tensor(meta['mean'], dtype=torch.float64,
+                                 device=self.input_mean.device)
+        scale_t = torch.as_tensor(meta['scale'], dtype=torch.float64,
+                                  device=self.input_scale.device)
+        with torch.no_grad():
+            self.input_mean.copy_(mean_t)
+            self.input_scale.copy_(scale_t)
+        self._input_standardization = copy.deepcopy(meta)
+        self._input_norm_ready = True
+        return copy.deepcopy(meta)
+
+    def input_standardization_payload(self) -> dict:
+        if not self._input_norm_ready:
+            raise RuntimeError(
+                'fast chase input standardization not bound; refusing to use policy')
+        meta = validate_fast_chase_input_std_metadata(
+            self._input_standardization,
+            expected_obs_dim=int(self.input_mean.numel()))
+        validate_fast_chase_input_std_state(
+            self.state_dict(), meta, expected_obs_dim=int(self.input_mean.numel()))
+        return copy.deepcopy(meta)
 
     def forward(self, obs: torch.Tensor):
-        out = self.head(self.backbone(obs))
+        if not self._input_norm_ready:
+            raise RuntimeError(
+                'fast chase input standardization not bound; refusing to run '
+                'unnormalized policy')
+        if not torch.is_tensor(obs) or obs.ndim != 2 or \
+                int(obs.shape[1]) != int(self.input_mean.numel()):
+            raise ValueError('fast chase observation shape does not match obs_dim')
+        if not bool(torch.isfinite(obs).all()):
+            raise ValueError('fast chase observation contains non-finite values')
+        if (not bool(torch.isfinite(self.input_mean).all())
+                or not bool(torch.isfinite(self.input_scale).all())
+                or not bool((self.input_scale > 0).all())):
+            raise RuntimeError('fast chase input standardization buffers invalid')
+        # Statistics and affine normalization are float64; the result is cast
+        # once to the first Linear layer's float32 dtype before the backbone.
+        normalized = ((obs.to(torch.float64) - self.input_mean)
+                      / self.input_scale).to(self.backbone[0].weight.dtype)
+        out = self.head(self.backbone(normalized))
         logits = out[:, 0]
         mu = out[:, 1]
         log_std = torch.clamp(out[:, 2], self.log_std_min, self.log_std_max)
@@ -136,7 +426,8 @@ class FastChaseAgent(BaseRLAgent):
                  log_std_min: float = -4.0, log_std_max: float = 2.0,
                  decision_interval: int = 1, physics_dt: float = 0.1,
                  entropy_quadrature_nodes: int = 32,
-                 rng_seed: int = 0, **kwargs):
+                 rng_seed: int = 0, input_standardization: Optional[dict] = None,
+                 **kwargs):
         if int(obs_dim) != FAST_CHASE_OBS_DIM:
             raise ValueError(f'fast chase obs_dim must be {FAST_CHASE_OBS_DIM}')
         if int(num_followers) < 1:
@@ -205,14 +496,29 @@ class FastChaseAgent(BaseRLAgent):
                                  'entropy', 'grad_norm', 'approx_kl',
                                  'value_norm_mean', 'value_norm_std',
                                  'fast_switch_rate', 'fast_active_fraction')
+        if input_standardization is not None:
+            self.policy.set_input_standardization(input_standardization)
 
     # ------------------------------------------------------------------
+    def bind_input_standardization(self, metadata: dict) -> dict:
+        """Install train-split input standardization into the fast policy."""
+        return self.policy.set_input_standardization(metadata)
+
+    def require_input_standardization(self) -> dict:
+        """Return validated metadata; fail closed if no statistics are bound."""
+        return self.policy.input_standardization_payload()
+
+    def input_standardization_payload(self) -> dict:
+        return self.require_input_standardization()
+
     def _obs_tensor(self, obs) -> torch.Tensor:
         arr = np.asarray(obs, dtype=np.float32)
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
         if arr.ndim != 2 or arr.shape[1] != self.obs_dim:
             raise ValueError(f'fast obs shape {arr.shape} does not match (*, {self.obs_dim})')
+        if not np.all(np.isfinite(arr)):
+            raise ValueError('fast chase observation contains non-finite values')
         return torch.as_tensor(arr, dtype=torch.float32, device=self.device)
 
     def _params(self, obs):
@@ -621,6 +927,7 @@ class FastChaseAgent(BaseRLAgent):
         return ckpt
 
     def _checkpoint_payload(self) -> dict:
+        input_std = self.require_input_standardization()
         return {
             'model_signature': {
                 'kind': 'fast_chase', 'schema': FAST_CHASE_SCHEMA_VERSION,
@@ -633,6 +940,7 @@ class FastChaseAgent(BaseRLAgent):
                 'entropy_method': self.entropy_method,
                 'entropy_quadrature_nodes': self.entropy_quadrature_nodes,
                 'rng_seed': self.rng_seed,
+                'input_standardization': input_std,
             },
             'fast_policy_state_dict': self.policy.state_dict(),
             'fast_value_state_dict': self.value.state_dict(),
@@ -689,6 +997,16 @@ class FastChaseAgent(BaseRLAgent):
         sig_entropy = sig.get('entropy_method')
         if sig_entropy is None or sig_entropy != self.entropy_method:
             raise ValueError('FastChaseAgent checkpoint entropy method mismatch')
+        raw_input_std = sig.get('input_standardization')
+        if raw_input_std is None:
+            raise ValueError(
+                'FastChaseAgent checkpoint missing input_standardization metadata')
+        std_meta = validate_fast_chase_input_std_metadata(
+            raw_input_std, expected_obs_dim=self.obs_dim)
+        if getattr(self.policy, '_input_norm_ready', False):
+            # Reject a conflicting valid statistic before any state mutation,
+            # including before a composite parent restores slow weights.
+            self.policy.assert_input_standardization_compatible(std_meta)
         policy_state = checkpoint['fast_policy_state_dict']
         value_state = checkpoint['fast_value_state_dict']
         if not isinstance(policy_state, dict) or not isinstance(value_state, dict):
@@ -710,6 +1028,8 @@ class FastChaseAgent(BaseRLAgent):
                         f'FastChaseAgent checkpoint {label}.{key} shape mismatch')
             validate_state_dict_finite(
                 state, f'FastChaseAgent checkpoint {label} state')
+        validate_fast_chase_input_std_state(
+            policy_state, std_meta, expected_obs_dim=self.obs_dim)
         if require_complete and not weights_only:
             required = (
                 'fast_optimizer_state_dict', 'fast_training_step',
@@ -779,8 +1099,10 @@ class FastChaseAgent(BaseRLAgent):
     def _restore_checkpoint(self, checkpoint: dict, *,
                             weights_only: bool = False) -> None:
         self._validate_checkpoint(checkpoint, weights_only=weights_only)
+        std_meta = checkpoint['model_signature']['input_standardization']
         self.policy.load_state_dict(checkpoint['fast_policy_state_dict'])
         self.value.load_state_dict(checkpoint['fast_value_state_dict'])
+        self.policy.set_input_standardization(std_meta)
         if weights_only:
             self.training_step = 0
             return

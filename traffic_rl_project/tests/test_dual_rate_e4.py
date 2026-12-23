@@ -40,6 +40,7 @@ from src.trainer.reward_pilot import (
     design, input_hashes, require_prior_launch, validate_config,
 )
 from src.trainer.specs.fast_chase_spec import (
+    compute_fast_chase_input_standardization,
     expert_label_from_detail, fast_chase_bc_judge,
     fast_chase_bc_proposed_gate, split_fast_chase_time_blocks,
 )
@@ -125,6 +126,16 @@ def _fast_labels_and_split(fast_agent, *, seed=7):
     steps = 1024
     rows = steps * 2
     obs = rng.randn(rows, 8).astype(np.float32)
+    boundary_meta = {
+        'schema': 'contiguous_time_blocks_v1', 'num_followers': 2,
+        'block_steps': 512, 'n_blocks': 2, 'split_block': 1,
+        'train_fraction': 0.8, 'total_steps': steps, 'total_rows': rows,
+        'holdout_start_step': 512, 'holdout_start_row': 1024,
+        'holdout_row_slice': [1024, rows],
+    }
+    fast_agent.bind_input_standardization(
+        compute_fast_chase_input_standardization(
+            obs[:1024], split_meta=boundary_meta))
     with torch.no_grad():
         logits, mu, _ = fast_agent.policy(torch.as_tensor(obs))
         b = (logits.numpy() >= 0).astype(np.int64)
@@ -249,6 +260,13 @@ def _write_synthetic_arm(root, arm, *, slow_offset=0.0, r_weight_offset=0.0,
         np.savez_compressed(arm_dir / 'bc_fast_labels.npz', **fast_payload)
         split_meta = dict(split_meta)
         split_meta['fast_labels_sha256'] = labels_sha
+        if not getattr(fast_agent.policy, '_input_norm_ready', False):
+            fast_payload_obs = np.asarray(fast_payload['obs'], dtype=np.float32)
+            fast_agent.bind_input_standardization(
+                compute_fast_chase_input_standardization(
+                    fast_payload_obs[:int(split_meta['train_row_slice'][1])],
+                    split_meta=split_meta))
+        fast_std = fast_agent.require_input_standardization()
         (arm_dir / 'bc_fast_split.json').write_text(
             json.dumps(split_meta), encoding='utf-8')
         with np.load(arm_dir / 'bc_fast_labels.npz') as z:
@@ -279,6 +297,7 @@ def _write_synthetic_arm(root, arm, *, slow_offset=0.0, r_weight_offset=0.0,
             'kind': 'fast_chase_bc_draft_judgment', 'draft_only': True,
             'approved': False, 'fit': fit_meta, 'train': train_j,
             'holdout': hold_j, 'split': split_meta, 'proposed_gate': gate,
+            'fast_chase_input_standardization': fast_std,
             'rng': {'fast_fit_pre': fit_meta['pre_fit_rng_state'],
                     'fast_fit_post': fit_meta['post_fit_rng_state'],
                     'rng_isolated': True,
@@ -308,6 +327,7 @@ def _write_synthetic_arm(root, arm, *, slow_offset=0.0, r_weight_offset=0.0,
                 'rng_isolated': True},
             'fast_chase_bc_endpoint_generalization': gate[
                 'endpoint_generalization'],
+            'fast_chase_input_standardization': fast_std,
             'fast_chase_bc_samples': 2048,
         })
         (arm_dir / 'bc_collect.done.json').write_text(json.dumps({
@@ -317,7 +337,8 @@ def _write_synthetic_arm(root, arm, *, slow_offset=0.0, r_weight_offset=0.0,
             'fast_chase_collected': True,
             'fast_chase_labels_sha256': labels_sha,
             'follower_chase_fast_policy': True,
-            'follower_chase_fast_supply': 'learned'}), encoding='utf-8')
+            'follower_chase_fast_supply': 'learned',
+            'fast_chase_input_standardization': fast_std}), encoding='utf-8')
     else:
         (arm_dir / 'bc_collect.done.json').write_text(json.dumps({
             'n_samples': n_samples, 'obs_dim': 12, 'act_dim': 2,
@@ -346,24 +367,29 @@ def _write_collect_artifacts(root, arm):
     arm_dir.mkdir(parents=True, exist_ok=True)
     slow_hash, weights_hash, n_samples = _write_slow_artifacts(arm_dir)
     fast_sha = None
+    fast_std = None
     if arm == 'F':
         fast_agent = FastChaseAgent(
             num_followers=2, obs_dim=8, v_min=V_MIN, v_max=V_MAX,
             device='cpu', epochs=1, batch_size=2, rng_seed=1000005)
         payload, split_meta, labels_sha = _fast_labels_and_split(fast_agent)
+        fast_std = fast_agent.require_input_standardization()
         np.savez_compressed(arm_dir / 'bc_fast_labels.npz', **payload)
         (arm_dir / 'bc_fast_split.json').write_text(
             json.dumps(split_meta), encoding='utf-8')
         fast_sha = labels_sha
-    (arm_dir / 'bc_collect.done.json').write_text(json.dumps({
+    collect_doc = {
         'n_samples': n_samples, 'obs_dim': 12, 'act_dim': 2,
         'slow_data_sha256': slow_hash, 'weights_sha256': weights_hash,
         'episodes': 1, 'max_steps': 31500,
         'fast_chase_collected': arm == 'F',
         'fast_chase_labels_sha256': fast_sha,
         'follower_chase_fast_policy': True,
-        'follower_chase_fast_supply': 'learned' if arm == 'F' else 'rule'}),
-        encoding='utf-8')
+        'follower_chase_fast_supply': 'learned' if arm == 'F' else 'rule'}
+    if fast_std is not None:
+        collect_doc['fast_chase_input_standardization'] = fast_std
+    (arm_dir / 'bc_collect.done.json').write_text(
+        json.dumps(collect_doc), encoding='utf-8')
 
 
 def _write_update_outputs(root, arm):
@@ -717,6 +743,144 @@ def test_e4_verification_rejects_weight_data_payload_and_label_tamper(tmp_path):
     (bad_dup / 'F' / 'bc_weight_stats.json').unlink()
     with pytest.raises(RuntimeError, match='artifact missing'):
         verify_dual_rate_bc_group(bad_dup)
+
+
+def test_e4_rejects_old_and_tampered_input_standardization(tmp_path):
+    fast_a = FastChaseAgent(num_followers=2, obs_dim=8, v_min=V_MIN,
+                            v_max=V_MAX, device='cpu', epochs=1,
+                            batch_size=2, rng_seed=1000005)
+    payload, split_meta, labels_sha = _fast_labels_and_split(fast_a)
+    tag_i = [0]
+
+    def _root():
+        tag_i[0] += 1
+        root = tmp_path / f'dual_rate_e_pair_s2_20261220_1300{tag_i[0]:02d}'
+        _write_synthetic_arm(root, 'F', fast_agent=fast_a,
+                             fast_payload=payload, split_meta=split_meta,
+                             labels_sha=labels_sha)
+        _write_synthetic_arm(root, 'R')
+        return root
+
+    good = _root()
+    verify_dual_rate_bc_group(good)
+
+    # Old F checkpoint lacking standardization metadata/buffers is rejected.
+    old = _root()
+    ckpt = old / 'F' / 'bc_warmstart.pt'
+    data = torch.load(ckpt, map_location='cpu', weights_only=False)
+    data['fast_chase']['model_signature'].pop('input_standardization')
+    data['fast_chase']['fast_policy_state_dict'].pop('input_mean')
+    data['fast_chase']['fast_policy_state_dict'].pop('input_scale')
+    data['dual_rate_signature'].pop('fast_input_std_schema')
+    data['dual_rate_signature'].pop('fast_input_std_digest')
+    torch.save(data, ckpt)
+    with pytest.raises(RuntimeError, match='input standardization'):
+        verify_dual_rate_bc_group(old)
+
+    # Missing metadata in warmstart judge, fast judge or collect record rejects.
+    miss = _root()
+    judge_path = miss / 'F' / 'bc_warmstart_judge.json'
+    judge = json.loads(judge_path.read_text(encoding='utf-8'))
+    judge.pop('fast_chase_input_standardization')
+    judge_path.write_text(json.dumps(judge), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='judge: input standardization metadata missing'):
+        verify_dual_rate_bc_group(miss)
+
+    miss = _root()
+    fast_doc_path = miss / 'F' / 'bc_fast_judge.json'
+    fast_doc = json.loads(fast_doc_path.read_text(encoding='utf-8'))
+    fast_doc.pop('fast_chase_input_standardization')
+    fast_doc_path.write_text(json.dumps(fast_doc), encoding='utf-8')
+    judge_path = miss / 'F' / 'bc_warmstart_judge.json'
+    judge = json.loads(judge_path.read_text(encoding='utf-8'))
+    judge['bc_artifacts']['bc_fast_judge.json'] = _sha(fast_doc_path)
+    judge_path.write_text(json.dumps(judge), encoding='utf-8')
+    with pytest.raises(
+            RuntimeError, match='fast judge: input standardization metadata missing'):
+        verify_dual_rate_bc_group(miss)
+
+    miss = _root()
+    collect_path = miss / 'F' / 'bc_collect.done.json'
+    collect_doc = json.loads(collect_path.read_text(encoding='utf-8'))
+    collect_doc.pop('fast_chase_input_standardization')
+    collect_path.write_text(json.dumps(collect_doc), encoding='utf-8')
+    judge_path = miss / 'F' / 'bc_warmstart_judge.json'
+    judge = json.loads(judge_path.read_text(encoding='utf-8'))
+    judge['bc_artifacts']['bc_collect.done.json'] = _sha(collect_path)
+    judge_path.write_text(json.dumps(judge), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='collect: input standardization metadata missing'):
+        verify_dual_rate_bc_group(miss)
+
+    # Internally consistent tamper (full valid alternate metadata + buffers +
+    # signature + records) is still caught by independent recomputation from
+    # raw training split.
+    tam = _root()
+    ckpt = tam / 'F' / 'bc_warmstart.pt'
+    data = torch.load(ckpt, map_location='cpu', weights_only=False)
+    alt_obs = (np.asarray(payload['obs'], dtype=np.float32)[:1024]
+               * np.float32(1.25) + np.float32(2.0))
+    meta = compute_fast_chase_input_standardization(
+        alt_obs, split_meta=split_meta)
+    data['fast_chase']['model_signature']['input_standardization'] = meta
+    data['fast_chase']['fast_policy_state_dict']['input_mean'] = torch.tensor(
+        meta['mean'], dtype=torch.float64)
+    data['fast_chase']['fast_policy_state_dict']['input_scale'] = torch.tensor(
+        meta['scale'], dtype=torch.float64)
+    data['dual_rate_signature']['fast_input_std_schema'] = meta['schema']
+    data['dual_rate_signature']['fast_input_std_digest'] = meta['digest']
+    torch.save(data, ckpt)
+    judge_path = tam / 'F' / 'bc_warmstart_judge.json'
+    judge = json.loads(judge_path.read_text(encoding='utf-8'))
+    judge['fast_chase_input_standardization'] = meta
+    fast_doc_path = tam / 'F' / 'bc_fast_judge.json'
+    fast_doc = json.loads(fast_doc_path.read_text(encoding='utf-8'))
+    fast_doc['fast_chase_input_standardization'] = meta
+    fast_doc_path.write_text(json.dumps(fast_doc), encoding='utf-8')
+    judge['bc_artifacts']['bc_fast_judge.json'] = _sha(fast_doc_path)
+    collect_path = tam / 'F' / 'bc_collect.done.json'
+    collect_doc = json.loads(collect_path.read_text(encoding='utf-8'))
+    collect_doc['fast_chase_input_standardization'] = meta
+    collect_path.write_text(json.dumps(collect_doc), encoding='utf-8')
+    judge['bc_artifacts']['bc_collect.done.json'] = _sha(collect_path)
+    judge_path.write_text(json.dumps(judge), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='digest mismatch|vs raw training split'):
+        verify_dual_rate_bc_group(tam)
+
+    # Buffer tamper alone is rejected against checkpoint metadata.
+    buf = _root()
+    ckpt = buf / 'F' / 'bc_warmstart.pt'
+    data = torch.load(ckpt, map_location='cpu', weights_only=False)
+    data['fast_chase']['fast_policy_state_dict']['input_mean'][0] = torch.tensor(
+        float(data['fast_chase']['fast_policy_state_dict']['input_mean'][0]) + 0.1,
+        dtype=torch.float64)
+    torch.save(data, ckpt)
+    with pytest.raises(RuntimeError, match='input standardization invalid'):
+        verify_dual_rate_bc_group(buf)
+
+    # Mutating raw training observations while updating declared artifact
+    # hashes is caught because expected stats are recomputed from raw labels.
+    raw = _root()
+    labels_path = raw / 'F' / 'bc_fast_labels.npz'
+    with np.load(labels_path, allow_pickle=False) as z:
+        labs = {k: np.array(z[k]) for k in z.files}
+    labs['obs'][0, 0] = np.float32(labs['obs'][0, 0] + 10.0)
+    np.savez_compressed(labels_path, **labs)
+    required = ('step_id', 'ti', 'obs', 'b', 'x', 'v_req_mps',
+                'gap_err_m', 'raw_v_req_mps', 'clipped_high',
+                'clipped_low', 'target_valid')
+    new_labels_sha = canonical_arrays_sha256({k: labs[k] for k in required})
+    split_path = raw / 'F' / 'bc_fast_split.json'
+    split_doc = json.loads(split_path.read_text(encoding='utf-8'))
+    split_doc['fast_labels_sha256'] = new_labels_sha
+    split_path.write_text(json.dumps(split_doc), encoding='utf-8')
+    judge_path = raw / 'F' / 'bc_warmstart_judge.json'
+    judge = json.loads(judge_path.read_text(encoding='utf-8'))
+    judge['fast_chase_bc_split']['fast_labels_sha256'] = new_labels_sha
+    judge['bc_artifacts']['bc_fast_labels.npz'] = _sha(labels_path)
+    judge['bc_artifacts']['bc_fast_split.json'] = _sha(split_path)
+    judge_path.write_text(json.dumps(judge), encoding='utf-8')
+    with pytest.raises(RuntimeError, match='digest mismatch|vs raw training split'):
+        verify_dual_rate_bc_group(raw)
 
 
 def test_e4_normal_serial_full_flow_draft_only(tmp_path, fake_collector,
@@ -1290,6 +1454,8 @@ def test_e4_zero_holdout_endpoint_marked_untested_and_missing_holdout_fails():
                           v_max=V_MAX, device='cpu', epochs=1,
                           batch_size=2, rng_seed=1000005)
     obs = np.random.RandomState(5).randn(64, 8).astype(np.float32)
+    fast.bind_input_standardization(
+        compute_fast_chase_input_standardization(obs[:32]))
     with torch.no_grad():
         logits, mu, _ = fast.policy(torch.as_tensor(obs))
         b = (logits.numpy() >= 0).astype(np.int64)

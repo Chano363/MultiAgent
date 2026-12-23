@@ -15,6 +15,8 @@ from src.algorithms.base_agent import (
 )
 from src.algorithms.fast_chase_agent import (
     FAST_CHASE_OBS_DIM, FAST_CHASE_SCHEMA_VERSION, FastChaseAgent,
+    validate_fast_chase_input_std_metadata,
+    validate_fast_chase_input_std_state,
 )
 from src.algorithms.mappo_agent import MAPPOAgent
 from src.environments.train_fleet_env import FAST_CHASE_OBS_FIELDS
@@ -214,7 +216,7 @@ class DualRateFleetAgent(BaseRLAgent):
 
     # Parallel weight sync ---------------------------------------------
     def _dual_rate_signature(self) -> dict:
-        return {
+        signature = {
             'kind': 'dual_rate_fleet', 'supply': self.supply,
             'fast_schema': FAST_CHASE_SCHEMA_VERSION,
             'fast_obs_dim': FAST_CHASE_OBS_DIM,
@@ -222,6 +224,11 @@ class DualRateFleetAgent(BaseRLAgent):
             'fast_entropy_method': (self.fast.entropy_method
                                     if self.fast is not None else None),
         }
+        if self.fast is not None:
+            input_std = self.fast.require_input_standardization()
+            signature['fast_input_std_schema'] = input_std['schema']
+            signature['fast_input_std_digest'] = input_std['digest']
+        return signature
 
     def weights_payload(self) -> dict:
         out = {
@@ -246,6 +253,9 @@ class DualRateFleetAgent(BaseRLAgent):
             },
         }
         if self.fast is not None:
+            input_std = self.fast.require_input_standardization()
+            out['model_signature']['fast_input_std_schema'] = input_std['schema']
+            out['model_signature']['fast_input_std_digest'] = input_std['digest']
             out['fast'] = {
                 'policy': {k: v.detach().cpu() for k, v in self.fast.policy.state_dict().items()},
                 'value': {k: v.detach().cpu() for k, v in self.fast.value.state_dict().items()},
@@ -253,6 +263,7 @@ class DualRateFleetAgent(BaseRLAgent):
                 'vn_std': float(self.fast.value_norm.std),
                 'torch_rng_state': self.fast._rng.get_state(),
                 'np_rng_state': self.fast._np_rng.get_state(),
+                'input_standardization': input_std,
             }
         return out
 
@@ -310,11 +321,37 @@ class DualRateFleetAgent(BaseRLAgent):
             if not isinstance(fp, dict):
                 raise RuntimeError('worker payload missing fast policy weights')
             for key in ('policy', 'value', 'vn_mean', 'vn_std',
-                        'torch_rng_state', 'np_rng_state'):
+                        'torch_rng_state', 'np_rng_state',
+                        'input_standardization'):
                 if key not in fp:
                     raise ValueError(f'worker payload fast missing {key}')
+            fast_std = validate_fast_chase_input_std_metadata(
+                fp['input_standardization'],
+                expected_obs_dim=int(self.fast.obs_dim))
+            for key in ('fast_input_std_schema', 'fast_input_std_digest'):
+                if key not in msig:
+                    raise ValueError(f'worker payload model_signature missing {key}')
+            if msig.get('fast_input_std_schema') != fast_std['schema'] or \
+                    msig.get('fast_input_std_digest') != fast_std['digest']:
+                raise ValueError(
+                    'worker payload model_signature fast input standardization mismatch')
+            for key in ('fast_input_std_schema', 'fast_input_std_digest'):
+                if key not in sig:
+                    raise ValueError(
+                        f'worker payload dual_rate_signature missing {key}')
+            if sig.get('fast_input_std_schema') != fast_std['schema'] or \
+                    sig.get('fast_input_std_digest') != fast_std['digest']:
+                raise ValueError(
+                    'worker payload signature fast input standardization mismatch')
+            if getattr(self.fast.policy, '_input_norm_ready', False):
+                current_std = self.fast.require_input_standardization()
+                if current_std['digest'] != fast_std['digest']:
+                    raise ValueError(
+                        'worker payload input standardization conflicts with worker')
             _validate_state_dict(self.fast.policy, fp['policy'], 'fast.policy')
             _validate_state_dict(self.fast.value, fp['value'], 'fast.value')
+            validate_fast_chase_input_std_state(
+                fp['policy'], fast_std, expected_obs_dim=int(self.fast.obs_dim))
             if not (np.isfinite(float(fp['vn_mean']))
                     and np.isfinite(float(fp['vn_std']))):
                 raise ValueError('worker payload fast value_norm is non-finite')
@@ -350,6 +387,7 @@ class DualRateFleetAgent(BaseRLAgent):
             fp = payload['fast']
             self.fast.policy.load_state_dict(fp['policy'])
             self.fast.value.load_state_dict(fp['value'])
+            self.fast.policy.set_input_standardization(fp['input_standardization'])
             self.fast.value_norm.mean = fp['vn_mean']
             self.fast.value_norm.std = fp['vn_std']
             if 'torch_rng_state' in fp:
@@ -442,6 +480,13 @@ class DualRateFleetAgent(BaseRLAgent):
             fp_sig = fast_payload.get('model_signature') or {}
             if sig.get('fast_entropy_method') != fp_sig.get('entropy_method'):
                 raise ValueError('dual-rate signature/fast payload entropy mismatch')
+            fp_std = validate_fast_chase_input_std_metadata(
+                fp_sig.get('input_standardization'),
+                expected_obs_dim=self.fast.obs_dim)
+            if sig.get('fast_input_std_schema') != fp_std['schema'] or \
+                    sig.get('fast_input_std_digest') != fp_std['digest']:
+                raise ValueError(
+                    'dual-rate signature/fast payload input standardization mismatch')
             self.slow._validate_checkpoint(
                 _slow_only_view(checkpoint), weights_only=weights_only,
                 require_complete=require_complete, require_signature=True)

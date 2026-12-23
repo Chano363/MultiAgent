@@ -29,7 +29,8 @@ from src.trainer.specs.fast_chase_spec import (
     expert_label_from_detail as fast_chase_expert_label_from_detail,
     labels_from_fast_events as fast_chase_labels_from_fast_events,
     fast_chase_bc_loss, fit_fast_chase_bc, fast_chase_bc_judge,
-    FAST_CHASE_BC_TRAIN_FRACTION,
+    FAST_CHASE_BC_TRAIN_FRACTION, FAST_CHASE_OBS_FIELDS,
+    compute_fast_chase_input_standardization,
     fast_chase_bc_proposed_gate, rng_state_digests,
     split_fast_chase_time_blocks,
 )
@@ -344,6 +345,7 @@ def warm_start_decompose_bc(
     fast_split_meta = None
     fast_gate = None
     fast_payload = None
+    fast_input_std = None
     _f_split = None
     _f_obs = _f_b = _f_x = None
     if _fast_agent is not None and _fast_obs_list:
@@ -392,6 +394,12 @@ def warm_start_decompose_bc(
                     'untested' if holdout_top == 0 else 'tested'),
             },
         }
+        # Compute and freeze train-split-only float64 input standardization
+        # once, then bind it to the fast policy before any fit/judge forward.
+        fast_input_std = compute_fast_chase_input_standardization(
+            _f_split['train']['obs'], fields=FAST_CHASE_OBS_FIELDS,
+            split_meta=fast_split_meta)
+        _fast_agent.bind_input_standardization(fast_input_std)
         fast_payload = {
             'step_id': np.asarray(_fast_step_ids, dtype=np.int64),
             'ti': np.asarray(_fast_ti_list, dtype=np.int64),
@@ -425,7 +433,7 @@ def warm_start_decompose_bc(
             fast_labels_hash = _canonical_arrays_sha256(fast_payload)
             fast_split_meta['fast_labels_sha256'] = fast_labels_hash
             _atomic_json(out / 'bc_fast_split.json', fast_split_meta)
-        _atomic_json(out / 'bc_collect.done.json', {
+        collect_done = {
             'n_samples': int(obs_arr.shape[0]),
             'obs_dim': int(agent.obs_per_drone),
             'act_dim': int(agent.act_per_drone),
@@ -441,7 +449,10 @@ def warm_start_decompose_bc(
             'follower_chase_fast_supply': (
                 ('learned' if _fast_agent is not None else 'rule')
                 if _fast_mode else None),
-        })
+        }
+        if fast_input_std is not None:
+            collect_done['fast_chase_input_standardization'] = fast_input_std
+        _atomic_json(out / 'bc_collect.done.json', collect_done)
         artifact_names = ['bc_slow_data.npz', 'bc_weight_stats.json',
                           'bc_collect.done.json']
         if fast_payload is not None:
@@ -558,6 +569,7 @@ def warm_start_decompose_bc(
             'holdout': fast_holdout_judge,
             'split': fast_split_meta,
             'proposed_gate': fast_gate,
+            'fast_chase_input_standardization': fast_input_std,
             'rng': {
                 'fast_fit_pre': (fast_fit or {}).get('pre_fit_rng_state'),
                 'fast_fit_post': (fast_fit or {}).get('post_fit_rng_state'),
@@ -649,6 +661,7 @@ def warm_start_decompose_bc(
                          'fast_chase_bc_endpoint_generalization': (
                              fast_gate['endpoint_generalization']
                              if fast_gate else 'untested'),
+                         'fast_chase_input_standardization': fast_input_std,
                          'fast_chase_bc_samples': int(
                              fast_split_meta['train_counts']['rows']
                              + fast_split_meta['holdout_counts']['rows'])})
@@ -693,6 +706,7 @@ def warm_start_decompose_bc(
                                   and fast_gate is not None
                                   and fast_gate.get('draft_only') is True
                                   and fast_fit is not None
+                                  and fast_input_std is not None
                                   and fast_fit.get('rng_isolated') is True
                                   and bc_fit_rng['rng_isolated'] is True
                                   and artifacts_ok))

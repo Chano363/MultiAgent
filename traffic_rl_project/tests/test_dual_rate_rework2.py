@@ -14,8 +14,26 @@ import yaml
 from src.algorithms.fast_chase_agent import FastChaseAgent
 from src.algorithms.mappo_agent import MAPPOAgent
 from src.trainer.dual_rate import DualRateFleetAgent
-from src.trainer.specs.fast_chase_spec import split_fast_chase_time_blocks
+from src.trainer.specs.fast_chase_spec import (
+    compute_fast_chase_input_standardization,
+    split_fast_chase_time_blocks,
+)
 import scripts.probes.paired_reward_collector as collector
+
+
+_DEFAULT_FAST_INPUT_TRAIN_OBS = np.array([
+    [100.0, 5000.0, 15.0, 14.0, 100.0, 1.0, 0.0, 0.0],
+    [120.0, 5200.0, 17.0, 15.0, 110.0, 1.0, 1.0, 1.0],
+    [90.0, 4800.0, 13.0, 12.0, 90.0, 0.0, 0.0, 1.0],
+    [110.0, 5100.0, 16.0, 16.0, 105.0, 1.0, 1.0, 0.0],
+], dtype=np.float32)
+
+
+def _standardized_fast_agent(**kwargs):
+    agent = FastChaseAgent(**kwargs)
+    agent.bind_input_standardization(
+        compute_fast_chase_input_standardization(_DEFAULT_FAST_INPUT_TRAIN_OBS))
+    return agent
 
 
 def _bundle(supply='learned'):
@@ -26,7 +44,7 @@ def _bundle(supply='learned'):
     )
     fast = None
     if supply == 'learned':
-        fast = FastChaseAgent(
+        fast = _standardized_fast_agent(
             num_followers=2, v_min=11.111, v_max=75.0 / 3.6,
             device='cpu', epochs=1, batch_size=1, rng_seed=17,
         )

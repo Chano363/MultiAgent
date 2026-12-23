@@ -22,9 +22,25 @@ from src.trainer.dual_rate import (
 )
 from src.trainer.registry import _build_agents
 from src.trainer.specs.fast_chase_spec import (
+    compute_fast_chase_input_standardization,
     labels_from_fast_events, split_fast_chase_time_blocks,
 )
 from src.trainer.specs.fleet_spec import warm_start_decompose_bc
+
+
+_DEFAULT_FAST_INPUT_TRAIN_OBS = np.array([
+    [100.0, 5000.0, 15.0, 14.0, 100.0, 1.0, 0.0, 0.0],
+    [120.0, 5200.0, 17.0, 15.0, 110.0, 1.0, 1.0, 1.0],
+    [90.0, 4800.0, 13.0, 12.0, 90.0, 0.0, 0.0, 1.0],
+    [110.0, 5100.0, 16.0, 16.0, 105.0, 1.0, 1.0, 0.0],
+], dtype=np.float32)
+
+
+def _standardized_fast_agent(**kwargs):
+    agent = FastChaseAgent(**kwargs)
+    agent.bind_input_standardization(
+        compute_fast_chase_input_standardization(_DEFAULT_FAST_INPUT_TRAIN_OBS))
+    return agent
 
 
 def _fleet(max_steps=2, **overrides):
@@ -43,7 +59,8 @@ def _fleet(max_steps=2, **overrides):
     return TrainFleetEnv(cfg)
 
 
-def _make_bundle(supply='learned', **fast_kwargs):
+def _make_bundle(supply='learned', bind_input_standardization=True,
+                 **fast_kwargs):
     slow = MAPPOAgent(
         num_drones=3, obs_per_drone=12, act_per_drone=2, device='cpu',
         critic='per_agent', decision_interval=10, physics_dt=0.1,
@@ -54,7 +71,8 @@ def _make_bundle(supply='learned', **fast_kwargs):
         kw = dict(num_followers=2, v_min=11.111, v_max=20.8333,
                   device='cpu', epochs=1, batch_size=1, rng_seed=17)
         kw.update(fast_kwargs)
-        fast = FastChaseAgent(**kw)
+        fast = (_standardized_fast_agent(**kw) if bind_input_standardization
+                else FastChaseAgent(**kw))
     return DualRateFleetAgent(slow, fast, supply)
 
 
@@ -275,7 +293,7 @@ def test_registry_passes_fast_learning_rate_without_breaking_slow_agent():
 
 
 def test_compute_gae_masked_rows_do_not_leak():
-    agent = FastChaseAgent(num_followers=1, device='cpu')
+    agent = _standardized_fast_agent(num_followers=1, device='cpu')
     for v in (0.0, 1000.0):
         vals = np.array([[0.0], [v]], dtype=float)
         adv, _ret = agent.compute_gae(
@@ -284,7 +302,7 @@ def test_compute_gae_masked_rows_do_not_leak():
         assert adv[0, 0] == 0.0
     # Variable length / cross-episode / per-column masks: masked row values
     # and rewards must not guide or recurse into adjacent active rows.
-    agent2 = FastChaseAgent(num_followers=2, device='cpu')
+    agent2 = _standardized_fast_agent(num_followers=2, device='cpu')
     masks = np.array([[1, 1], [1, 1], [0, 1], [1, 0], [1, 1]], dtype=bool)
     dones = np.array([0.0, 0.0, 0.0, 1.0, 1.0])
     vals = np.arange(10, dtype=float).reshape(5, 2) + 1.0
@@ -310,8 +328,8 @@ def test_compute_gae_masked_rows_do_not_leak():
         np.array([[1], [1], [1], [0]], dtype=bool))[0]
     assert adv_one[2, 0] == 0.0
     # b=0 is an active switch action; only the target amplitude is masked.
-    agent3 = FastChaseAgent(num_followers=2, device='cpu', epochs=1,
-                            batch_size=2, rng_seed=3)
+    agent3 = _standardized_fast_agent(num_followers=2, device='cpu', epochs=1,
+                                  batch_size=2, rng_seed=3)
     obs = np.zeros((2, FAST_CHASE_OBS_DIM), dtype=np.float32)
     lp, _ = agent3.get_log_prob_and_entropy(
         obs, np.array([0, 0]), np.zeros(2, dtype=np.float32))
@@ -458,7 +476,9 @@ def test_worker_payload_mismatch_rejected_before_mutation():
 
 def test_warm_start_success_restores_learned_provider():
     env = _fleet(max_steps=2)
-    bundle = _make_bundle('learned')
+    # Production warm start begins with an unbound fast policy; the train-split
+    # statistics are computed and bound once during collection.
+    bundle = _make_bundle('learned', bind_input_standardization=False)
     original_provider = LearnedFastProvider(
         bundle.fast, env, deterministic=False, store=True)
     env.set_fast_chase_provider(original_provider)

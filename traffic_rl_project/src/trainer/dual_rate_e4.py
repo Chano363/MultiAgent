@@ -20,6 +20,15 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from src.algorithms.fast_chase_agent import (
+    FAST_CHASE_OBS_FIELDS, FAST_CHASE_SCHEMA_VERSION,
+    validate_fast_chase_input_std_metadata,
+    validate_fast_chase_input_std_state,
+)
+from src.trainer.specs.fast_chase_spec import (
+    compute_fast_chase_input_standardization,
+)
+
 DUAL_RATE_ARMS = ('F', 'R')
 DUAL_RATE_PREFIX = 'dual_rate_e_pair_s2_'
 DUAL_RATE_TAG_RE = r'dual_rate_e_pair_s2_\d{8}_\d{6}'
@@ -2561,6 +2570,7 @@ def _validate_checkpoint_payload(arm, payload):
         raise RuntimeError(
             f'dual-rate BC arm/supply mismatch: {arm} has {sig.get("supply")!r}, '
             f'expected {expected_supply!r}')
+    info = {'fast_input_standardization': None}
     fast_payload = payload.get('fast_chase')
     if arm == 'R':
         if fast_payload is not None:
@@ -2573,6 +2583,10 @@ def _validate_checkpoint_payload(arm, payload):
         fsig = fast_payload.get('model_signature')
         if not isinstance(fsig, dict) or fsig.get('kind') != 'fast_chase':
             raise RuntimeError('dual-rate F fast payload signature missing/mismatch')
+        if fsig.get('schema') != FAST_CHASE_SCHEMA_VERSION:
+            raise RuntimeError('dual-rate F fast payload schema mismatch')
+        if list(fsig.get('obs_fields') or []) != list(FAST_CHASE_OBS_FIELDS):
+            raise RuntimeError('dual-rate F fast payload observation fields mismatch')
         if fsig.get('obs_dim') != 8 or fsig.get('num_followers') != 2:
             raise RuntimeError('dual-rate F fast payload dimensions mismatch')
         if not (np.isfinite(float(fsig.get('v_min', float('nan'))))
@@ -2582,8 +2596,23 @@ def _validate_checkpoint_payload(arm, payload):
                                  'fast_policy_state_dict')
         _fast_state_dicts_finite(fast_payload.get('fast_value_state_dict'),
                                  'fast_value_state_dict')
+        try:
+            fast_std = validate_fast_chase_input_std_metadata(
+                fsig.get('input_standardization'), expected_obs_dim=8)
+            validate_fast_chase_input_std_state(
+                fast_payload.get('fast_policy_state_dict'), fast_std,
+                expected_obs_dim=8)
+        except ValueError as exc:
+            raise RuntimeError(
+                f'dual-rate F fast input standardization invalid: {exc}') from exc
+        if sig.get('fast_input_std_schema') != fast_std['schema'] or \
+                sig.get('fast_input_std_digest') != fast_std['digest']:
+            raise RuntimeError(
+                'dual-rate F fast input standardization signature mismatch')
+        info['fast_input_standardization'] = fast_std
     _fast_state_dicts_finite(payload.get('policy_state_dict'), 'policy_state_dict')
     _fast_state_dicts_finite(payload.get('value_state_dict'), 'value_state_dict')
+    return info
 
 
 def _validate_fast_labels_artifact(out, split_meta, expected_followers=2):
@@ -2703,15 +2732,53 @@ def _validate_fast_labels_artifact(out, split_meta, expected_followers=2):
     if int(endpoint_cov.get('holdout_top_endpoint', -1)) != expected_holdout[
             'top_endpoint']:
         raise RuntimeError('fast labels endpoint coverage mismatch')
+    try:
+        expected_input_std = compute_fast_chase_input_standardization(
+            obs[:tr_rows], fields=FAST_CHASE_OBS_FIELDS, split_meta=split_meta)
+    except Exception as exc:
+        raise RuntimeError(
+            f'fast labels input standardization recompute failed: {exc}') from exc
     return {
         'rows': n, 'steps': steps,
         'train_counts': expected_train,
         'holdout_counts': expected_holdout,
         'endpoint_generalization': expected_generalization,
         'holdout_endpoint_samples': expected_holdout['top_endpoint'],
+        'input_standardization': expected_input_std,
         'labels_sha256': canonical_arrays_sha256({
             k: labels[k] for k in required}),
     }
+
+
+def _assert_fast_input_std_matches(expected, stored, label):
+    if not isinstance(stored, dict):
+        raise RuntimeError(f'{label}: input standardization metadata missing')
+    try:
+        stored_valid = validate_fast_chase_input_std_metadata(stored)
+    except ValueError as exc:
+        raise RuntimeError(f'{label}: input standardization invalid: {exc}') from exc
+    if stored_valid.get('digest') != expected.get('digest'):
+        raise RuntimeError(f'{label}: input standardization digest mismatch')
+    scalar_keys = (
+        'schema', 'fields', 'obs_dim', 'stat_dtype', 'std_ddof', 'scale_floor',
+        'normalization_precision', 'n_train_rows', 'train_row_slice',
+        'holdout_start_row', 'constant_columns', 'scale_floored_columns',
+        'split_schema', 'num_followers', 'block_steps', 'n_blocks',
+        'split_block', 'train_fraction', 'total_steps', 'total_rows',
+        'holdout_start_step', 'holdout_row_slice',
+    )
+    for key in scalar_keys:
+        if stored_valid.get(key) != expected.get(key):
+            raise RuntimeError(
+                f'{label}: input standardization {key} mismatch')
+    for key in ('mean', 'std', 'scale'):
+        got = np.asarray(stored_valid.get(key), dtype=np.float64)
+        want = np.asarray(expected.get(key), dtype=np.float64)
+        if got.shape != want.shape or not np.allclose(
+                got, want, rtol=0.0, atol=1e-12):
+            raise RuntimeError(
+                f'{label}: input standardization {key} mismatch vs raw training split')
+    return stored_valid
 
 
 def _check_single_arm(root, arm):
@@ -2736,7 +2803,7 @@ def _check_single_arm(root, arm):
         raise RuntimeError(
             f'dual-rate BC arm/supply judge mismatch: {arm} expected {expected_supply}')
     payload = torch.load(ckpt, map_location='cpu', weights_only=False)
-    _validate_checkpoint_payload(arm, payload)
+    payload_info = _validate_checkpoint_payload(arm, payload)
     required_artifacts = (FAST_REQUIRED_ARTIFACTS if arm == 'F'
                           else SLOW_REQUIRED_ARTIFACTS)
     artifacts = judge.get('bc_artifacts')
@@ -2811,6 +2878,10 @@ def _check_single_arm(root, arm):
         label_info = _validate_fast_labels_artifact(arm_dir, split_meta)
         if split_meta.get('fast_labels_sha256') != label_info['labels_sha256']:
             raise RuntimeError('dual-rate F fast labels hash mismatch vs split metadata')
+        expected_std = label_info['input_standardization']
+        stored_std = _assert_fast_input_std_matches(
+            expected_std, payload_info['fast_input_standardization'],
+            'dual-rate F checkpoint')
         if judge.get('fast_chase_bc_endpoint_generalization') != label_info[
                 'endpoint_generalization']:
             raise RuntimeError('dual-rate F endpoint generalization marker mismatch')
@@ -2820,6 +2891,25 @@ def _check_single_arm(root, arm):
             raise RuntimeError('dual-rate F fast judge artifact must be draft-only')
         if (fast_meta.get('proposed_gate') or {}).get('pass') is not True:
             raise RuntimeError('dual-rate F fast judge artifact gate mismatch')
+        if judge.get('fast_chase_input_standardization') is None:
+            raise RuntimeError(
+                'dual-rate F judge: input standardization metadata missing')
+        _assert_fast_input_std_matches(
+            expected_std, judge.get('fast_chase_input_standardization'),
+            'dual-rate F judge')
+        if fast_meta.get('fast_chase_input_standardization') is None:
+            raise RuntimeError(
+                'dual-rate F fast judge: input standardization metadata missing')
+        _assert_fast_input_std_matches(
+            expected_std, fast_meta.get('fast_chase_input_standardization'),
+            'dual-rate F fast judge')
+        collect_meta = _read_json(arm_dir / 'bc_collect.done.json')
+        if collect_meta.get('fast_chase_input_standardization') is None:
+            raise RuntimeError(
+                'dual-rate F collect: input standardization metadata missing')
+        _assert_fast_input_std_matches(
+            expected_std, collect_meta.get('fast_chase_input_standardization'),
+            'dual-rate F collect')
         rng_doc = _read_json(arm_dir / 'bc_fit_rng.json')
         fit_rng = rng_doc.get('fast_chase_bc_fit_rng') or {}
         if fit_rng.get('rng_isolated') is not True or \
@@ -2829,6 +2919,7 @@ def _check_single_arm(root, arm):
             'endpoint_generalization': label_info['endpoint_generalization'],
             'holdout_endpoint_samples': label_info['holdout_endpoint_samples'],
             'fast_labels_sha256': label_info['labels_sha256'],
+            'fast_input_std_digest': stored_std['digest'],
             'fast_counts': {
                 'train': label_info['train_counts'],
                 'holdout': label_info['holdout_counts'],
