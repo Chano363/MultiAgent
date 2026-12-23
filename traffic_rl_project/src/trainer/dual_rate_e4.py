@@ -414,8 +414,25 @@ def validate_stage_authorization(root, requested_stage, *,
         raise DualRateContractError(
             'approved commit does not match current actual/metadata Git version')
     handoff_raw = approval.get('handoff')
+    chain_raw = approval.get('chain_handoff')
     handoff_info = None
-    if handoff_raw is not None:
+    chain_info = None
+    if handoff_raw is not None and chain_raw is not None:
+        raise DualRateContractError(
+            'owner_approval.json cannot contain both handoff and chain_handoff')
+    if chain_raw is not None:
+        if requested_stage not in ('bc_eval', 'full'):
+            raise DualRateContractError(
+                'chain target only supports bc_eval/full, refusing '
+                f'{requested_stage!r}')
+        if (root / 'handoff_verified.json').exists():
+            raise DualRateContractError(
+                'chain target must not contain old handoff_verified.json')
+        from . import dual_rate_chain as _chain_mod
+        chain_info = _chain_mod.validate_chain_handoff(
+            root, chain_raw, approval=approval, parsed_approval=parsed,
+            runtime_info=info, prepared=prepared)
+    elif handoff_raw is not None:
         if requested_stage != 'bc_eval':
             raise DualRateContractError(
                 'handoff target only authorizes bc_eval; refusing '
@@ -441,8 +458,9 @@ def validate_stage_authorization(root, requested_stage, *,
             runtime_info=info, prepared=prepared,
             target_stage_hours=parsed['wall_cap_hours'])
     elif (root / 'handoff_verified.json').exists():
-        raise DualRateContractError(
-            'handoff receipt present without handoff approval')
+        if chain_info is None:
+            raise DualRateContractError(
+                'handoff receipt present without handoff approval')
     if _STAGE_ORDER[requested_stage] > _STAGE_ORDER[parsed['approved_stop_after']]:
         raise DualRateContractError(
             f'requested stop_after={requested_stage!r} exceeds approved stage '
@@ -462,6 +480,7 @@ def validate_stage_authorization(root, requested_stage, *,
         'wall_cap_hours': parsed['wall_cap_hours'],
         'requested_stage': requested_stage,
         'handoff': handoff_info,
+        'chain_handoff': chain_info,
     }
 
 
@@ -513,6 +532,25 @@ def validate_anchor_authorization(anchor, auth):
         raise DualRateContractError('launch_anchor arms mismatch')
     handoff_info = auth.get('handoff')
     anchor_handoff = anchor.get('handoff')
+    chain_info = auth.get('chain_handoff')
+    anchor_chain = anchor.get('chain_handoff')
+    if chain_info is not None:
+        if anchor_handoff is not None:
+            raise DualRateContractError(
+                'launch_anchor has old handoff fields under chain approval')
+        if not isinstance(anchor_chain, dict):
+            raise DualRateContractError(
+                'launch_anchor missing chain_handoff fields')
+        from . import dual_rate_chain as _chain_mod
+        timing = _chain_mod.chain_timing(chain_info, anchor=anchor)
+        expected = _chain_mod.chain_anchor_payload(chain_info, timing)
+        if not _chain_mod.chain_anchor_equal(anchor_chain, expected):
+            raise DualRateContractError(
+                'launch_anchor chain_handoff fields differ from approved source/timing')
+        return True
+    if anchor_chain is not None:
+        raise DualRateContractError(
+            'launch_anchor chain_handoff fields present without chain approval')
     if handoff_info is None:
         if anchor_handoff is not None:
             raise DualRateContractError(
@@ -790,6 +828,9 @@ def _anchor_effective_cap(anchor):
     cap = _require_finite_number(
         anchor.get('wall_cap_s', 12 * 3600.0), 'launch_anchor wall_cap_s',
         positive=True)
+    if anchor.get('handoff') is not None and anchor.get('chain_handoff') is not None:
+        raise DualRateContractError(
+            'launch_anchor cannot contain both handoff and chain_handoff')
     if anchor.get('handoff') is not None:
         handoff = anchor.get('handoff')
         if not isinstance(handoff, dict):
@@ -800,6 +841,17 @@ def _anchor_effective_cap(anchor):
         if eff > cap + 1e-6:
             raise DualRateContractError(
                 'launch_anchor handoff effective cap exceeds stage cap')
+        cap = eff
+    if anchor.get('chain_handoff') is not None:
+        chain = anchor.get('chain_handoff')
+        if not isinstance(chain, dict):
+            raise DualRateContractError('launch_anchor chain_handoff field invalid')
+        eff = _require_finite_number(
+            chain.get('effective_wall_cap_s'),
+            'launch_anchor chain effective wall cap', positive=True)
+        if eff > cap + 1e-6:
+            raise DualRateContractError(
+                'launch_anchor chain effective cap exceeds stage cap')
         cap = eff
     return float(cap)
 
@@ -2153,6 +2205,13 @@ def validate_dual_evaluation_authorization(cfg=None, *, experiment=None,
                                 allow_stage_stop=True)
     if auth.get('handoff') is not None:
         validate_handoff_receipt(root_abs, auth['handoff'])
+    if auth.get('chain_handoff') is not None:
+        # During one-time chain initialization the coordinator may recompute
+        # target bc_eval under a dispatch token before chain_verified.json is
+        # published; direct entries still require valid dispatch credentials.
+        if (root_abs / 'chain_verified.json').is_file():
+            from . import dual_rate_chain as _chain_mod
+            _chain_mod.validate_chain_receipt(root_abs, auth['chain_handoff'])
     arm_abs = _abs_project_path(root_abs / arm)
     ck_name = None
     if checkpoint is not None:
@@ -2392,19 +2451,23 @@ def _anchor_and_elapsed(root, clock=None):
                 'clock is earlier than launch_anchor created_epoch; refusing time rollback')
         elapsed = 0.0
     cap = float(cap_raw)
-    if 'handoff' in anchor:
-        handoff = anchor.get('handoff')
-        if not isinstance(handoff, dict):
-            raise DualRateContractError('launch_anchor handoff field invalid')
-        eff = handoff.get('effective_wall_cap_s')
-        if (isinstance(eff, bool) or not isinstance(eff, (int, float))
-                or not math.isfinite(float(eff)) or float(eff) <= 0):
-            raise DualRateContractError(
-                'launch_anchor handoff effective cap invalid')
-        if float(eff) > float(cap_raw) + 1e-6:
-            raise DualRateContractError(
-                'launch_anchor handoff effective cap exceeds stage cap')
-        cap = float(eff)
+    if 'handoff' in anchor and 'chain_handoff' in anchor:
+        raise DualRateContractError(
+            'launch_anchor cannot contain both handoff and chain_handoff')
+    for field in ('handoff', 'chain_handoff'):
+        if field in anchor:
+            info = anchor.get(field)
+            if not isinstance(info, dict):
+                raise DualRateContractError(f'launch_anchor {field} field invalid')
+            eff = info.get('effective_wall_cap_s')
+            if (isinstance(eff, bool) or not isinstance(eff, (int, float))
+                    or not math.isfinite(float(eff)) or float(eff) <= 0):
+                raise DualRateContractError(
+                    f'launch_anchor {field} effective cap invalid')
+            if float(eff) > float(cap_raw) + 1e-6:
+                raise DualRateContractError(
+                    f'launch_anchor {field} effective cap exceeds stage cap')
+            cap = float(eff)
     return anchor, elapsed, cap, now
 
 
@@ -3004,13 +3067,19 @@ def _safety_gate_from_report(report):
             float(report.get('endpoint_m', -1.0))
             >= float(report.get('route_end_m', 49600.0))
             and not bool(report.get('smoke', False)))
+        n = report.get('steps')
+        completed = (isinstance(n, int) and not isinstance(n, bool)
+                     and 0 < n <= 31500
+                     and float(report.get('endpoint_m', -1.0)) >= 49600.0
+                     and bool(report.get('completed')) is True)
         peak = float(m.get('peak_coupler_kN', 0.0))
         band = float(m.get('band_rate', 0.0))
         rear = int(m.get('rear_end_steps', 1))
         gap_min = float(m.get('gap_min_m', 0.0))
     except (TypeError, ValueError):
         return False
-    return bool(route_complete and 0.0 < peak <= 1500.0 and band >= 0.90
+    return bool(route_complete and completed
+                and 0.0 < peak <= 1500.0 and band >= 0.90
                 and rear == 0 and gap_min > 0.0 and math.isfinite(peak)
                 and math.isfinite(band) and math.isfinite(gap_min))
 
@@ -3836,6 +3905,9 @@ def verify_dual_rate_eval(root, arm, name, *, env_cfg=None,
     if report.get('completed') is not (
             endpoint_m >= 49600.0 and n <= 31500):
         raise RuntimeError(f'{arm}/{name}: summary completed mismatch')
+    if report.get('completed') is not True or not (0 < n <= 31500):
+        raise RuntimeError(
+            f'{arm}/{name}: completion/step gate failed (completed={report.get("completed")!r}, n={n})')
     if report.get('pair_missing_steps') != pair_missing:
         raise RuntimeError(f'{arm}/{name}: summary pair_missing_steps mismatch')
     if not isinstance(report.get('pair_mae_m'), list) or len(

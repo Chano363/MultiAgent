@@ -96,6 +96,9 @@ def design(root, arm, *, parallel=False):
     if arm in DUAL_RATE_ARMS:
         if dual_rate_pair(root) != DUAL_RATE_ARMS:
             raise ValueError(f'{arm} requires dual_rate_e_pair_s2_ pair root')
+        # D1 approved explicit equal fast learning rate (same numeric value as
+        # source implicit fallback 2e-5); never rely on a hidden fallback.
+        raw['algo_params']['fast_learning_rate'] = 2e-5
         raw['env_cfg'].update(
             record_ed_audit=True, speed_under_w=10.0, speed_ref_w=0.0,
             gap_eff_shape='valid_l1', gap_eff_scale_m=150.0, gap_eff_w=24.0,
@@ -555,7 +558,7 @@ def evaluate_checkpoint(cfg, ep, filename):
             summary['protocol'] = protocol
             _atomic_json(report, summary)
             safety_ok = bool(
-                summary['route_complete']
+                summary['route_complete'] and summary['completed']
                 and 0 < m['peak_coupler_kN'] <= 1500
                 and m['band_rate'] >= 0.90 and m['rear_end_steps'] == 0
                 and m['gap_min_m'] > 0)

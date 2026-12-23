@@ -404,6 +404,11 @@ def _ensure_launch_anchor(root, clock, auth=None, cap_hours=None):
             timing = e4.handoff_effective_timing(auth['handoff'], now=now)
             anchor['handoff'] = e4.handoff_anchor_payload(
                 auth['handoff'], timing)
+        if auth.get('chain_handoff') is not None:
+            from src.trainer import dual_rate_chain as _chain_mod
+            timing = _chain_mod.chain_timing(auth['chain_handoff'], now=now)
+            anchor['chain_handoff'] = _chain_mod.chain_anchor_payload(
+                auth['chain_handoff'], timing)
     _create_json_exclusive(path, anchor)
     return anchor
 
@@ -960,6 +965,137 @@ def _write_heartbeat(root, phase, clock, extra=None):
     _atomic_json(Path(root) / 'supervisor_heartbeat.json', payload)
 
 
+def _chain_copy_fit_artifacts(root, chain):
+    """Copy 14 fit artifacts from source fit root and publish OWN target markers."""
+    from src.trainer import dual_rate_chain as chain_mod
+    fit_root = Path(chain['fit_root'])
+    chain_mod.validate_chain_source_unchanged(chain)
+    for arm in DUAL_RATE_ARMS:
+        for name in e4.handoff_artifact_names(arm):
+            chain_mod.copy_verified_file(
+                fit_root / arm / name, Path(root) / arm / name,
+                chain['artifact_digests'][arm][name])
+    chain_mod.validate_chain_source_unchanged(chain)
+    try:
+        group = verify_dual_rate_bc_group(root)
+    except Exception as exc:
+        raise RuntimeError(f'chain target BC verification failed: {exc}') from exc
+    if not e4._strict_json_equal(group, chain['source_bc_group']):
+        raise RuntimeError('chain target recomputed BC group differs from source')
+    now = _now_iso()
+    for arm in DUAL_RATE_ARMS:
+        _atomic_json(root / f'arm_bc_verified.{arm}.json', {
+            'arm': arm, 'stage': 'fit', 'at': now,
+            'files': _fingerprint_files(Path(root) / arm, _arm_artifact_names(arm)),
+        })
+    _atomic_json(root / 'bc_pair_verified.json', group)
+    if not e4._strict_json_equal(verify_dual_rate_bc_group(root), chain['source_bc_group']):
+        raise RuntimeError('chain target BC group changed after marker publication')
+    return group
+
+
+def _chain_eval_source_compare(ev, source_eval, arm):
+    rep = ev['report']
+    m = ev['m']
+    src_rep = source_eval['report']
+    src_m = ((src_rep.get('results') or {}).get('decompose_M1_rl')
+             if isinstance(src_rep.get('results'), dict) else None)
+    checks = {
+        'steps': rep.get('steps') == src_rep.get('steps'),
+        'endpoint_m': e4._is_finite_number(rep.get('endpoint_m'))
+        and e4._is_finite_number(src_rep.get('endpoint_m'))
+        and abs(float(rep['endpoint_m']) - float(src_rep['endpoint_m'])) <= 1e-9,
+        'route_end_m': rep.get('route_end_m') == src_rep.get('route_end_m'),
+        'smoke': rep.get('smoke') == src_rep.get('smoke'),
+        'route_complete': rep.get('route_complete') == src_rep.get('route_complete'),
+        'completed': rep.get('completed') == src_rep.get('completed'),
+        'metrics_exact': e4._strict_json_equal(m, src_m),
+    }
+    if not all(checks.values()):
+        raise RuntimeError(f'chain C vs target bc_eval substantive mismatch {arm}: {checks}')
+    return {'arm': arm, 'checks': checks, 'target_evidence_sha256': ev['evidence_sha256'],
+            'source_checkpoint_sha256': source_eval.get('checkpoint_sha256')}
+
+
+def _ensure_chain_ready(root, chain, clock, evaluator):
+    """One-time verified fit+C import -> target full-ready BC markers/evidence."""
+    from src.trainer import dual_rate_chain as chain_mod
+    root = Path(root)
+    if (root / 'chain_verified.json').is_file():
+        chain_mod.validate_chain_receipt(root, chain)
+        return chain_mod.validate_chain_receipt(root, chain)
+    chain_mod.validate_chain_fresh_target(root, chain)
+    chain_mod.validate_chain_source_unchanged(chain)
+    group = _chain_copy_fit_artifacts(root, chain)
+    c_root = Path(chain['c_root'])
+    # First try adopting C raw eval evidence without copying any source success markers.
+    adopt_ok = True
+    adopt_error = None
+    try:
+        for arm in DUAL_RATE_ARMS:
+            for rel, digest in chain['c_eval_evidence_digests'][arm].items():
+                if rel in ('eval/bc.json', 'eval/bc/result.json',
+                           'eval/bc/trajectory.npz', 'eval/bc/intervals.json'):
+                    chain_mod.copy_verified_file(
+                        c_root / arm / rel, root / arm / rel, digest)
+        progressed = []
+        for arm in DUAL_RATE_ARMS:
+            ev = e4.verify_dual_rate_eval(root, arm, 'bc', require_marker=False)
+            progressed.append(_chain_eval_source_compare(
+                ev, chain['c_eval_source'][arm], arm))
+            e4.write_eval_markers(root, arm, 'bc', ev)
+            e4.verify_dual_rate_eval(root, arm, 'bc', require_marker=True)
+        mode = 'adopted_verified'
+        consistency = {'mode': mode, 'arms': progressed}
+    except Exception as exc:
+        adopt_ok = False
+        adopt_error = f'{type(exc).__name__}: {exc}'
+        # Preserve any copied evidence under an explicit quarantine, then recompute
+        # in this target using byte-identical own weights (allowed by A1.3).
+        qroot = root / 'quarantine_c_eval'
+        if qroot.exists():
+            raise RuntimeError('chain quarantine path already exists')
+        qroot.mkdir()
+        for arm in DUAL_RATE_ARMS:
+            src_eval = root / arm / 'eval'
+            if src_eval.exists():
+                dst = qroot / arm
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src_eval), str(dst))
+        # Remove any partially written target marker files before recompute.
+        for arm in DUAL_RATE_ARMS:
+            for name in (f'eval_verified.{arm}.bc.json', f'bc_evaluated.{arm}.json'):
+                p = root / name
+                if p.exists():
+                    p.unlink()
+        progressed = []
+        for arm in DUAL_RATE_ARMS:
+            _verify_or_adopt_eval(root, arm, 'bc', evaluator, clock)
+            ev = e4.verify_dual_rate_eval(root, arm, 'bc', require_marker=True)
+            progressed.append(_chain_eval_source_compare(
+                ev, chain['c_eval_source'][arm], arm))
+        mode = 'recomputed_target'
+        consistency = {'mode': mode, 'adoption_attempt_error': adopt_error,
+                       'arms': progressed}
+    target_digests = {}
+    for arm in DUAL_RATE_ARMS:
+        target_digests[arm] = {}
+        for rel in ('eval/bc.json', 'eval/bc/result.json',
+                    'eval/bc/trajectory.npz', 'eval/bc/intervals.json'):
+            p = root / arm / rel
+            if p.is_symlink() or not p.is_file():
+                raise RuntimeError(f'chain target eval evidence missing/alias: {arm}/{rel}')
+            target_digests[arm][rel] = _sha256_file(p)
+    chain_mod.validate_chain_source_unchanged(chain)
+    receipt = chain_mod.build_chain_receipt(
+        root, chain, c_eval_mode=mode,
+        c_eval_target_digests=target_digests,
+        c_eval_consistency=consistency, created_at=_now_iso())
+    _atomic_json(root / 'chain_verified.json', receipt)
+    chain_mod.validate_chain_receipt(root, chain)
+    return receipt
+
+
 def _preflight_execute(root, resume, stop_after=None, clock=None,
                        wall_cap_hours=None):
     """Read-only admission checks; rejection must not mutate any file.
@@ -980,6 +1116,14 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
         raise RuntimeError('missing gate.ok or inputs.json; run prepare first')
     auth = e4.validate_stage_authorization(root, stop_after)
     handoff = auth.get('handoff')
+    chain = auth.get('chain_handoff')
+    if chain is not None:
+        if stop_after != 'full':
+            raise e4.DualRateContractError(
+                'chain target only supports explicit stop_after=full')
+    if chain is not None and handoff is not None:
+        raise e4.DualRateContractError(
+            'approval cannot contain both handoff and chain_handoff')
     if wall_cap_hours is not None:
         try:
             override = float(wall_cap_hours)
@@ -1000,6 +1144,11 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
             e4.validate_handoff_fresh_target(root, handoff)
             now = float(clock() if clock is not None else time.time())
             e4.handoff_effective_timing(handoff, now=now)
+        if chain is not None:
+            from src.trainer import dual_rate_chain as _chain_mod
+            _chain_mod.validate_chain_fresh_target(root, chain)
+            now = float(clock() if clock is not None else time.time())
+            _chain_mod.chain_timing(chain, now=now)
         _validate_resume_state(root, stop_after, resume=False)
     else:
         if not (root / 'started').is_file() or not (
@@ -1017,6 +1166,9 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
         _validate_resume_state(root, stop_after, resume=True)
         if handoff is not None:
             e4.validate_handoff_receipt(root, handoff)
+        if chain is not None:
+            from src.trainer import dual_rate_chain as _chain_mod
+            timing = _chain_mod.chain_timing(chain, now=now)
         _checked_anchor, elapsed, cap, _checked_now = e4._anchor_and_elapsed(
             root, lambda: now)
         if elapsed >= cap:
@@ -1081,7 +1233,16 @@ def execute(root, *, resume=False, stop_after=None, worker=None, clock=None,
 
             # ---- Stage 1: independent serial collection/fitting ----
             auth_handoff = auth.get('handoff')
-            if auth_handoff is not None:
+            chain_handoff = auth.get('chain_handoff')
+            if chain_handoff is not None:
+                if stop_after != 'full':
+                    raise e4.DualRateContractError(
+                        'chain target only supports explicit stop_after=full')
+                guard_dispatch(root, clock)
+                _write_heartbeat(root, 'chain_handoff', clock)
+                _ensure_chain_ready(root, chain_handoff, clock, evaluator)
+                guard_dispatch(root, clock)
+            elif auth_handoff is not None:
                 if stop_after != 'bc_eval':
                     raise e4.DualRateContractError(
                         'handoff target only supports bc_eval stop')

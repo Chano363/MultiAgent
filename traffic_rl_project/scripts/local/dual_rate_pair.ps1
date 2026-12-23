@@ -334,15 +334,20 @@ function Test-AnchoredCap($Anchor) {
         Reject 'launch_anchor created_epoch is in the future (time rollback)' $EXIT_REJECTED
     }
     $capSeconds = [double]$Anchor.wall_cap_s
-    if ($null -ne $Anchor.handoff) {
-        if ($null -eq $Anchor.handoff.effective_wall_cap_s) {
-            Reject 'launch_anchor handoff effective_wall_cap_s missing' $EXIT_REJECTED
-        }
-        try { $capSeconds = [double]$Anchor.handoff.effective_wall_cap_s }
-        catch { Reject 'launch_anchor handoff effective_wall_cap_s invalid' $EXIT_REJECTED }
-        if ([double]::IsNaN($capSeconds) -or [double]::IsInfinity($capSeconds) -or
-                $capSeconds -le 0 -or $capSeconds -gt [double]$Anchor.wall_cap_s + 1e-6) {
-            Reject 'launch_anchor handoff effective_wall_cap_s invalid' $EXIT_REJECTED
+    if ($null -ne $Anchor.handoff -and $null -ne $Anchor.chain_handoff) {
+        Reject 'launch_anchor has both handoff and chain_handoff' $EXIT_REJECTED
+    }
+    foreach ($capField in @('handoff', 'chain_handoff')) {
+        if ($null -ne $Anchor.$capField) {
+            if ($null -eq $Anchor.$capField.effective_wall_cap_s) {
+                Reject "launch_anchor $capField effective_wall_cap_s missing" $EXIT_REJECTED
+            }
+            try { $capSeconds = [double]$Anchor.$capField.effective_wall_cap_s }
+            catch { Reject "launch_anchor $capField effective_wall_cap_s invalid" $EXIT_REJECTED }
+            if ([double]::IsNaN($capSeconds) -or [double]::IsInfinity($capSeconds) -or
+                    $capSeconds -le 0 -or $capSeconds -gt [double]$Anchor.wall_cap_s + 1e-6) {
+                Reject "launch_anchor $capField effective_wall_cap_s invalid" $EXIT_REJECTED
+            }
         }
     }
     if ($elapsed -ge $capSeconds) {
@@ -509,19 +514,25 @@ function Assert-RecoveryAnchor($Approval) {
     $capSeconds = $null
     if ($problems.Count -eq 0) {
         $capSeconds = [double]$anchor.wall_cap_s
-        if ($null -ne $anchor.handoff) {
-            if ($null -eq $anchor.handoff.effective_wall_cap_s) {
-                $problems += 'handoff_effective_cap_missing'
-            } else {
-                try {
-                    $eff = [double]$anchor.handoff.effective_wall_cap_s
-                    if ([double]::IsNaN($eff) -or [double]::IsInfinity($eff) -or $eff -le 0 -or
-                            $eff -gt ([double]$anchor.wall_cap_s + 1e-6)) {
-                        $problems += 'handoff_effective_cap_invalid'
-                    } else {
-                        $capSeconds = $eff
-                    }
-                } catch { $problems += 'handoff_effective_cap_invalid' }
+        if ($null -ne $anchor.handoff -and $null -ne $anchor.chain_handoff) {
+            $problems += 'handoff_chain_both_present'
+        }
+        foreach ($capField in @('handoff', 'chain_handoff')) {
+            $capObj = $anchor.$capField
+            if ($null -ne $capObj) {
+                if ($null -eq $capObj.effective_wall_cap_s) {
+                    $problems += ($capField + '_effective_cap_missing')
+                } else {
+                    try {
+                        $eff = [double]$capObj.effective_wall_cap_s
+                        if ([double]::IsNaN($eff) -or [double]::IsInfinity($eff) -or $eff -le 0 -or
+                                $eff -gt ([double]$anchor.wall_cap_s + 1e-6)) {
+                            $problems += ($capField + '_effective_cap_invalid')
+                        } else {
+                            $capSeconds = $eff
+                        }
+                    } catch { $problems += ($capField + '_effective_cap_invalid') }
+                }
             }
         }
     }
@@ -704,7 +715,17 @@ if ($Mode -eq 'register') {
     if (Get-ScheduledTask -TaskName $task -ErrorAction SilentlyContinue) {
         Reject 'Stale task exists; unregister it before registering a new one' $EXIT_REJECTED
     }
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours 14)
+    $execLimitHours = 14.0
+    if ($StopAfter -eq 'full') {
+        $apPath = Join-Path $root 'owner_approval.json'
+        if (!(Test-Path -LiteralPath $apPath -PathType Leaf)) {
+            Reject 'owner_approval.json missing for full task registration' $EXIT_REJECTED
+        }
+        $apInfo = Get-ApprovalInfo $apPath
+        $execLimitHours = [double]$apInfo.wall_cap_hours + 2.0
+        if ($execLimitHours -lt 14.0) { $execLimitHours = 14.0 }
+    }
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Hours $execLimitHours)
     $user = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive
     $registerAttempt = Get-NewAttemptId 'run'
     $action = New-LaunchAction 'run' $StopAfter $registerAttempt
