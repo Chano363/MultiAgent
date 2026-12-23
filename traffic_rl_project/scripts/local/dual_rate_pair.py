@@ -1024,7 +1024,7 @@ def _ensure_chain_ready(root, chain, clock, evaluator):
     if (root / 'chain_verified.json').is_file():
         chain_mod.validate_chain_receipt(root, chain)
         return chain_mod.validate_chain_receipt(root, chain)
-    chain_mod.validate_chain_fresh_target(root, chain)
+    chain_mod.validate_chain_fresh_target(root, chain, allow_launch_markers=True)
     chain_mod.validate_chain_source_unchanged(chain)
     group = _chain_copy_fit_artifacts(root, chain)
     c_root = Path(chain['c_root'])

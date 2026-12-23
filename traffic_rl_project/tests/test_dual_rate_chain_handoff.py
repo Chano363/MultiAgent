@@ -268,9 +268,18 @@ def test_d4_completion_gate_and_fresh_target(tmp_path):
               'criteria.json', 'fingerprint.json'):
         (root / f).write_text('{}', encoding='utf-8')
     assert chain.validate_chain_fresh_target(root, {}) is True
-    (root / 'F' / 'eval').mkdir()
+    # Launch writes anchor/receipt markers before chain import; strict preflight
+    # still rejects them, while the import-time check permits only those markers.
+    for name in ('launch_anchor.json', 'started', 'launched',
+                 'supervisor_heartbeat.json', 'elapsed_cumulative.json'):
+        (root / name).write_text('{}', encoding='utf-8')
     with pytest.raises(Exception, match='not clean'):
         chain.validate_chain_fresh_target(root, {})
+    assert chain.validate_chain_fresh_target(
+        root, {}, allow_launch_markers=True) is True
+    (root / 'F' / 'eval').mkdir()
+    with pytest.raises(Exception, match='not clean'):
+        chain.validate_chain_fresh_target(root, {}, allow_launch_markers=True)
 
 
 def test_update_start_uses_weights_only(tmp_path):

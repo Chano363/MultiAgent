@@ -792,12 +792,17 @@ def chain_anchor_equal(actual, expected):
     return True
 
 
-def validate_chain_fresh_target(root, info):
+def validate_chain_fresh_target(root, info, *, allow_launch_markers=False):
     root = Path(root)
     allowed_root = {
         'prepared.json', 'inputs.json', 'gate.ok', 'fingerprint.json',
         'owner_approval.json', 'criteria.json', 'run.lock',
     }
+    if allow_launch_markers:
+        allowed_root |= {
+            'launch_anchor.json', 'started', 'launched',
+            'supervisor_heartbeat.json', 'elapsed_cumulative.json',
+        }
     unexpected = []
     for path in sorted(root.rglob('*')):
         rel = path.relative_to(root).as_posix()
