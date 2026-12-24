@@ -185,3 +185,51 @@ def test_extension_absolute_gate_uses_new_points(tmp_path):
     assert [row['ep'] for row in gate['rows']] == [25, 30, 35, 40]
     assert gate['n_pass'] == 4
     assert gate['met'] is True
+
+
+def test_extension_runtime_allows_only_copied_history_to_grow(tmp_path):
+    src, tgt, _ = _manifest(tmp_path)
+    f_hist = 'F/results/train_history_dec_ad2_cp_seed2.csv'
+    f_imm = 'F/bc_weight_stats.json'
+    r_hist = 'R/results/train_history_dec_ad2_cp_seed2.csv'
+    r_imm = 'R/bc_weight_stats.json'
+    contents = {
+        f_hist: 'ep,reward\n20,-1.0\n',
+        f_imm: '{"immutable":true}\n',
+        r_hist: 'ep,reward\n20,-2.0\n',
+        r_imm: '{"immutable":true}\n',
+    }
+    for rel, text in contents.items():
+        p = tgt / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text, encoding='utf-8')
+    manifest = ext.load_manifest(tgt)
+    manifest['source_history'] = {
+        'F': {f_hist: ext.sha_file(tgt / f_hist)},
+        'R': {r_hist: ext.sha_file(tgt / r_hist)},
+    }
+    manifest['target_copied_artifacts'] = {
+        'F': {f_hist: ext.sha_file(tgt / f_hist),
+              f_imm: ext.sha_file(tgt / f_imm)},
+        'R': {r_hist: ext.sha_file(tgt / r_hist),
+              r_imm: ext.sha_file(tgt / r_imm)},
+    }
+    (tgt / ext.EXTENSION_FILE).write_text(json.dumps(manifest), encoding='utf-8')
+    # The prepare-time check still binds all copied bytes exactly.
+    ext.validate_target_copied(tgt, full_hash=True)
+    ext.validate_target_copied(tgt)
+    # F training legitimately appends to its history curve; runtime accepts
+    # this mutable growth while the full prepare check would reject it.
+    with open(tgt / f_hist, 'a', encoding='utf-8') as fh:
+        fh.write('21,-0.9\n')
+    ext.validate_target_copied(tgt)
+    with pytest.raises(e4.DualRateContractError):
+        ext.validate_target_copied(tgt, full_hash=True)
+    # Immutable copied BC artifact tampering and missing mutable history fail.
+    (tgt / f_imm).write_text('{"tampered":true}\n', encoding='utf-8')
+    with pytest.raises(e4.DualRateContractError):
+        ext.validate_target_copied(tgt)
+    (tgt / f_imm).write_text(contents[f_imm], encoding='utf-8')
+    (tgt / f_hist).unlink()
+    with pytest.raises(e4.DualRateContractError):
+        ext.validate_target_copied(tgt)

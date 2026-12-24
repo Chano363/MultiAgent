@@ -332,13 +332,26 @@ def validate_target_copied(root, *, manifest=None, full_hash=False):
         mapping = doc['target_copied_artifacts'].get(arm)
         if not isinstance(mapping, dict) or not mapping:
             raise _contract_error(f'extension target copied manifest {arm} missing/empty')
+        history = doc.get('source_history', {}).get(arm)
+        if not isinstance(history, dict):
+            raise _contract_error(f'extension source_history {arm} missing/invalid')
         for rel, digest in sorted(mapping.items()):
+            p = root / rel
+            # Copied history curves are the frozen ep20 baseline at prepare
+            # time but are legitimately extended in place by subsequent RL
+            # episodes (F first, then R).  Runtime checks therefore require
+            # the copied history files to exist as regular files, while the
+            # immutable prepare check still verifies their exact bytes.
+            if not full_hash and rel in history:
+                if p.is_symlink() or not p.is_file():
+                    raise _contract_error(
+                        f'extension target mutable history missing/alias: {p}')
+                continue
             if not full_hash and (rel.endswith('.npz') or rel.endswith('.pt') and
                                   'bc_warmstart.pt' not in rel and
                                   'mappo_fleet_ep20' not in rel):
                 # still require file existence/type; huge evidence hashes were
                 # verified by prepare and by verify_dual_rate_eval when used
-                p = root / rel
                 if p.is_symlink() or not p.is_file():
                     raise _contract_error(f'extension target copied file missing: {p}')
                 continue
