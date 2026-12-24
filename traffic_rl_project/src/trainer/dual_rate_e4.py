@@ -28,6 +28,7 @@ from src.algorithms.fast_chase_agent import (
 from src.trainer.specs.fast_chase_spec import (
     compute_fast_chase_input_standardization,
 )
+from src.trainer import dual_rate_extension as _ext
 
 DUAL_RATE_ARMS = ('F', 'R')
 DUAL_RATE_PREFIX = 'dual_rate_e_pair_s2_'
@@ -413,8 +414,12 @@ def validate_stage_authorization(root, requested_stage, *,
     if parsed['approved_commit'] != str(info.get('git_commit')).lower():
         raise DualRateContractError(
             'approved commit does not match current actual/metadata Git version')
+    _ext.validate_approval_binding(root, approval)
     handoff_raw = approval.get('handoff')
     chain_raw = approval.get('chain_handoff')
+    if _ext.is_extension_root(root) and (handoff_raw is not None or chain_raw is not None):
+        raise DualRateContractError(
+            'extension approval must not carry handoff/chain_handoff fields')
     handoff_info = None
     chain_info = None
     if handoff_raw is not None and chain_raw is not None:
@@ -614,6 +619,13 @@ def is_synthetic_acceptance_dir(root):
 
 def _own_arm_resume_problem(cfg, arm_dir):
     """Return None only for a legal own-arm BC/episode resume source."""
+    arm_dir = Path(arm_dir)
+    if _ext.is_extension_root(arm_dir.parent):
+        try:
+            _ext.validate_extension_resume_config(cfg, arm_dir)
+            return None
+        except Exception as exc:
+            return str(exc)
     raw = str(getattr(cfg, 'resume', '') or '').strip()
     if not raw:
         return 'missing own-arm resume checkpoint'
@@ -674,6 +686,20 @@ def validate_dual_config_contract(cfg):
         raise ValueError(
             'dual-rate configuration requires dual_rate_e_pair_s2_<timestamp> '
             'pair root and frozen arm directories')
+    if _ext.is_extension_root(root):
+        try:
+            _ext.validate_manifest_shape(root)
+        except Exception as exc:
+            raise DualRateContractError(f'extension manifest invalid: {exc}') from exc
+    if _ext.is_extension_root(root):
+        if _chain_has_extension_profile := bool(
+                (root / 'chain_verified.json').exists()
+                or (root / 'handoff_verified.json').exists()):
+            raise DualRateContractError(
+                'extension target must not contain chain/handoff verification receipts')
+        if int(getattr(cfg, 'episodes', 0) or 0) != _ext.TARGET_EPISODE:
+            raise DualRateContractError(
+                'extension target requires episodes=40')
     if arm not in DUAL_RATE_ARMS:
         raise ValueError(
             f'dual-rate pair root requires F/R arm directory, got {arm!r}')
@@ -1786,7 +1812,7 @@ def _validate_dispatch_record(root, record):
                 or point is not None or ep is not None or ckpt is not None):
             raise DualRateContractError('invalid worker dispatch fields')
     else:
-        if point not in DUAL_RATE_EVAL_POINTS:
+        if point not in _ext.eval_points_for_root(root):
             raise DualRateContractError('invalid eval dispatch point')
         if point == 'bc':
             expected_ep, expected_stage = 0, 'bc_eval'
@@ -1930,7 +1956,7 @@ def _match_eval_dispatch(root, *, arm, ep, point, checkpoint_name,
         slot = 'eval' if role == 'main' else f'collector.{point}'
     elif record['kind'] == 'worker':
         if (record['arm'] != arm or record['stage'] != 'update'
-                or ep not in DUAL_RATE_UPDATE_POINTS or point == 'bc'):
+                or ep not in _ext.update_points_for_root(root) or point == 'bc'):
             raise DualRateContractError(
                 f"active worker dispatch {record['arm']}:{record['stage']} "
                 f'does not authorize evaluation {arm}:{point}')
@@ -2186,7 +2212,7 @@ def validate_dual_evaluation_authorization(cfg=None, *, experiment=None,
         requested_stage = 'bc_eval'
         expected_name = 'bc_warmstart.pt'
         point = 'bc'
-    elif ep in DUAL_RATE_UPDATE_POINTS:
+    elif ep in _ext.update_points_for_root(root):
         requested_stage = 'full'
         expected_name = None
         point = f'fixed_ep{ep:02d}'
@@ -3228,6 +3254,14 @@ def approval_status(root):
                 criteria, root=root, approval=approval))
         else:
             problems.append('criteria.json must be a JSON object')
+    try:
+        _ext.validate_approval_binding(root, approval)
+    except Exception as exc:
+        problems.append(str(exc))
+    try:
+        _ext.validate_criteria_binding(root, criteria)
+    except Exception as exc:
+        problems.append(str(exc))
     return {
         'ok': not problems,
         'problems': problems,
@@ -3251,6 +3285,11 @@ def assert_update_stage_allowed(root):
     if not approval['ok']:
         raise RuntimeError(
             'missing approval/criteria artifacts: ' + '; '.join(approval['problems']))
+    if _ext.is_extension_root(root):
+        _ext.validate_source(root)
+        _ext.validate_target_copied(root)
+        _ext.validate_approval_binding(root, approval['approval'])
+        _ext.validate_criteria_binding(root, approval['criteria'])
     return {
         'group': group,
         'approval': approval,
@@ -3640,7 +3679,7 @@ def _check_expected_checkpoint(root, arm, name):
     if not match:
         raise ValueError(f'unknown dual-rate evaluation point: {name!r}')
     ep = int(match.group(1))
-    if ep not in DUAL_RATE_UPDATE_POINTS:
+    if ep not in _ext.update_points_for_root(root):
         raise ValueError(f'unknown dual-rate evaluation point: {name!r}')
     from src.trainer.pilot_resume import checkpoint_for_ep
     path = checkpoint_for_ep(arm_dir, ep)
@@ -3751,7 +3790,7 @@ def verify_dual_rate_eval(root, arm, name, *, env_cfg=None,
     root = Path(root)
     if arm not in DUAL_RATE_ARMS:
         raise ValueError(f'unknown dual-rate arm: {arm}')
-    if name not in DUAL_RATE_EVAL_POINTS:
+    if name not in _ext.eval_points_for_root(root):
         raise ValueError(f'unknown dual-rate evaluation point: {name}')
     if env_cfg is None:
         env_cfg = _load_experiment_env_cfg(root, arm)
@@ -4133,7 +4172,7 @@ def _common_coverage(root, name):
 def build_paired_summary(root):
     root = Path(root)
     points = {}
-    for name in DUAL_RATE_EVAL_POINTS:
+    for name in _ext.eval_points_for_root(root):
         metrics = {arm: _arm_eval_metrics(root, arm, name)
                    for arm in DUAL_RATE_ARMS}
         entry = {'F': metrics['F'], 'R': metrics['R'],
@@ -4156,8 +4195,10 @@ def build_paired_summary(root):
     }
 
 
-def _own_bc_cue(metrics_by_point, arm):
-    required = ['bc', 'fixed_ep05', 'fixed_ep10', 'fixed_ep15', 'fixed_ep20']
+def _own_bc_cue(metrics_by_point, arm, root=None):
+    points = list(_ext.eval_points_for_root(root)) if root is not None else list(DUAL_RATE_EVAL_POINTS)
+    update_points = tuple(_ext.update_points_for_root(root)) if root is not None else DUAL_RATE_UPDATE_POINTS
+    required = points
     if any(metrics_by_point[arm].get(name) is None for name in required):
         return {'available': False, 'reason': 'missing_measurement', 'pass': False}
     bc = metrics_by_point[arm]['bc']
@@ -4169,21 +4210,22 @@ def _own_bc_cue(metrics_by_point, arm):
         return {'available': False,
                 'reason': 'undefined_positive_denominator', 'pass': False}
     rel = {}
-    for ep in DUAL_RATE_UPDATE_POINTS:
+    for ep in update_points:
         m = pts[f'fixed_ep{ep:02d}']
         rel[str(ep)] = (g0 - m['gap_err_mean_abs_m']) / g0
+    last_two = update_points[-2:]
     last_improve = {
-        'ep15': pts['fixed_ep15']['gap_err_mean_abs_m'] < g0,
-        'ep20': pts['fixed_ep20']['gap_err_mean_abs_m'] < g0,
+        str(ep): pts[f'fixed_ep{ep:02d}']['gap_err_mean_abs_m'] < g0
+        for ep in last_two
     }
     pair_and_missing_not_worse = {}
-    for ep in (15, 20):
+    for ep in last_two:
         m = pts[f'fixed_ep{ep:02d}']
         pair_and_missing_not_worse[str(ep)] = all(
             m['pair_mae_m'][i] <= bc['pair_mae_m'][i] + 1e-12
             and m['pair_missing_steps'][i] <= bc['pair_missing_steps'][i]
             for i in range(2))
-    median_rel = float(np.median([rel[str(ep)] for ep in DUAL_RATE_UPDATE_POINTS]))
+    median_rel = float(np.median([rel[str(ep)] for ep in update_points]))
     checks = {
         'last_two_strictly_improve': bool(all(last_improve.values())),
         'median_relative_improvement_ge_0.05_draft': bool(median_rel >= 0.05),
@@ -4204,7 +4246,7 @@ def _own_bc_cue(metrics_by_point, arm):
     }
 
 
-def _absolute_gate(metrics_by_point, criteria):
+def _absolute_gate(metrics_by_point, criteria, root=None):
     gate = (criteria or {}).get('absolute_gate')
     if not isinstance(criteria, dict) or criteria.get('approved') is not True or \
             not isinstance(gate, dict) or gate.get('approved') is not True:
@@ -4220,7 +4262,8 @@ def _absolute_gate(metrics_by_point, criteria):
                 'met': None}
     frac = float(gate.get('pass_fraction', 0.75))
     rows = []
-    for ep in DUAL_RATE_UPDATE_POINTS:
+    update_points = tuple(_ext.update_points_for_root(root)) if root is not None else DUAL_RATE_UPDATE_POINTS
+    for ep in update_points:
         name = f'fixed_ep{ep:02d}'
         f = metrics_by_point['F'].get(name)
         r = metrics_by_point['R'].get(name)
@@ -4258,22 +4301,24 @@ def _absolute_gate(metrics_by_point, criteria):
 def classify_draft_judgment(root, criteria=None):
     """Synthetic/draft comparisons; never an official pass or claim."""
     root = Path(root)
+    points_for_root = list(_ext.eval_points_for_root(root))
+    update_points = tuple(_ext.update_points_for_root(root))
     metrics_by_point = {arm: {} for arm in DUAL_RATE_ARMS}
-    for name in DUAL_RATE_EVAL_POINTS:
+    for name in points_for_root:
         for arm in DUAL_RATE_ARMS:
             metrics_by_point[arm][name] = _arm_eval_metrics(root, arm, name)
     missing = []
-    for name in DUAL_RATE_EVAL_POINTS:
+    for name in points_for_root:
         for arm in DUAL_RATE_ARMS:
             if metrics_by_point[arm][name] is None:
                 missing.append(f'{arm}/{name}')
     safety_failure = []
-    for name in DUAL_RATE_EVAL_POINTS:
+    for name in points_for_root:
         for arm in DUAL_RATE_ARMS:
             m = metrics_by_point[arm][name]
             if m is not None and not m['safety_ok']:
                 safety_failure.append(f'{arm}/{name}')
-    own_bc = {arm: _own_bc_cue(metrics_by_point, arm) for arm in DUAL_RATE_ARMS}
+    own_bc = {arm: _own_bc_cue(metrics_by_point, arm, root=root) for arm in DUAL_RATE_ARMS}
     f_vs_r = {
         'available': False,
         'reason': 'missing_measurement' if missing else None,
@@ -4283,7 +4328,7 @@ def classify_draft_judgment(root, criteria=None):
         'median_delta': None,
         'n_distinguishable': 0,
         'distinguishable_deltas_all_negative': None,
-        'absolute_gate': _absolute_gate(metrics_by_point, criteria),
+        'absolute_gate': _absolute_gate(metrics_by_point, criteria, root=root),
         'criterion_label': ('DRAFT_PENDING_OWNER_D3/D6: delta=(gap_F-gap_R)/gap_R; '
                             '>=3/4 |delta|>5%; all distinguishable deltas negative; '
                             'median delta < -5%; separate pre-approved absolute gate'),
@@ -4293,7 +4338,7 @@ def classify_draft_judgment(root, criteria=None):
     if not missing:
         deltas = {}
         all_denom_ok = True
-        for ep in DUAL_RATE_UPDATE_POINTS:
+        for ep in update_points:
             name = f'fixed_ep{ep:02d}'
             gf = metrics_by_point['F'][name]['gap_err_mean_abs_m']
             gr = metrics_by_point['R'][name]['gap_err_mean_abs_m']
@@ -4307,7 +4352,7 @@ def classify_draft_judgment(root, criteria=None):
             f_vs_r.update({'available': False,
                            'reason': 'undefined_positive_denominator'})
         else:
-            vals = [deltas[str(ep)] for ep in DUAL_RATE_UPDATE_POINTS]
+            vals = [deltas[str(ep)] for ep in update_points]
             distinguishable = [v for v in vals if abs(v) > 0.05]
             median_delta = float(np.median(vals))
             n_dist = len(distinguishable)
@@ -4387,7 +4432,7 @@ def classify_draft_judgment(root, criteria=None):
         'F_vs_R': f_vs_r,
         'F_vs_R_at_BC': at_bc,
         'coverage': {name: _common_coverage(root, name)
-                     for name in DUAL_RATE_EVAL_POINTS},
+                     for name in points_for_root},
         'classifications': classifications,
         'classification_labels': labels,
         'classification': primary,

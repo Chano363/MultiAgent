@@ -88,11 +88,14 @@ def design(root, arm, *, parallel=False):
         raise ValueError(arm)
     raw = yaml.safe_load(BASE.read_text(encoding='utf8'))
     path = root / arm
+    extension = (Path(root) / 'extension.json').is_file()
     raw.update(name=f'{root.name}_{arm}', seed=2, decision_trace=True, reward_pilot=True,
                reward_pilot_parallel=bool(parallel),
                device='cpu', omp_num_threads=1, dirs=dict(
                    checkpoint_dir=str(path), results_dir=str(path / 'results'),
                    figures_dir=str(path / 'figures')))
+    if extension:
+        raw['episodes'] = 40
     if arm in DUAL_RATE_ARMS:
         if dual_rate_pair(root) != DUAL_RATE_ARMS:
             raise ValueError(f'{arm} requires dual_rate_e_pair_s2_ pair root')
@@ -163,7 +166,13 @@ def validate_config(cfg):
         if target.parent != path.resolve() or not target.is_file():
             raise ValueError('paired pilot resume must reference its own arm checkpoint')
         if arm in DUAL_RATE_ARMS:
-            if cfg.resume_weights_only:
+            from src.trainer import dual_rate_extension as _ext
+            if _ext.is_extension_root(path.parent):
+                if cfg.resume_weights_only:
+                    raise ValueError(
+                        'dual-rate extension forbids --resume-weights-only')
+                _ext.validate_extension_resume_config(cfg, path)
+            elif cfg.resume_weights_only:
                 if target.name != 'bc_warmstart.pt':
                     raise ValueError(
                         'dual-rate weights-only resume must start from own bc_warmstart.pt')
@@ -175,12 +184,15 @@ def validate_config(cfg):
         cfg_dict['resume'] = raw_dict.get('resume', '')
         cfg_dict['resume_weights_only'] = raw_dict.get('resume_weights_only', False)
         cfg_dict['start_ep'] = raw_dict.get('start_ep', -1)
+    from src.trainer import dual_rate_extension as _ext
+    expected_episodes = _ext.target_episodes_for_root(path.parent)
     if (cfg_dict != raw_dict
             or yaml.safe_load(experiment.read_text()) != design(
                 path.parent, arm, parallel=cfg.reward_pilot_parallel)
             or (cfg.resume and arm not in paired_resume)
             or not cfg.warm_start or not cfg.n_env_parallel
-            or (cfg.episodes, cfg.n_env, cfg.log_interval, cfg.init_speed_kmh) != (20, 4, 1, 60)
+            or (cfg.episodes, cfg.n_env, cfg.log_interval, cfg.init_speed_kmh)
+            != (expected_episodes, 4, 1, 60)
             or cfg.random_init_speed or cfg.env_cfg['max_steps'] != 31500
             or cfg.curriculum != '31500:0' or cfg.env_cfg['route_end_m'] != 49600):
         raise ValueError('pilot requires the frozen design without overrides')
@@ -508,7 +520,10 @@ def evaluate_checkpoint(cfg, ep, filename):
             verify_bc_group(path.parent)
         else:
             check_bc(path)
-    if ep not in EVAL_EPS:
+    from src.trainer import dual_rate_extension as _ext
+    if is_dual and ep not in _ext.eval_eps_for_root(path.parent):
+        raise ValueError(ep)
+    if not is_dual and ep not in EVAL_EPS:
         raise ValueError(ep)
     _wait_for_prior_eval(path.parent, ep, arm)
     # A evaluates its BC first so B/C can compare immediately while A runs rule-only.
@@ -626,4 +641,6 @@ def input_hashes(root):
                       Path('scripts/local/dual_rate_pair.ps1'),
                       Path('scripts/local/dual_rate_pair.vbs'),
                       Path('scripts/local/hidden_task.vbs')])
+        if (Path(root) / 'extension.json').is_file():
+            paths.append(Path(root) / 'extension.json')
     return {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}

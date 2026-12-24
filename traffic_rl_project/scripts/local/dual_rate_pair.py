@@ -39,6 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from src.trainer import dual_rate_e4 as e4  # noqa: E402
+from src.trainer import dual_rate_extension as ext  # noqa: E402
 from src.trainer.config_schema import cfg_to_dict, parse_experiment_yaml  # noqa: E402
 from src.trainer.dual_rate_e4 import (  # noqa: E402
     DRAFT_ONLY, DUAL_RATE_ARMS, DUAL_RATE_EVAL_POINTS,
@@ -347,6 +348,154 @@ def prepare(root, *, synthetic=False, clock=None):
             'inputs': len(_read_json(root / 'inputs.json'))}
 
 
+def prepare_extension(root, source_tag_or_root, *, synthetic=False, clock=None):
+    """Prepare a source-bound ep20->ep40 continuation tag (new three dirs).
+
+    The source tag remains read-only; copied frozen artifacts and the ep20 full
+    state are digest-bound in extension.json.  No task is registered here.
+    """
+    with _deployment_cwd():
+        return _prepare_extension_inner(
+            root, source_tag_or_root, synthetic=synthetic, clock=clock)
+
+
+def _prepare_extension_inner(root, source_tag_or_root, *, synthetic=False, clock=None):
+    root = _abs_root(root)
+    if not re.fullmatch(e4.DUAL_RATE_TAG_RE, root.name):
+        raise e4.DualRateContractError(
+            'extension target requires dual_rate_e_pair_s2_<timestamp> tag')
+    if root.exists():
+        raise RuntimeError(f'extension target root already exists: {root}')
+    if not synthetic:
+        try:
+            root.relative_to(ROOT.resolve())
+        except ValueError as exc:
+            raise e4.DualRateContractError(
+                'extension output root must stay inside deployment root') from exc
+    info = e4.collect_runtime_version()
+    problem = e4.runtime_version_problem(info)
+    if problem:
+        raise e4.DualRateContractError(f'runtime version check failed: {problem}')
+    if str(info.get('deployment_root')) != str(ROOT.resolve()):
+        raise e4.DualRateContractError(
+            'runtime deployment root does not match code deployment')
+    src = Path(source_tag_or_root)
+    if not src.is_absolute():
+        src = _default_root_base() / src
+    src = src.resolve()
+    if src == root or src in root.parents or root in src.parents:
+        raise e4.DualRateContractError(
+            'extension source and target roots must be distinct/non-nested')
+    parts = ext.collect_source_files(src)
+    manifest = ext.extension_manifest_payload(
+        root=root, source_root=src, **parts)
+    root.mkdir(parents=True, exist_ok=False)
+    _atomic_json(root / 'extension.json', manifest)
+    cfg_root = _config_root(root, synthetic)
+    for arm in DUAL_RATE_ARMS:
+        path = root / arm / 'experiment.yaml'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        raw = design(cfg_root, arm, parallel=True)
+        path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding='utf-8')
+        cfg = parse_experiment_yaml(path)
+        validate_config(cfg)
+        expected_supply = 'learned' if arm == 'F' else 'rule'
+        if (int(cfg.episodes) != ext.TARGET_EPISODE or
+                cfg.env_cfg.get('follower_chase_fast_policy') is not True
+                or cfg.env_cfg.get('follower_chase_fast_supply') != expected_supply
+                or cfg.env_cfg.get('follower_traction_handoff') is not True
+                or cfg.env_cfg.get('formation_relative_speed_obs') is not False
+                or cfg.env_cfg.get('ab_request_mode') != 'continuous'):
+            raise RuntimeError(f'{arm}: extension configuration mismatch')
+        arm_dir = (root / arm).resolve()
+        if (Path(cfg.checkpoint_dir).resolve() != arm_dir
+                or Path(cfg.results_dir).resolve() != arm_dir / 'results'
+                or Path(cfg.figures_dir).resolve() != arm_dir / 'figures'):
+            raise RuntimeError(f'{arm}: extension directory isolation mismatch')
+    f_raw = cfg_to_dict(parse_experiment_yaml(root / 'F' / 'experiment.yaml'))
+    r_raw = cfg_to_dict(parse_experiment_yaml(root / 'R' / 'experiment.yaml'))
+    for d in (f_raw, r_raw):
+        d.pop('name', None)
+        d.pop('dirs', None)
+        d['env_cfg'].pop('follower_chase_fast_supply', None)
+    if f_raw != r_raw:
+        raise RuntimeError('extension F/R configs differ outside allowed fast supply')
+    if not synthetic:
+        _run_preflight(root)
+    else:
+        _atomic_json(root / 'synthetic_acceptance.json', {
+            'synthetic_acceptance': True,
+            'preflight_skipped': True,
+            'scope': 'offline synthetic acceptance only; never a real launch',
+            'created_at': _now_iso(clock() if clock else None),
+        })
+    from src.trainer.dual_rate_chain import copy_verified_file
+    for arm in DUAL_RATE_ARMS:
+        for rel, digest in sorted(manifest['target_copied_artifacts'][arm].items()):
+            src_path = src / rel
+            dst_path = root / rel
+            dst_path.parent.mkdir(parents=True, exist_ok=True)
+            copy_verified_file(src_path, dst_path, digest)
+    # Rebuild target BC group/markers and baseline BC eval markers from bytes.
+    group = verify_dual_rate_bc_group(root)
+    now_iso = _now_iso(clock() if clock else None)
+    for arm in DUAL_RATE_ARMS:
+        _atomic_json(root / f'arm_bc_verified.{arm}.json', {
+            'arm': arm, 'stage': 'fit', 'at': now_iso,
+            'files': _fingerprint_files(root / arm, _arm_artifact_names(arm)),
+        })
+    _atomic_json(root / 'bc_pair_verified.json', group)
+    for arm in DUAL_RATE_ARMS:
+        ev = e4.verify_dual_rate_eval(root, arm, 'bc', require_marker=False)
+        e4.write_eval_markers(root, arm, 'bc', ev)
+        e4.verify_dual_rate_eval(root, arm, 'bc', require_marker=True)
+    ext.validate_source(root)
+    ext.validate_target_copied(root, full_hash=True)
+    _atomic_json(root / 'prepared.json', {
+        'tag': root.name,
+        'scope': ('extension offline synthetic acceptance only' if synthetic else
+                  'extension preflight only; separate owner approval, criteria and '
+                  'on-demand task registration required'),
+        'status': 'DRAFT_ONLY_NOT_APPROVED',
+        'arms': list(DUAL_RATE_ARMS),
+        'budget_per_arm': '20 new updates (ep21-40) x 4 env x 31500 steps; total target 40',
+        'wall_cap_hours': WALL_CAP_HOURS,
+        'runtime_version': info,
+        'deployment_root': str(ROOT.resolve()),
+        'extension': {
+            'schema': ext.EXTENSION_SCHEMA,
+            'source_tag': manifest['source_tag'],
+            'source_root': manifest['source_root'],
+            'source_commit': manifest['source_commit'],
+            'resume_episode': ext.RESUME_EPISODE,
+            'target_episode': ext.TARGET_EPISODE,
+            'update_points': list(ext.UPDATE_POINTS),
+            'eval_points': list(ext.EVAL_POINTS),
+            'manifest_sha256': ext.manifest_sha256(root),
+        },
+        'cloud_cost': 0,
+        'synthetic_acceptance': bool(synthetic),
+        'preflight_skipped': bool(synthetic),
+        'prepared_at': _now_iso(clock() if clock else None),
+    })
+    _atomic_json(root / 'inputs.json', input_hashes(root))
+    _atomic_text(root / 'gate.ok', 'dual-rate extension preflight passed (draft)\n')
+    return {'root': str(root), 'arms': list(DUAL_RATE_ARMS),
+            'inputs': len(_read_json(root / 'inputs.json')),
+            'extension_manifest_sha256': ext.manifest_sha256(root)}
+
+
+def _ensure_extension_ready(root, clock):
+    root = Path(root)
+    ext.validate_source(root)
+    ext.validate_target_copied(root)
+    group = verify_dual_rate_bc_group(root)
+    e4.validate_pair_marker(root, group, require=True)
+    for arm in DUAL_RATE_ARMS:
+        e4.validate_bc_arm_marker(root, arm)
+    return group
+
+
 def _acquire_lock(root):
     root = Path(root)
     lock_path = root / 'run.lock'
@@ -582,9 +731,23 @@ def _update_resume_args(arm_dir):
         raise RuntimeError(
             f'{arm_dir.name}: train_history rows={rows} does not match latest '
             f'checkpoint ep={latest}; refusing fallback to BC weights')
-    if latest >= 20:
+    if ext.is_extension_root(arm_dir.parent):
+        _ext_problem = None
+        try:
+            from types import SimpleNamespace
+            probe = SimpleNamespace(
+                resume=(str(checkpoint_for_ep(arm_dir, latest))
+                        if checkpoint_for_ep(arm_dir, latest) is not None else ''),
+                resume_weights_only=False)
+            ext.validate_extension_resume_config(probe, arm_dir)
+        except Exception as exc:
+            _ext_problem = str(exc)
+        if _ext_problem:
+            raise RuntimeError(f'{arm_dir.name}: invalid extension resume: {_ext_problem}')
+    if latest >= ext.target_episodes_for_root(arm_dir.parent):
         raise RuntimeError(
-            f'{arm_dir.name}: already completed {latest}/20 updates; refusing '
+            f'{arm_dir.name}: already completed {latest}/'
+            f'{ext.target_episodes_for_root(arm_dir.parent)} updates; refusing '
             'relaunch (missing evaluations must be repaired only)')
     ckpt = checkpoint_for_ep(arm_dir, latest)
     if ckpt is None:
@@ -825,6 +988,7 @@ def _training_progress(arm_dir):
     arm_dir = Path(arm_dir)
     latest = int(latest_completed_ep(arm_dir))
     rows = int(_history_rows_or_zero(arm_dir))
+    target = int(ext.target_episodes_for_root(arm_dir.parent))
     if rows < 0:
         raise RuntimeError(
             f'{arm_dir.name}: train_history_*.csv missing or ambiguous')
@@ -834,9 +998,9 @@ def _training_progress(arm_dir):
                 f'{arm_dir.name}: train_history rows={rows} but no completed '
                 'RL checkpoint; refusing inconsistent resume')
     else:
-        if latest > 20:
+        if latest > target:
             raise RuntimeError(
-                f'{arm_dir.name}: completed checkpoint ep={latest} exceeds 20')
+                f'{arm_dir.name}: completed checkpoint ep={latest} exceeds {target}')
         if rows != latest:
             raise RuntimeError(
                 f'{arm_dir.name}: train_history rows={rows} does not match '
@@ -851,7 +1015,7 @@ def _arm_eval_files_map(arm_dir):
     if len(history_files) == 1:
         rel = 'results/' + history_files[0].name
         out[rel] = _sha256_file(history_files[0])
-    for name in EVAL_NAMES:
+    for name in ext.eval_points_for_root(arm_dir.parent):
         for rel in (f'eval/{name}.json', f'eval/{name}/result.json',
                     f'eval/{name}/trajectory.npz',
                     f'eval/{name}/intervals.json'):
@@ -864,13 +1028,14 @@ def _arm_eval_files_map(arm_dir):
 def _verify_arm_update_outputs(root, arm):
     root = Path(root)
     arm_dir = root / arm
+    target = int(ext.target_episodes_for_root(root))
     latest, rows = _training_progress(arm_dir)
-    if latest != 20 or rows != 20:
+    if latest != target or rows != target:
         raise RuntimeError(
             f'{arm}: training incomplete latest={latest}, rows={rows}; '
             'refusing update verification')
     evals = {}
-    for name in EVAL_NAMES:
+    for name in ext.eval_points_for_root(root):
         evidence = verify_dual_rate_eval(root, arm, name, require_marker=True)
         evals[name] = evidence['evidence_sha256']
     return {'files': _arm_eval_files_map(arm_dir), 'evals': evals}
@@ -883,7 +1048,7 @@ def _repair_evals(root, arm, evaluator, clock, max_ep=None, include_bc=False):
     if include_bc:
         guard_dispatch(root, clock)
         _verify_or_adopt_eval(root, arm, 'bc', evaluator, clock, cfg=cfg)
-    for ep in (5, 10, 15, 20):
+    for ep in ext.update_points_for_root(root):
         if max_ep is not None and ep > int(max_ep):
             continue
         guard_dispatch(root, clock)
@@ -894,6 +1059,8 @@ def _repair_evals(root, arm, evaluator, clock, max_ep=None, include_bc=False):
 def _ensure_update_arm(root, arm, worker, clock, evaluator):
     root = Path(root)
     arm_dir = root / arm
+    target = int(ext.target_episodes_for_root(root))
+    update_points = tuple(ext.update_points_for_root(root))
     marker_name = f'arm_update_verified.{arm}.json'
     existing = _verify_marker_files(root, marker_name, arm_dir)
     if existing is not None:
@@ -901,7 +1068,7 @@ def _ensure_update_arm(root, arm, worker, clock, evaluator):
         return existing
     latest, rows = _training_progress(arm_dir)
     # Reject orphan evaluations for episodes that have not completed.
-    for ep in (5, 10, 15, 20):
+    for ep in update_points:
         name = f'fixed_ep{ep:02d}'
         if ep > latest:
             for p in (arm_dir / 'eval' / name,
@@ -911,16 +1078,15 @@ def _ensure_update_arm(root, arm, worker, clock, evaluator):
                     raise RuntimeError(
                         f'{arm}: evaluation {name} exists beyond completed '
                         f'ep={latest}; refusing inconsistent resume')
-    if latest == 20:
+    if latest == target:
         # Final update already completed: only repair/verify missing evaluation
         # points from their own verified checkpoints; never relaunch training.
-        _repair_evals(root, arm, evaluator, clock, max_ep=20)
+        _repair_evals(root, arm, evaluator, clock, max_ep=target)
     else:
         # Validate resume/fallback decision before any worker dispatch.
         _update_resume_args(arm_dir)
-        if latest >= 5:
-            _repair_evals(
-                root, arm, evaluator, clock, max_ep=(latest // 5) * 5)
+        if latest >= update_points[0]:
+            _repair_evals(root, arm, evaluator, clock, max_ep=latest)
         guard_dispatch(root, clock)
         log_path = arm_dir / 'console.log'
         _call_under_dispatch(
@@ -928,11 +1094,11 @@ def _ensure_update_arm(root, arm, worker, clock, evaluator):
             fn=lambda: worker(root, arm, 'update', log_path))
         guard_dispatch(root, clock)
         latest2, rows2 = _training_progress(arm_dir)
-        if latest2 != 20 or rows2 != 20:
+        if latest2 != target or rows2 != target:
             raise RuntimeError(
                 f'{arm}: update stage ended at ep={latest2}, rows={rows2}, '
-                'expected ep=20/rows=20')
-        _repair_evals(root, arm, evaluator, clock, max_ep=20)
+                f'expected ep={target}/rows={target}')
+        _repair_evals(root, arm, evaluator, clock, max_ep=target)
     info = _verify_arm_update_outputs(root, arm)
     payload = {
         'arm': arm, 'stage': 'update', 'at': _now_iso(clock()),
@@ -1115,6 +1281,10 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
     if not (root / 'gate.ok').is_file() or not (root / 'inputs.json').is_file():
         raise RuntimeError('missing gate.ok or inputs.json; run prepare first')
     auth = e4.validate_stage_authorization(root, stop_after)
+    is_extension = ext.is_extension_root(root)
+    if is_extension and stop_after != 'full':
+        raise e4.DualRateContractError(
+            'extension tag only supports explicit stop_after=full')
     handoff = auth.get('handoff')
     chain = auth.get('chain_handoff')
     if chain is not None:
@@ -1149,7 +1319,12 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
             _chain_mod.validate_chain_fresh_target(root, chain)
             now = float(clock() if clock is not None else time.time())
             _chain_mod.chain_timing(chain, now=now)
-        _validate_resume_state(root, stop_after, resume=False)
+        if is_extension:
+            _ensure_extension_ready(root, clock)
+            if (root / 'stage_stop.json').exists() or list(root.glob('STOPPED_AFTER_*')):
+                raise RuntimeError('extension fresh launch has stage stop markers')
+        else:
+            _validate_resume_state(root, stop_after, resume=False)
     else:
         if not (root / 'started').is_file() or not (
                 root / 'launch_anchor.json').is_file():
@@ -1163,7 +1338,10 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
         e4.validate_stage_stop_state(
             root, approved_stage=auth['approved_stop_after'])
         anchor, now = _load_anchor_and_check_rollback(root, auth, clock)
-        _validate_resume_state(root, stop_after, resume=True)
+        if is_extension:
+            _ensure_extension_ready(root, clock)
+        else:
+            _validate_resume_state(root, stop_after, resume=True)
         if handoff is not None:
             e4.validate_handoff_receipt(root, handoff)
         if chain is not None:
@@ -1234,7 +1412,20 @@ def execute(root, *, resume=False, stop_after=None, worker=None, clock=None,
             # ---- Stage 1: independent serial collection/fitting ----
             auth_handoff = auth.get('handoff')
             chain_handoff = auth.get('chain_handoff')
-            if chain_handoff is not None:
+            is_extension = ext.is_extension_root(root)
+            if is_extension:
+                if stop_after != 'full':
+                    raise e4.DualRateContractError(
+                        'extension tag only supports explicit stop_after=full')
+                guard_dispatch(root, clock)
+                _write_heartbeat(root, 'extension_handoff', clock)
+                _ensure_extension_ready(root, clock)
+                for arm in DUAL_RATE_ARMS:
+                    guard_dispatch(root, clock)
+                    _write_heartbeat(root, f'bc_eval:{arm}', clock)
+                    _verify_or_adopt_eval(root, arm, 'bc', evaluator, clock)
+                    guard_dispatch(root, clock)
+            elif chain_handoff is not None:
                 if stop_after != 'full':
                     raise e4.DualRateContractError(
                         'chain target only supports explicit stop_after=full')
@@ -1279,11 +1470,12 @@ def execute(root, *, resume=False, stop_after=None, worker=None, clock=None,
                 _atomic_json(pair_marker, group)
 
             # ---- Stage 2: frozen BC evaluation, serial arms, no peer wait ----
-            for arm in DUAL_RATE_ARMS:
-                guard_dispatch(root, clock)
-                _write_heartbeat(root, f'bc_eval:{arm}', clock)
-                _verify_or_adopt_eval(root, arm, 'bc', evaluator, clock)
-                guard_dispatch(root, clock)
+            if not is_extension:
+                for arm in DUAL_RATE_ARMS:
+                    guard_dispatch(root, clock)
+                    _write_heartbeat(root, f'bc_eval:{arm}', clock)
+                    _verify_or_adopt_eval(root, arm, 'bc', evaluator, clock)
+                    guard_dispatch(root, clock)
             if stop_after == 'bc_eval':
                 return _stop_after_marker(root, 'bc_eval', clock,
                                           ['F/R BC safety+audit verified; update not started'])
@@ -1394,6 +1586,9 @@ def main(argv=None):
     parser.add_argument('--synthetic', action='store_true',
                         help='prepare only: skip external preflight for temp-dir '
                              'synthetic acceptance')
+    parser.add_argument('--extension-from', default=None,
+                        help='prepare only: prepare source-bound ep20->ep40 '
+                             'extension tag from this source tag/path')
     ns = parser.parse_args(argv)
     if not re.fullmatch(DUAL_RATE_TAG_RE, ns.tag):
         parser.error('use dual_rate_e_pair_s2_YYYYMMDD_HHMMSS')
@@ -1405,6 +1600,13 @@ def main(argv=None):
         return EXIT_USAGE
     try:
         if ns.mode == 'prepare':
+            if ns.extension_from:
+                info = prepare_extension(root, ns.extension_from,
+                                         synthetic=ns.synthetic)
+                print(f"PREPARED_EXTENSION {root} inputs={info['inputs']} "
+                      f"manifest_sha256={info['extension_manifest_sha256']} "
+                      f"synthetic={ns.synthetic}")
+                return EXIT_OK
             info = prepare(root, synthetic=ns.synthetic)
             print(f"PREPARED {root} inputs={info['inputs']} "
                   f"synthetic={ns.synthetic}")
