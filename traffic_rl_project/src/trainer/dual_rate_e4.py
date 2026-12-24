@@ -15,7 +15,10 @@ import secrets
 import signal
 import subprocess
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+import fcntl
 
 import numpy as np
 import torch
@@ -946,12 +949,31 @@ def _read_elapsed_cumulative(root, *, anchor_created_epoch, cap_s, tag=None,
     return data
 
 
-def validate_elapsed_continuity(root, anchor, now):
-    """Read-only monotonic timing check against persisted elapsed evidence.
+@contextmanager
+def timing_ledger_lock(root, *, exclusive=False):
+    """Cross-process lock serializing the cumulative timing ledger.
 
-    A clock later than launch_anchor.created_epoch is not enough: recorded
-    cumulative elapsed must never move backwards or reopen an exceeded cap.
+    ``launch_anchor.json`` is immutable and never atomically replaced, so its
+    inode is a stable advisory-lock anchor for all processes sharing one tag.
+    Locking does not modify the anchor bytes or add artifacts to the tag root.
     """
+    anchor_path = Path(root) / 'launch_anchor.json'
+    if anchor_path.is_symlink() or not anchor_path.is_file():
+        raise DualRateContractError(
+            'missing/alias launch_anchor.json for timing ledger lock')
+    fd = os.open(str(anchor_path), os.O_RDONLY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        finally:
+            os.close(fd)
+
+
+def _validate_elapsed_continuity_locked(root, anchor, now):
+    """Read-only monotonic timing check; caller must hold timing_ledger_lock."""
     root = Path(root)
     created = _require_finite_number(
         anchor.get('created_epoch'), 'launch_anchor created_epoch',
@@ -980,6 +1002,31 @@ def validate_elapsed_continuity(root, anchor, now):
             f'{float(prior["elapsed_s"]):.3f}s > current '
             f'{current_elapsed:.3f}s')
     return prior
+
+
+def validate_elapsed_continuity(root, anchor, now):
+    """Read-only monotonic timing check against persisted elapsed evidence.
+
+    A clock later than launch_anchor.created_epoch is not enough: recorded
+    cumulative elapsed must never move backwards or reopen an exceeded cap.
+    Production callers sample the clock inside ``timing_ledger_guard``;
+    this public wrapper also takes the shared ledger lock for direct callers.
+    """
+    with timing_ledger_lock(root, exclusive=False):
+        return _validate_elapsed_continuity_locked(root, anchor, now)
+
+
+def timing_ledger_guard(root, clock=None):
+    """Atomically (against writers) sample time and validate the ledger.
+
+    The clock is sampled while holding the shared timing lock, so another
+    process cannot write a newer elapsed watermark between clock sampling and
+    ledger reading. Genuine clock rollback still fails the continuity check.
+    """
+    with timing_ledger_lock(root, exclusive=False):
+        anchor, elapsed, cap, now = _anchor_and_elapsed(root, clock)
+        _validate_elapsed_continuity_locked(root, anchor, now)
+        return anchor, elapsed, cap, now
 
 
 def validate_bc_arm_marker(root, arm):
@@ -2132,15 +2179,17 @@ def validate_launch_credentials(root, auth, *, clock=None,
                  'launched', 'launch_anchor.json'):
         if not (root / name).is_file():
             raise DualRateContractError(f'missing launch credential: {name}')
-    try:
-        anchor = _read_json(root / 'launch_anchor.json')
-    except Exception as exc:
-        raise DualRateContractError('invalid launch_anchor.json') from exc
-    validate_anchor_authorization(anchor, auth)
-    anchor_checked, elapsed, cap, now = _anchor_and_elapsed(root, clock)
-    # Every direct entry must preserve the monotonic persisted elapsed
-    # watermark, including entries using the default wall clock.
-    validate_elapsed_continuity(root, anchor_checked, now)
+    with timing_ledger_lock(root, exclusive=False):
+        try:
+            anchor = _read_json(root / 'launch_anchor.json')
+        except Exception as exc:
+            raise DualRateContractError('invalid launch_anchor.json') from exc
+        validate_anchor_authorization(anchor, auth)
+        anchor_checked, elapsed, cap, now = _anchor_and_elapsed(root, clock)
+        # Every direct entry must preserve the monotonic persisted elapsed
+        # watermark, including entries using the default wall clock; clock
+        # sampling and ledger read are serialized with all other processes.
+        _validate_elapsed_continuity_locked(root, anchor_checked, now)
     if elapsed >= cap:
         raise DualRateTimeoutError(
             'cumulative wall time cap exceeded; refusing direct execution')
@@ -2507,25 +2556,27 @@ def check_cumulative_timeout(root, clock=None):
     created normally; an actual cap breach writes the exceeded receipt + STOP.
     """
     root = Path(root)
-    anchor, elapsed, cap, now = _anchor_and_elapsed(root, clock)
-    # Validate structure/cap/rollback before any overwrite.  This raises
-    # read-only on rollback, so the original elapsed_cumulative.json stays.
-    validate_elapsed_continuity(root, anchor, now)
-    exceeded = bool(elapsed >= cap)
-    payload = {
-        'tag': root.name,
-        'anchor_created_epoch': float(anchor['created_epoch']),
-        'now_epoch': now,
-        'elapsed_s': elapsed,
-        'cap_s': cap,
-        'exceeded': exceeded,
-        'source': 'computed from immutable launch_anchor.json (never reset)',
-    }
-    _atomic_write_json(root / 'elapsed_cumulative.json', payload)
-    if exceeded:
-        _atomic_write_text(root / 'STOP', 'cumulative wall time cap exceeded\n')
-        raise DualRateTimeoutError('cumulative wall time cap exceeded')
-    return payload
+    with timing_ledger_lock(root, exclusive=True):
+        anchor, elapsed, cap, now = _anchor_and_elapsed(root, clock)
+        # Validate structure/cap/rollback and write under the same exclusive
+        # cross-process lock, with the clock sampled inside the critical
+        # section, so concurrent supervisors cannot create a stale-now race.
+        _validate_elapsed_continuity_locked(root, anchor, now)
+        exceeded = bool(elapsed >= cap)
+        payload = {
+            'tag': root.name,
+            'anchor_created_epoch': float(anchor['created_epoch']),
+            'now_epoch': now,
+            'elapsed_s': elapsed,
+            'cap_s': cap,
+            'exceeded': exceeded,
+            'source': 'computed from immutable launch_anchor.json (never reset)',
+        }
+        _atomic_write_json(root / 'elapsed_cumulative.json', payload)
+        if exceeded:
+            _atomic_write_text(root / 'STOP', 'cumulative wall time cap exceeded\n')
+            raise DualRateTimeoutError('cumulative wall time cap exceeded')
+        return payload
 
 
 def guard_dispatch(root, clock=None):
@@ -2577,8 +2628,7 @@ def supervise_process(cmd, *, root, stdout=None, stderr=None, env=None,
     # Reject missing/corrupt/rolled-back timing evidence before spawning,
     # including a rollback after the anchor relative to persisted elapsed.  An
     # expired anchor is still breached in-loop so a launched child is reclaimed.
-    anchor_now, _, _, now = _anchor_and_elapsed(root, clock)
-    validate_elapsed_continuity(root, anchor_now, now)
+    timing_ledger_guard(root, clock)
     proc = subprocess.Popen(
         cmd, env=env, stdout=stdout, stderr=stderr, cwd=cwd,
         start_new_session=True)
@@ -2596,8 +2646,7 @@ def supervise_process(cmd, *, root, stdout=None, stderr=None, env=None,
                     f'{label}: STOP received during child; terminated process '
                     f'group rc={rc}')
             try:
-                anchor_now, elapsed, cap, now = _anchor_and_elapsed(root, clock)
-                validate_elapsed_continuity(root, anchor_now, now)
+                anchor_now, elapsed, cap, now = timing_ledger_guard(root, clock)
             except Exception as exc:
                 rc = _terminate_process_group(proc)
                 pre_terminated = True

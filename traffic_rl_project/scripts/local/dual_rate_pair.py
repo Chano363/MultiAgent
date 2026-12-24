@@ -144,19 +144,20 @@ def _validate_resume_state(root, stop_after, resume):
 
 def _load_anchor_and_check_rollback(root, auth, clock=None):
     root = Path(root)
-    try:
-        anchor = _read_json(root / 'launch_anchor.json')
-    except Exception as exc:
-        raise e4.DualRateContractError('invalid launch_anchor.json') from exc
-    e4.validate_anchor_authorization(anchor, auth)
-    now = float(clock() if clock is not None else time.time())
-    if not math.isfinite(now):
-        raise e4.DualRateContractError('clock value is not finite')
-    if now < float(anchor['created_epoch']) - 1e-6:
-        raise e4.DualRateContractError(
-            'clock is earlier than immutable launch_anchor created_epoch; '
-            'refusing fabricated delay/rollback')
-    e4.validate_elapsed_continuity(root, anchor, now)
+    with e4.timing_ledger_lock(root, exclusive=False):
+        try:
+            anchor = _read_json(root / 'launch_anchor.json')
+        except Exception as exc:
+            raise e4.DualRateContractError('invalid launch_anchor.json') from exc
+        e4.validate_anchor_authorization(anchor, auth)
+        now = float(clock() if clock is not None else time.time())
+        if not math.isfinite(now):
+            raise e4.DualRateContractError('clock value is not finite')
+        if now < float(anchor['created_epoch']) - 1e-6:
+            raise e4.DualRateContractError(
+                'clock is earlier than immutable launch_anchor created_epoch; '
+                'refusing fabricated delay/rollback')
+        e4._validate_elapsed_continuity_locked(root, anchor, now)
     return anchor, now
 
 
@@ -1347,10 +1348,10 @@ def _preflight_execute(root, resume, stop_after=None, clock=None,
         if chain is not None:
             from src.trainer import dual_rate_chain as _chain_mod
             timing = _chain_mod.chain_timing(chain, now=now)
-        _checked_anchor, elapsed, cap, _checked_now = e4._anchor_and_elapsed(
-            root, lambda: now)
+        _checked_anchor, elapsed, cap, _checked_now = e4.timing_ledger_guard(
+            root, clock)
         if elapsed >= cap:
-            e4.check_cumulative_timeout(root, lambda: now)
+            e4.check_cumulative_timeout(root, clock)
     return auth
 
 

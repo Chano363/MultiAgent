@@ -4805,6 +4805,45 @@ def test_e4_supervise_rollback_reclaims_child_and_preserves_watermark(tmp_path):
     assert not (root / 'STOP').exists()
 
 
+def test_e4_timing_ledger_cross_process_no_false_rollback(tmp_path):
+    root = _timing_anchor(tmp_path / 'timing_cross_process',
+                          time.time() - 30.0, cap_s=3600.0)
+    e4.check_cumulative_timeout(root)
+    project = Path(__file__).resolve().parents[1]
+    child_code = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "from src.trainer import dual_rate_e4 as e4\n"
+        "root = Path(sys.argv[1])\n"
+        "for _ in range(120):\n"
+        "    e4.check_cumulative_timeout(root)\n"
+        "    e4.timing_ledger_guard(root)\n"
+        "    time.sleep(0.0005)\n"
+    )
+    before = sorted(p.name for p in root.iterdir())
+    proc = subprocess.Popen(
+        [sys.executable, '-c', child_code, str(root)],
+        cwd=str(project), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        text=True)
+    try:
+        for _ in range(140):
+            e4.timing_ledger_guard(root)
+            e4.check_cumulative_timeout(root)
+            time.sleep(0.0005)
+        stdout, stderr = proc.communicate(timeout=30)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    assert proc.returncode == 0, f'{stdout}\n{stderr}'
+    assert sorted(p.name for p in root.iterdir()) == before
+    elapsed_path = root / 'elapsed_cumulative.json'
+    doc = json.loads(elapsed_path.read_text(encoding='utf-8'))
+    anchor = json.loads((root / 'launch_anchor.json').read_text(encoding='utf-8'))
+    assert doc['elapsed_s'] == pytest.approx(
+        doc['now_epoch'] - anchor['created_epoch'], abs=1e-3)
+
+
 def _run_clock_fit(tmp_path, tag, end_s):
     root = _prepare(tmp_path, tag, approve='fit',
                     approval_kwargs={'criteria': False,
