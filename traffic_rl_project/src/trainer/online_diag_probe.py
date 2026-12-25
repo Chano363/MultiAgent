@@ -236,7 +236,10 @@ def _value_mismatch(a, b, path):
         return []
     try:
         eq = (a == b)
-        if isinstance(eq, bool) and eq:
+        if np is not None:
+            if isinstance(eq, (bool, np.bool_)) and bool(eq):
+                return []
+        elif isinstance(eq, bool) and eq:
             return []
     except Exception:
         pass

@@ -71,6 +71,14 @@ def test_compare_checkpoint_ignores_metadata_but_detects_state(tmp_path):
     torch.save(other, p2)
     assert compare_checkpoint_numerical_state(p1, p2) == []
     other['fast_chase']['fast_policy_state_dict']['w'] = torch.tensor([3.5])
+    # numpy scalar equality (np.bool_) must count as equal
+    other['fast_chase']['fast_policy_state_dict']['w'] = torch.tensor([3.0])
+    other['scalar'] = np.float64(1.25)
+    base['scalar'] = np.float64(1.25)
+    torch.save(base, p1)
+    torch.save(other, p2)
+    assert compare_checkpoint_numerical_state(p1, p2) == []
+    other['fast_chase']['fast_policy_state_dict']['w'] = torch.tensor([3.5])
     torch.save(other, p2)
     mism = compare_checkpoint_numerical_state(p1, p2)
     assert mism and 'fast_chase.fast_policy_state_dict.w' in mism[0]
