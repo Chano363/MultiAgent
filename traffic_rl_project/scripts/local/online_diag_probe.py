@@ -20,7 +20,7 @@ SOURCE_CKPT_REL = 'F/mappo_fleet_ep20_dec_ad2_cp_seed2.pt'
 SOURCE_SHA = '49dfeb91ef1104193283d365021db7d3cb5c14a6b6f34db99cc2383f00861be9'
 REFERENCE_TAG = 'dual_rate_e_pair_s2_20261225_014000'
 PROBE_TAG_RE = re.compile(r'^probe_online_diag_s2_\d{8}_\d{6}$')
-WALL_CAP_HOURS = 4.0
+WALL_CAP_HOURS = 8.0
 WALL_CAP_SECONDS = WALL_CAP_HOURS * 3600.0
 DEFAULT_PREREG_DIR = Path('/mnt/d/Code/MultiAgent/traffic_rl_project/outputs/logs/review/t26_online_diag_prereg_20261225')
 
