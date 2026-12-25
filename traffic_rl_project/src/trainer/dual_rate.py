@@ -24,6 +24,43 @@ from src.trainer.specs.fast_chase_spec import expert_label_from_detail
 
 logger = logging.getLogger('DualRate')
 
+# Safety observation line (ADR-071): observation only, not a new criterion.
+TRAINING_LIMIT_PEAK_KN = 1500.0
+
+
+def _py_scalar(value):
+    """Convert tensor/numpy/array scalar to a JSON-safe Python scalar."""
+    if value is None:
+        return None
+    if isinstance(value, np.ndarray):
+        if value.size == 0:
+            return None
+        value = value.reshape(-1)[0]
+    if isinstance(value, np.generic):
+        value = value.item()
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)):
+        val = float(value)
+        return val if np.isfinite(val) else None
+    return value
+
+
+def _jsonable(value):
+    if isinstance(value, np.ndarray):
+        return _jsonable(value.tolist())
+    if isinstance(value, np.generic):
+        return _jsonable(value.item())
+    if isinstance(value, dict):
+        return {str(k): _jsonable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_jsonable(v) for v in value]
+    if isinstance(value, float):
+        return value if np.isfinite(value) else None
+    return value
+
 
 class RuleFastProvider:
     """Explicit rule-supplied control arm (expert labels, no learnable fast params)."""
@@ -76,7 +113,14 @@ class LearnedFastProvider:
             })
         return {
             'b': b, 'v_req_mps': v_req,
-            'aux': {'supply': 'learned', 'log_prob': lp, 'z': z, 'x': float(out['x'])},
+            'aux': {
+                'supply': 'learned', 'log_prob': lp, 'z': z, 'x': float(out['x']),
+                'log_std': _py_scalar(out.get('log_std')),
+                'noise_std': _py_scalar(out.get('noise_std')),
+                'entropy': _py_scalar(out.get('entropy')),
+                'switch_prob': _py_scalar(out.get('switch_prob')),
+                'mu': _py_scalar(out.get('mu')),
+            },
         }
 
     def commit(self, env, reward, done, expected):
@@ -560,6 +604,249 @@ class DualRateFleetInteraction:
         self.provider = attach_fast_provider(
             env, agent, deterministic=deterministic_eval, store=store_fast)
         self.last_fast_records = []
+        # Observation patch (read-only; no RNG/trajectory effect).  Kept on the
+        # interaction so parallel workers can return their per-trajectory sums.
+        self._training_limit_n = float(TRAINING_LIMIT_PEAK_KN) * 1000.0
+        self._log_context = {'episode': None, 'trajectory_index': None}
+        self._last_slow_obs = None
+        self._last_slow_actions = None
+        self._last_slow_env_act = None
+        self._last_slow_log_prob = None
+        self.reset_observation_stats()
+
+    _OBS_COUNTER_KEYS = (
+        'expected_decisions', 'decisions', 'learned_decisions', 'rule_decisions',
+        'switch_on', 'log_std_sum', 'log_std_sq_sum', 'noise_std_sum',
+        'noise_std_sq_sum', 'entropy_sum', 'entropy_sq_sum',
+    )
+
+    @staticmethod
+    def _empty_obs_stats():
+        return {k: (0 if k in ('expected_decisions', 'decisions',
+                               'learned_decisions', 'rule_decisions', 'switch_on')
+                     else 0.0)
+                for k in DualRateFleetInteraction._OBS_COUNTER_KEYS}
+
+    def reset_observation_stats(self):
+        self._obs_stats = self._empty_obs_stats()
+        self._limit_events = []
+        self._traj_peak_force_n = 0.0
+
+    def reset_trajectory_tracking(self):
+        self._traj_peak_force_n = 0.0
+
+    def set_log_context(self, episode=None, trajectory_index=None):
+        self._log_context = {
+            'episode': None if episode is None else int(episode),
+            'trajectory_index': (None if trajectory_index is None
+                                 else int(trajectory_index)),
+        }
+
+    def export_observation_stats(self):
+        return {'obs_stats': dict(self._obs_stats),
+                'limit_events': [_jsonable(ev) for ev in self._limit_events]}
+
+    def merge_observation_stats(self, payload):
+        if not isinstance(payload, dict):
+            return
+        counters = payload.get('obs_stats') if 'obs_stats' in payload else payload
+        if isinstance(counters, dict):
+            for k in self._OBS_COUNTER_KEYS:
+                if k in counters:
+                    self._obs_stats[k] = (self._obs_stats.get(k, 0)
+                                          + counters[k])
+        events = payload.get('limit_events')
+        if isinstance(events, list):
+            self._limit_events.extend(events)
+
+    def _summarize_obs_stats(self):
+        s = self._obs_stats
+        decisions = int(s.get('decisions', 0))
+        expected = int(s.get('expected_decisions', 0))
+        learned = int(s.get('learned_decisions', 0))
+        switch_on = int(s.get('switch_on', 0))
+
+        def mean_std(sum_key, sq_key, n):
+            if n <= 0:
+                return None, None
+            mean = float(s.get(sum_key, 0.0)) / n
+            var = max(0.0, float(s.get(sq_key, 0.0)) / n - mean * mean)
+            return mean, float(np.sqrt(var))
+
+        noise_mean, noise_std = mean_std('noise_std_sum', 'noise_std_sq_sum',
+                                         learned)
+        log_std_mean, log_std_std = mean_std('log_std_sum', 'log_std_sq_sum',
+                                             learned)
+        ent_mean, ent_std = mean_std('entropy_sum', 'entropy_sq_sum', learned)
+        return {
+            'fast_rollout_decisions': decisions,
+            'fast_expected_decisions': expected,
+            'fast_valid_decision_fraction': (
+                float(decisions / expected) if expected > 0 else None),
+            'fast_learned_decisions': learned,
+            'fast_rule_decisions': int(s.get('rule_decisions', 0)),
+            'fast_switch_rate_rollout': (
+                float(switch_on / decisions) if decisions > 0 else None),
+            'fast_noise_std_mean': noise_mean,
+            'fast_noise_std_std': noise_std,
+            'fast_log_std_mean': log_std_mean,
+            'fast_log_std_std': log_std_std,
+            'fast_sample_entropy_mean': ent_mean,
+            'fast_sample_entropy_std': ent_std,
+        }
+
+    def _build_limit_event(self, info, peak_n, events):
+        env = self.env
+        raw_step = max(0, int(getattr(env, 'steps', 1)) - 1)
+        dt = float(getattr(env, 'dt', 0.1))
+        slow_sampled = _jsonable(self._last_slow_env_act)
+        slow_det = None
+        if self._last_slow_obs is not None:
+            try:
+                det_actions, det_lp = self.agent.select_actions(
+                    self._last_slow_obs, deterministic=True)
+                slow_det = {
+                    'action': _jsonable(
+                        np.asarray(det_actions, dtype=np.float32).reshape(
+                            self.num_agents, self.act_dim)),
+                    'log_prob': _jsonable(det_lp),
+                }
+            except Exception as exc:  # logging must not disturb training
+                slow_det = {'error': f'{type(exc).__name__}: {exc}'}
+        fast_agent = getattr(self.agent, 'fast', None)
+        supply = getattr(env, 'follower_chase_fast_supply', None)
+        fast_list = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            ti = int(ev.get('ti', -1))
+            aux = ev.get('fast_aux') if isinstance(ev.get('fast_aux'), dict) else {}
+            sampled_b = _py_scalar(ev.get('b'))
+            sampled = {
+                'b': sampled_b,
+                'switch_state': ('on' if sampled_b == 1 else 'off'),
+                'z': _py_scalar(ev.get('z')),
+                'x': _py_scalar(ev.get('x')),
+                'v_req_mps': _py_scalar(ev.get('v_req_mps')),
+                'v_req_clipped_mps': _py_scalar(ev.get('v_req_clipped_mps')),
+                'decoded_v_bound_min': _py_scalar(ev.get('decoded_v_bound_min')),
+                'log_prob': _py_scalar(aux.get('log_prob', ev.get('log_prob'))),
+                'log_std': _py_scalar(aux.get('log_std')),
+                'noise_std': _py_scalar(aux.get('noise_std')),
+                'entropy': _py_scalar(aux.get('entropy')),
+                'switch_prob': _py_scalar(aux.get('switch_prob')),
+                'mu': _py_scalar(aux.get('mu')),
+            }
+            det = None
+            if fast_agent is not None and ev.get('obs') is not None:
+                try:
+                    obs_arr = np.asarray(ev['obs'], dtype=np.float32).reshape(1, -1)
+                    out = fast_agent.select_follower(
+                        obs_arr, ti, deterministic=True)
+                    det_b = _py_scalar(out.get('b'))
+                    det = {
+                        'b': det_b,
+                        'switch_state': ('on' if det_b == 1 else 'off'),
+                        'z': _py_scalar(out.get('z')),
+                        'x': _py_scalar(out.get('x')),
+                        'mu': _py_scalar(out.get('mu')),
+                        'log_std': _py_scalar(out.get('log_std')),
+                        'noise_std': _py_scalar(out.get('noise_std')),
+                        'v_req_mps': _py_scalar(out.get('v_req_mps')),
+                        'log_prob': _py_scalar(out.get('log_prob')),
+                        'entropy': _py_scalar(out.get('entropy')),
+                        'switch_prob': _py_scalar(out.get('switch_prob')),
+                    }
+                except Exception as exc:
+                    det = {'error': f'{type(exc).__name__}: {exc}'}
+            elif supply == 'rule':
+                det = {
+                    'b': sampled_b,
+                    'switch_state': sampled['switch_state'],
+                    'z': sampled['z'],
+                    'x': sampled['x'],
+                    'v_req_mps': sampled['v_req_mps'],
+                    'log_prob': sampled['log_prob'],
+                    'entropy': sampled['entropy'],
+                    'note': 'rule provider is deterministic (same-state output)',
+                }
+            fast_list.append({
+                'ti': ti,
+                'column': ev.get('column'),
+                'obs': _jsonable(ev.get('obs')),
+                'obs_detail': _jsonable(ev.get('obs_detail')),
+                'sampled': sampled,
+                'deterministic': det,
+            })
+        return {
+            'schema': 'training_limit_violation_v1',
+            'threshold_kN': float(self._training_limit_n / 1e3),
+            'episode': self._log_context.get('episode'),
+            'trajectory_index': self._log_context.get('trajectory_index'),
+            'raw_step_index': raw_step,
+            'time_s': float(raw_step + 1) * dt,
+            'head_position_m': _py_scalar(info.get('head_position_m')),
+            'peak_kN': float(peak_n / 1e3),
+            'step_peak_n': float(peak_n),
+            'slow_sampled_action': slow_sampled,
+            'slow_deterministic_action': slow_det,
+            'executed_actions': _jsonable(info.get('executed_actions')),
+            'ab_request_mode': getattr(env, 'ab_request_mode', None),
+            'fast_supply': supply,
+            'fast_events': fast_list,
+        }
+
+    def _record_observation(self, info):
+        events = info.get('fast_chase_events') or []
+        if getattr(self.env, 'follower_chase_fast_policy', False):
+            self._obs_stats['expected_decisions'] += max(
+                0, int(getattr(self.env, 'num_trains', 1)) - 1)
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            self._obs_stats['decisions'] += 1
+            b = _py_scalar(ev.get('b'))
+            if b is not None:
+                self._obs_stats['switch_on'] += int(b == 1)
+            aux = ev.get('fast_aux')
+            learned_ok = False
+            if (isinstance(aux, dict) and aux.get('noise_std') is not None
+                    and aux.get('entropy') is not None):
+                try:
+                    ls = float(aux.get('log_std', np.nan))
+                    ns = float(aux['noise_std'])
+                    ent = float(aux['entropy'])
+                except (TypeError, ValueError):
+                    ls = ns = ent = np.nan
+                if np.isfinite(ls) and np.isfinite(ns) and np.isfinite(ent):
+                    learned_ok = True
+                    self._obs_stats['learned_decisions'] += 1
+                    self._obs_stats['log_std_sum'] += ls
+                    self._obs_stats['log_std_sq_sum'] += ls * ls
+                    self._obs_stats['noise_std_sum'] += ns
+                    self._obs_stats['noise_std_sq_sum'] += ns * ns
+                    self._obs_stats['entropy_sum'] += ent
+                    self._obs_stats['entropy_sq_sum'] += ent * ent
+            if not learned_ok:
+                self._obs_stats['rule_decisions'] += 1
+        step_peak = info.get('step_coupler_peak_n', None)
+        if step_peak is None:
+            return
+        try:
+            peak_n = float(step_peak)
+        except (TypeError, ValueError):
+            return
+        if (not np.isfinite(peak_n)) or peak_n <= self._training_limit_n:
+            return
+        if peak_n <= self._traj_peak_force_n:
+            return
+        self._traj_peak_force_n = peak_n
+        try:
+            event = self._build_limit_event(info, peak_n, events)
+        except Exception as exc:
+            logger.warning('[obs] training-limit event skipped: %s', exc)
+            return
+        self._limit_events.append(_jsonable(event))
 
     def act(self, obs, step=0, horizon=1):
         flat = np.asarray(obs).flatten()
@@ -567,6 +854,11 @@ class DualRateFleetInteraction:
             flat, deterministic=self.deterministic_eval)
         env_act = actions.reshape(self.num_agents, self.act_dim)
         value = self.agent.get_value(flat)
+        # Observation-only context for same-state deterministic comparison.
+        self._last_slow_obs = np.asarray(flat, dtype=np.float32).copy()
+        self._last_slow_actions = np.asarray(actions).copy()
+        self._last_slow_env_act = np.asarray(env_act).copy()
+        self._last_slow_log_prob = np.asarray(log_prob).copy()
         return env_act, value, (flat, actions, log_prob)
 
     def observe(self, obs, env_action, value, next_obs, reward, done, info, aux):
@@ -578,18 +870,34 @@ class DualRateFleetInteraction:
             expected = int(self.env.num_trains) - 1
             self.last_fast_records = self.provider.commit(
                 self.env, float(r_step), bool(done), expected)
+        if isinstance(info, dict):
+            self._record_observation(info)
         return self.last_fast_records
 
     def end_episode(self):
         metrics = self.agent.update()
+        out = dict(metrics)
         if getattr(self.agent, 'fast', None) is not None:
             fm = self.agent.fast.update()
-            out = dict(metrics)
-            out['fast_update'] = fm
+            out['fast_update'] = dict(fm)
             out['fast_total_loss'] = float(fm.get('total_loss', 0.0))
             out['fast_policy_loss'] = float(fm.get('policy_loss', 0.0))
             out['fast_value_loss'] = float(fm.get('value_loss', 0.0))
             out['fast_entropy'] = float(fm.get('entropy', 0.0))
             out['fast_approx_kl'] = float(fm.get('approx_kl', 0.0))
-            return out
-        return metrics
+            out['fast_approx_kl_mean'] = float(fm.get('approx_kl_mean', 0.0))
+            out['fast_true_objective'] = float(fm.get('true_objective', 0.0))
+            out['fast_optimizer_steps'] = float(fm.get('optimizer_steps', 0.0))
+            out['fast_update_applied'] = float(fm.get('update_applied', 0.0))
+            out['fast_grad_norm'] = float(fm.get('grad_norm', 0.0))
+            out['fast_value_norm_mean'] = float(fm.get('value_norm_mean', 0.0))
+            out['fast_value_norm_std'] = float(fm.get('value_norm_std', 0.0))
+            out['fast_switch_rate_update'] = float(
+                fm.get('fast_switch_rate', 0.0))
+            out['fast_active_fraction'] = float(
+                fm.get('fast_active_fraction', 0.0))
+            out['fast_training_step'] = int(self.agent.fast.training_step)
+        out.update(self._summarize_obs_stats())
+        out['limit_events'] = list(self._limit_events)
+        self.reset_observation_stats()
+        return out

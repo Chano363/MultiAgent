@@ -80,7 +80,17 @@ def _weights_payload(agent) -> dict:
     return payload
 
 
-def _rollout_once(payload, init, max_steps, rand_seed):
+def _head_position(env):
+    try:
+        return float(env.trains[0].dynamics.pos[0])
+    except Exception:
+        heads = getattr(env, '_train_heads', None)
+        if heads is not None and len(heads):
+            return float(heads[0])
+    return None
+
+
+def _rollout_once(payload, init, max_steps, rand_seed, context=None):
     """单条轨迹 rollout（在 worker 内执行）。
 
     逐行镜像 train_runner 串行内层循环（decision_interval 展开 / reward / metric 口径）；
@@ -106,9 +116,14 @@ def _rollout_once(payload, init, max_steps, rand_seed):
     if getattr(env, 'reward_term_log', False):
         env.reward_term_sums = {}
         env._reward_term_steps = 0
+    if hasattr(inter, 'reset_observation_stats'):
+        inter.reset_observation_stats()
+    if hasattr(inter, 'set_log_context'):
+        inter.set_log_context(**(context or {}))
     obs = env.reset(options={'speed': float(init)})
     if isinstance(obs, tuple):
         obs = obs[0]
+    start_head_pos = _head_position(env)
 
     di = max(1, int(cfg.decision_interval))
     transitions = []
@@ -156,9 +171,17 @@ def _rollout_once(payload, init, max_steps, rand_seed):
 
     fast_buffer = (agent.export_fast_buffer()
                    if hasattr(agent, 'export_fast_buffer') else None)
+    end_head_pos = _head_position(env)
+    distance_m = (float(end_head_pos - start_head_pos)
+                  if (start_head_pos is not None and end_head_pos is not None)
+                  else 0.0)
+    fast_obs_stats = (inter.export_observation_stats()
+                      if hasattr(inter, 'export_observation_stats') else None)
     return {
         'transitions': transitions,
         'fast_buffer': fast_buffer,
+        'fast_obs_stats': fast_obs_stats,
+        'distance_m': distance_m,
         'decision_trace': trace.arrays(di) if trace is not None else None,
         'reward': float(ep_reward),
         'peak': float(ep_peak),
@@ -185,9 +208,14 @@ def _worker_main(conn, cfg):
         msg = conn.recv()
         if msg[0] == 'stop':
             break
-        _, payload, init, max_steps, rand_seed = msg
+        if len(msg) == 6:
+            _, payload, init, max_steps, rand_seed, context = msg
+        else:
+            _, payload, init, max_steps, rand_seed = msg
+            context = None
         try:
-            conn.send(('ok', _rollout_once(payload, init, max_steps, rand_seed)))
+            conn.send(('ok', _rollout_once(payload, init, max_steps, rand_seed,
+                                           context=context)))
         except Exception as e:  # 失败回传父进程 → 快速失败（不静默降级）
             conn.send(('err', f"{type(e).__name__}: {e}"))
 
@@ -216,7 +244,8 @@ class ParallelRollout:
         payload = _weights_payload(agent)
         for ei, conn in enumerate(self._conns):
             conn.send(('run', payload, float(inits[ei]), int(max_steps),
-                       _traj_seed(int(self.cfg.seed), int(ep_index), ei)))
+                       _traj_seed(int(self.cfg.seed), int(ep_index), ei),
+                       {'episode': int(ep_index) + 1, 'trajectory_index': int(ei)}))
         results = []
         for conn in self._conns:
             if not conn.poll(7200):

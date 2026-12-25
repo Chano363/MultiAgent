@@ -14,6 +14,7 @@
 """
 import os
 import csv
+import json
 import logging
 from pathlib import Path
 
@@ -41,6 +42,38 @@ TERM_KEYS = ('speed_band', 'rel_anchor', 'speed_over', 'gap_eff', 'gap_danger',
              #   `pressure_gradient`（制动缸压梯度罚）——默认 0（恒零），但一旦有
              #   配置打开就同样会"算得出、看不见" ⇒ 一并补上。
              'notch_smooth', 'pressure_gradient', 'speed_under')
+REWARD_NORM_GROUPS = {
+    'gap': ('gap_eff', 'gap_danger', 'gap_spread'),
+    'coupler': ('coupler_peak', 'coupler_over'),
+    'speed': ('speed_band', 'rel_anchor', 'speed_over', 'speed_under'),
+    'cost': ('ab_cost', 'ed_cost', 'notch_smooth', 'pressure_gradient'),
+}
+FAST_POLICY_COLUMNS = (
+    'fast_rollout_decisions', 'fast_expected_decisions',
+    'fast_valid_decision_fraction', 'fast_learned_decisions',
+    'fast_rule_decisions', 'fast_switch_rate_rollout',
+    'fast_noise_std_mean', 'fast_noise_std_std',
+    'fast_log_std_mean', 'fast_log_std_std',
+    'fast_sample_entropy_mean', 'fast_sample_entropy_std',
+    'fast_update_entropy', 'fast_approx_kl', 'fast_approx_kl_mean',
+    'fast_optimizer_steps', 'fast_update_applied', 'fast_training_step',
+    'fast_policy_loss', 'fast_value_loss', 'fast_total_loss',
+    'fast_true_objective', 'fast_grad_norm',
+    'fast_value_norm_mean', 'fast_value_norm_std',
+    'fast_switch_rate_update', 'fast_active_fraction',
+)
+
+
+def _reward_norm_columns():
+    cols = ['episode', 'n_steps', 'distance_m', 'distance_km']
+    for key in REWARD_NORM_GROUPS:
+        cols += [f'{key}_terms_sum', f'{key}_terms_per_step',
+                 f'{key}_terms_per_km']
+    cols += ['other_terms_sum', 'other_terms_per_step', 'other_terms_per_km',
+             'total_sum', 'total_per_step', 'total_per_km']
+    for k in TERM_KEYS:
+        cols += [f'{k}_sum', f'{k}_per_step', f'{k}_per_km']
+    return cols
 
 
 class TrainingLogger:
@@ -57,6 +90,9 @@ class TrainingLogger:
         tb: bool = True,        # 尝试启动 TensorBoard
         initial: int = 0,       # 续训：tqdm 起始进度（已训集数）
         resume: bool = False,   # 续训：不截断既有 CSV（保留旧行）
+        fast_policy_log: bool = False,     # 快策略逐集观测（dual-rate F）
+        reward_norm_log: bool = False,     # 奖励项逐集 norm（总量/步/里程）
+        limit_violation_log: bool = False, # 训练越线事件 JSONL
     ):
         self.log_dir = Path(log_dir)
         self.checkpoint_dir = Path(checkpoint_dir)
@@ -81,6 +117,12 @@ class TrainingLogger:
         # 同向"这一候选前提②可在下一次重训窗口内直接判定（否则只能事后猜）。
         # ⚠️ 只写文件，不影响控制/学习路径（零物理改动）。
         self._col_csv_path = (self.log_dir / f"train_col_coupler_{tag}.csv").as_posix()
+        self.fast_policy_log = bool(fast_policy_log)
+        self.reward_norm_log = bool(reward_norm_log)
+        self.limit_violation_log = bool(limit_violation_log)
+        self._fast_csv_path = (self.log_dir / f"train_fast_policy_{tag}.csv").as_posix()
+        self._norm_csv_path = (self.log_dir / f"train_reward_terms_norm_{tag}.csv").as_posix()
+        self._limit_jsonl_path = (self.log_dir / f"train_limit_violations_{tag}.jsonl").as_posix()
         self._num_trains = 0   # 由首行落盘时确定（续训时沿用既有列数）
 
         self.log_dir.mkdir(parents=True, exist_ok=True)
@@ -88,6 +130,7 @@ class TrainingLogger:
         self._init_loss_csv()
         self._init_terms_csv()
         self._init_col_csv()
+        self._init_observation_csvs()
 
         # ---- tqdm 实时进度表（YOLO 风格的滚动行） ----
         self._tqdm = None
@@ -185,6 +228,45 @@ class TrainingLogger:
             return
         with open(self._col_csv_path, 'w', newline='', encoding='utf-8') as f:
             csv.writer(f).writerow(['episode', 'n_steps'])
+
+    def _init_observation_csvs(self):
+        """Observation patch files (2026-12-25).
+
+        Independent files (legacy CSV column counts stay frozen).  Resume keeps
+        existing headers/append semantics like the reward-terms channel.
+        """
+        self._fast_cols = None
+        self._norm_cols = None
+        if self.fast_policy_log:
+            if self.resume and Path(self._fast_csv_path).exists():
+                try:
+                    with open(self._fast_csv_path, 'r', encoding='utf-8-sig') as f:
+                        head = next(csv.reader(f), None)
+                    if head:
+                        self._fast_cols = [h.strip() for h in head]
+                except Exception:
+                    self._fast_cols = None
+            if self._fast_cols is None:
+                self._fast_cols = ['episode'] + list(FAST_POLICY_COLUMNS)
+                with open(self._fast_csv_path, 'w', newline='', encoding='utf-8') as f:
+                    csv.writer(f).writerow(self._fast_cols)
+        if self.reward_norm_log:
+            if self.resume and Path(self._norm_csv_path).exists():
+                try:
+                    with open(self._norm_csv_path, 'r', encoding='utf-8-sig') as f:
+                        head = next(csv.reader(f), None)
+                    if head:
+                        self._norm_cols = [h.strip() for h in head]
+                except Exception:
+                    self._norm_cols = None
+            if self._norm_cols is None:
+                self._norm_cols = _reward_norm_columns()
+                with open(self._norm_csv_path, 'w', newline='', encoding='utf-8') as f:
+                    csv.writer(f).writerow(self._norm_cols)
+        if self.limit_violation_log:
+            if not (self.resume and Path(self._limit_jsonl_path).exists()):
+                with open(self._limit_jsonl_path, 'w', encoding='utf-8'):
+                    pass
 
     # ------------------------------------------------------------------ #
     def log_col_coupler(self, ep: int, col_peak_kN, col_viol_steps, steps: int) -> None:
@@ -319,6 +401,125 @@ class TrainingLogger:
                     k = c[:-4] if c.endswith('_sum') else c
                     row.append(f"{float(terms.get(k, 0.0)):.6g}")
             csv.writer(f).writerow(row)
+
+    # ------------------------------------------------------------------ #
+    @staticmethod
+    def _fmt_num(value):
+        if value is None:
+            return ''
+        if isinstance(value, (bool, np.bool_)):
+            return '1' if bool(value) else '0'
+        if isinstance(value, (int, np.integer)):
+            return str(int(value))
+        try:
+            val = float(value)
+        except (TypeError, ValueError):
+            return ''
+        if not np.isfinite(val):
+            return ''
+        return f"{val:.8g}"
+
+    def log_fast_policy(self, ep: int, metrics: dict) -> None:
+        """逐集落盘快策略（及其观测补丁）指标，独立 CSV（不改既有列）。"""
+        if not self.fast_policy_log:
+            return
+        cols = self._fast_cols or (['episode'] + list(FAST_POLICY_COLUMNS))
+        row = []
+        for c in cols:
+            if c == 'episode':
+                row.append(int(ep))
+            else:
+                row.append(self._fmt_num(metrics.get(c)))
+        with open(self._fast_csv_path, 'a', newline='', encoding='utf-8') as f:
+            csv.writer(f).writerow(row)
+        if self._writer is not None:
+            try:
+                t = int(ep)
+                for c in ('fast_noise_std_mean', 'fast_log_std_mean',
+                          'fast_sample_entropy_mean', 'fast_update_entropy',
+                          'fast_true_objective', 'fast_approx_kl',
+                          'fast_switch_rate_rollout', 'fast_switch_rate_update',
+                          'fast_active_fraction', 'fast_optimizer_steps'):
+                    val = metrics.get(c)
+                    if val is not None:
+                        try:
+                            fv = float(val)
+                        except (TypeError, ValueError):
+                            continue
+                        if np.isfinite(fv):
+                            self._writer.add_scalar(c, fv, t)
+            except Exception as e:
+                logger.info(f"[log] TB fast-policy write 跳过：{e}")
+
+    def log_reward_terms_norm(self, ep: int, terms: dict, steps: int,
+                              distance_m: float) -> None:
+        """逐集落盘奖励分项：总量 / 每步均值 / 按里程（km）归一均值。
+
+        与既有 `train_reward_terms_{tag}.csv`（只有 _sum）并存；间距项
+        (`gap_eff`, `gap_danger`, `gap_spread`) 与车钩力项 (`coupler_peak`,
+        `coupler_over`) 各自成组，避免混算。`distance_m` = 本集各轨迹
+        领航列头车位移之和（与 terms/_sum 的聚合口径一致）；`_per_km` 以
+        `distance_m/1000` 为分母，距离为 0 时留空。
+        """
+        if not self.reward_norm_log:
+            return
+        vals = {k: float(terms.get(k, 0.0)) for k in TERM_KEYS}
+        total = sum(float(v) for k, v in terms.items() if k != 'total')
+        n_steps = int(steps)
+        dist_m = float(distance_m)
+        dist_km = dist_m / 1000.0 if dist_m > 0 else None
+
+        def mean_per_step(x):
+            return x / n_steps if n_steps > 0 else None
+
+        def mean_per_km(x):
+            return x / dist_km if (dist_km is not None and dist_km > 0) else None
+
+        grouped = {}
+        for group, keys in REWARD_NORM_GROUPS.items():
+            grouped[group] = sum(vals.get(k, 0.0) for k in keys)
+        grouped_total = sum(grouped.values())
+        other = total - grouped_total
+        table = {
+            'episode': int(ep), 'n_steps': n_steps, 'distance_m': dist_m,
+            'distance_km': dist_km,
+        }
+        for group, val in list(grouped.items()) + [('other', other)]:
+            table[f'{group}_terms_sum'] = val
+            table[f'{group}_terms_per_step'] = mean_per_step(val)
+            table[f'{group}_terms_per_km'] = mean_per_km(val)
+        table['total_sum'] = total
+        table['total_per_step'] = mean_per_step(total)
+        table['total_per_km'] = mean_per_km(total)
+        for k in TERM_KEYS:
+            v = vals[k]
+            table[f'{k}_sum'] = v
+            table[f'{k}_per_step'] = mean_per_step(v)
+            table[f'{k}_per_km'] = mean_per_km(v)
+        cols = self._norm_cols or _reward_norm_columns()
+        row = []
+        for c in cols:
+            if c == 'episode':
+                row.append(int(table['episode']))
+            elif c == 'n_steps':
+                row.append(int(table['n_steps']))
+            else:
+                row.append(self._fmt_num(table.get(c)))
+        with open(self._norm_csv_path, 'a', newline='', encoding='utf-8') as f:
+            csv.writer(f).writerow(row)
+
+    def log_limit_violations(self, ep: int, events) -> None:
+        """训练越线（1500 kN 观测安全线）事件逐条追加 JSONL。"""
+        if not self.limit_violation_log or not events:
+            return
+        with open(self._limit_jsonl_path, 'a', encoding='utf-8') as f:
+            for rec in events:
+                if not isinstance(rec, dict):
+                    continue
+                item = dict(rec)
+                if item.get('episode') is None:
+                    item['episode'] = int(ep)
+                f.write(json.dumps(item, ensure_ascii=False, sort_keys=True) + '\n')
 
     # ------------------------------------------------------------------ #
     def save_last(self, global_ep: int, best_path_name: str) -> str:

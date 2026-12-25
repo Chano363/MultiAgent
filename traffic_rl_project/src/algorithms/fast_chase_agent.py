@@ -495,7 +495,9 @@ class FastChaseAgent(BaseRLAgent):
         self._zero_stats_keys = ('total_loss', 'policy_loss', 'value_loss',
                                  'entropy', 'grad_norm', 'approx_kl',
                                  'value_norm_mean', 'value_norm_std',
-                                 'fast_switch_rate', 'fast_active_fraction')
+                                 'fast_switch_rate', 'fast_active_fraction',
+                                 'true_objective', 'optimizer_steps',
+                                 'update_applied', 'approx_kl_mean')
         if input_standardization is not None:
             self.policy.set_input_standardization(input_standardization)
 
@@ -625,6 +627,11 @@ class FastChaseAgent(BaseRLAgent):
             'entropy': ent.detach().cpu().numpy().astype(np.float32),
             'value': values,
             'switch_prob': torch.sigmoid(logits).detach().cpu().numpy().astype(np.float32),
+            # Observation-only outputs (no sampling/RNG change): fast policy
+            # exploration noise parameter and deterministic mean target.
+            'log_std': log_std.detach().cpu().numpy().astype(np.float32),
+            'noise_std': torch.exp(log_std).detach().cpu().numpy().astype(np.float32),
+            'mu': mu.detach().cpu().numpy().astype(np.float32),
         }
 
     def select_follower(self, obs_vec, ti: int, deterministic: bool = False) -> Dict:
@@ -816,6 +823,8 @@ class FastChaseAgent(BaseRLAgent):
         total_value_loss = 0.0
         total_entropy = 0.0
         total_grad_norm = 0.0
+        total_true_loss = 0.0
+        sum_approx_kl = 0.0
         approx_kl = 0.0
         steps = 0
         N = T * F_count
@@ -876,7 +885,9 @@ class FastChaseAgent(BaseRLAgent):
                 total_value_loss += float(value_loss.item())
                 total_entropy += float(entropy_mean.item())
                 total_grad_norm += float(gn.item())
+                total_true_loss += float(total_loss.item())
                 approx_kl = float((old_lp_b[m] - new_lp[m]).mean().item())
+                sum_approx_kl += approx_kl
                 steps += 1
             if approx_kl > self.target_kl * 1.2:
                 break
@@ -892,10 +903,17 @@ class FastChaseAgent(BaseRLAgent):
             'entropy': total_entropy / nsteps,
             'grad_norm': total_grad_norm / nsteps,
             'approx_kl': approx_kl,
+            'approx_kl_mean': sum_approx_kl / nsteps,
             'value_norm_mean': float(self.value_norm.mean),
             'value_norm_std': float(self.value_norm.std),
             'fast_switch_rate': float(nonzero_b.sum() / active),
             'fast_active_fraction': float(active_count / max(N, 1)),
+            # True optimized objective: mean over actual optimizer steps of
+            # policy_loss + value_coef * value_loss - entropy_coef * entropy.
+            # Legacy 'total_loss' above is kept unchanged for compatibility.
+            'true_objective': total_true_loss / nsteps,
+            'optimizer_steps': float(steps),
+            'update_applied': 1.0,
         }
 
     def _zero_stats(self) -> Dict[str, float]:

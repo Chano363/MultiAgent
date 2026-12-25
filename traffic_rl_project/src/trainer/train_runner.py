@@ -269,6 +269,11 @@ class TrainRunner:
                     tb=getattr(cfg, 'yolo_tb', True),
                     initial=done_ep,
                     resume=resume_plan is not None,
+                    fast_policy_log=bool(getattr(env, 'follower_chase_fast_policy', False)),
+                    reward_norm_log=bool(getattr(env, 'reward_term_log', False)),
+                    limit_violation_log=bool(
+                        getattr(env, 'follower_chase_fast_policy', False)
+                        or getattr(env, 'reward_term_log', False)),
                 )
             else:
                 self._tlog = None
@@ -329,12 +334,20 @@ class TrainRunner:
                 # 【2026-11-08 截断判据】每轨迹是否"跑到剖面末端"（route_end_reached）。
                 # 被 max_steps 砍断（=False）的集不计入改善统计，必须在 CSV 里单独标出。
                 self._traj_end = []
+                self._traj_dist_m = []
+                if hasattr(inter, 'reset_observation_stats'):
+                    inter.reset_observation_stats()
 
                 # 并行 n_env 条独立轨迹（初速均匀铺开 [min,max]，随机化时叠加抖动）：
                 # 全部进共享 buffer，统一 end_episode 一次
                 for ei in range(n_env):
                     if parallel is not None:
                         break   # 并行路径：串行循环空转一次即退出，改由下方 parallel 分支跑
+                    if hasattr(inter, 'reset_trajectory_tracking'):
+                        inter.reset_trajectory_tracking()
+                    if hasattr(inter, 'set_log_context'):
+                        inter.set_log_context(episode=global_ep + 1,
+                                              trajectory_index=ei)
                     if n_env > 1 and cfg.random_init_speed:
                         lo, hi = cfg.init_speed_min, cfg.init_speed_max
                         init = lo + (hi - lo) * (ei + 0.5 + np.random.uniform(-0.3, 0.3)) / max(n_env, 1)
@@ -355,6 +368,7 @@ class TrainRunner:
                                     'a', encoding='utf-8') as stream:
                                 stream.write(json.dumps(record, ensure_ascii=False) + '\n')
                     obs = cyclic_obs(env) if cfg.obs == 'cyclic' else obs
+                    _traj_start_head = self._head_position(env)
 
                     ep_reward, ep_peak, ep_viol, step, done = 0.0, 0.0, 0, 0, False
                     # 列间间距监控（2026-09-23 新增）：本轨迹间距误差累计 / 最小间距
@@ -411,6 +425,12 @@ class TrainRunner:
                     self._traj_ovs.append(ep_ovs)
                     self._traj_spd.append(ep_spd)
                     self._traj_end.append(ep_end)
+                    _traj_end_head = self._head_position(env)
+                    if _traj_start_head is not None and _traj_end_head is not None:
+                        self._traj_dist_m.append(
+                            max(0.0, float(_traj_end_head - _traj_start_head)))
+                    else:
+                        self._traj_dist_m.append(0.0)
                     # 列间间距监控：轨迹级 = 间距误差均值 / 最小间距（无步则留空）
                     if gap_steps > 0:
                         self._traj_gap_err.append(ep_gap_err_sum / gap_steps)
@@ -455,6 +475,9 @@ class TrainRunner:
                         self._traj_ovs.append(res['overspeed'])
                         self._traj_spd.append(res['speed_mean'])
                         self._traj_end.append(bool(res.get('route_end', False)))
+                        self._traj_dist_m.append(float(res.get('distance_m', 0.0)))
+                        if hasattr(inter, 'merge_observation_stats'):
+                            inter.merge_observation_stats(res.get('fast_obs_stats'))
                         # 【奖励标定 2026-11-08】并行路径：把 worker 的逐槽位累计搬回父 env，
                         # 否则 run() 末尾的奖励分量占比为空（父进程不 step）
                         if getattr(env, 'reward_term_log', False) and res.get('term_sums'):
@@ -476,6 +499,8 @@ class TrainRunner:
                 ep_reward = float(np.mean(self._traj_reward))
                 ep_peak = float(np.max(self._traj_peak))
                 ep_viol = int(np.sum(self._traj_viol))
+                ep_distance_m = (float(np.sum(self._traj_dist_m))
+                                 if self._traj_dist_m else 0.0)
                 # 列间间距监控（2026-09-23 新增）：全轨迹间距误差均值 / 最危险的最小间距
                 ep_gap_err = float(np.mean(self._traj_gap_err))
                 ep_gap_min = float(np.min(self._traj_gap_min))
@@ -513,6 +538,10 @@ class TrainRunner:
                         value_norm_mean=float(metrics.get('value_norm_mean', 0.0)),
                         value_norm_std=float(metrics.get('value_norm_std', 0.0)),
                     )
+                    self._tlog.log_fast_policy(ep=global_ep + 1, metrics=metrics)
+                    if metrics.get('limit_events'):
+                        self._tlog.log_limit_violations(
+                            ep=global_ep + 1, events=metrics['limit_events'])
 
                 # 【2026-11-10 判据③通道】本集奖励分量逐集落盘后清零。
                 # 旧实现只在训练结束打印一次全程占比 → 判据③（"车钩峰值项占比降而
@@ -525,6 +554,9 @@ class TrainRunner:
                     if self._tlog is not None:
                         self._tlog.log_reward_terms(ep=global_ep + 1, terms=_terms,
                                                     steps=_tsteps)
+                        self._tlog.log_reward_terms_norm(
+                            ep=global_ep + 1, terms=_terms, steps=_tsteps,
+                            distance_m=ep_distance_m)
                     for _k, _v in _terms.items():
                         term_cum[_k] = term_cum.get(_k, 0.0) + _v
                     term_cum_steps += _tsteps
@@ -605,6 +637,16 @@ class TrainRunner:
                 'peak_coupler_kN': peak_coupler, 'violations': violations}
 
     # ------------------------------------------------------------------
+    @staticmethod
+    def _head_position(env):
+        try:
+            return float(env.trains[0].dynamics.pos[0])
+        except Exception:
+            heads = getattr(env, '_train_heads', None)
+            if heads is not None and len(heads):
+                return float(heads[0])
+        return None
+
     def _next_obs(self, env, next_obs):
         return cyclic_obs(env) if self.cfg.obs == 'cyclic' else next_obs
 

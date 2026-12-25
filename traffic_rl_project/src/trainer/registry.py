@@ -60,10 +60,13 @@ def _build_agents(env, cfg, device):
                     f"algo_params.ab_request_mode={p['ab_request_mode']!r} conflicts "
                     f"with env ab_request_mode={_ab_mode!r}")
             p['ab_request_mode'] = _ab_mode
-        # fast_learning_rate is a dual-rate-only parameter; never pass it to
-        # MAPPOAgent (which has no such constructor argument).
+        # fast_learning_rate / fast_entropy_coef are dual-rate-only parameters;
+        # never pass them to MAPPOAgent (which has no such constructor args).
+        # fast_entropy_coef defaults to slow entropy_coef for zero regression;
+        # only the fast agent receives it.
         _fast_learning_rate = p.get('fast_learning_rate', None)
-        _slow_params = {k: v for k, v in p.items() if k != 'fast_learning_rate'}
+        _slow_params = {k: v for k, v in p.items()
+                        if k not in ('fast_learning_rate', 'fast_entropy_coef')}
         params.update(_slow_params)
         fast_lr = (_fast_learning_rate if _fast_learning_rate is not None
                    else p.get('learning_rate', 3e-4))
@@ -78,6 +81,19 @@ def _build_agents(env, cfg, device):
                 disc = derive_fast_discounts(
                     float(slow.gamma), float(slow.gae_lambda), int(di),
                     float(dt), fast_dt=float(getattr(env, 'dt', dt)))
+                _fast_entropy = p.get('fast_entropy_coef', None)
+                if _fast_entropy is None:
+                    _fast_entropy = p.get('entropy_coef', 0.005)
+                if isinstance(_fast_entropy, (bool, np.bool_)) or not isinstance(
+                        _fast_entropy, (int, float, np.integer, np.floating)):
+                    raise ValueError(
+                        'algo_params.fast_entropy_coef must be numeric, '
+                        f'got {_fast_entropy!r}')
+                _fast_entropy = float(_fast_entropy)
+                if not np.isfinite(_fast_entropy) or _fast_entropy < 0.0:
+                    raise ValueError(
+                        'algo_params.fast_entropy_coef must be finite and >= 0, '
+                        f'got {p.get("fast_entropy_coef")!r}')
                 fast = FastChaseAgent(
                     num_followers=int(getattr(env, 'num_trains', 2)) - 1,
                     obs_dim=8, v_min=float(env.v_min), v_max=float(env.v_max),
@@ -87,7 +103,7 @@ def _build_agents(env, cfg, device):
                     epochs=int(p.get('epochs', 10)),
                     batch_size=int(p.get('batch_size', 128)),
                     clip_epsilon=float(p.get('clip_epsilon', 0.15)),
-                    entropy_coef=float(p.get('entropy_coef', 0.005)),
+                    entropy_coef=_fast_entropy,
                     value_coef=float(p.get('value_coef', 0.5)),
                     max_grad_norm=float(p.get('max_grad_norm', 0.5)),
                     device=device, decision_interval=1, physics_dt=float(dt),

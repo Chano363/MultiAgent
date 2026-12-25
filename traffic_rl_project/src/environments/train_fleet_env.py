@@ -1728,6 +1728,7 @@ class TrainFleetEnv:
 
         reward = 0.0
         self._safety_events = 0
+        _step_coupler_peak_n = 0.0
         target_accels = np.zeros(self.num_trains)  # 记录每列实际目标加速度（奖励判断用）
         accels = np.zeros(self.num_trains)         # 记录每列实际加速度（舒适性奖励项）
         executed_throttles = np.zeros(self.num_trains)  # 每列实际执行 throttle（安全层修正后）
@@ -1814,6 +1815,8 @@ class TrainFleetEnv:
             # 【2026-09-30 治本】原用每车净力 _coupler_forces → 拉压交界处矢量和误报/漏报
             interface = np.abs(tr.dynamics.coupler_interface_forces())
             if interface.size:
+                _step_coupler_peak_n = max(
+                    _step_coupler_peak_n, float(np.max(interface)))
                 self._peak_coupler_n = max(self._peak_coupler_n, float(np.max(interface)))
                 self._coupler_limit_violations += int(
                     np.sum(interface > self.coupler_force_limit_n))
@@ -1849,6 +1852,7 @@ class TrainFleetEnv:
         info = {
             'reward': reward,
             'coupler_force_peak': float(self._peak_coupler_n),
+            'step_coupler_peak_n': float(_step_coupler_peak_n),
             'coupler_force_limit': float(self.coupler_force_limit_n),
             'coupler_limit_violations': int(self._coupler_limit_violations),
             # 【ADR-083 / §19.44】逐列车钩力量（逐集累计，纯观测）：
@@ -2582,6 +2586,7 @@ class TrainFleetEnv:
         info = {
             'reward': reward,
             'coupler_force_peak': float(self._peak_coupler_n),
+            'step_coupler_peak_n': float(self._step_coupler_peak_n),
             'coupler_force_limit': float(self.coupler_force_limit_n),
             'coupler_limit_violations': int(self._coupler_limit_violations),
             # 【ADR-083 / §19.44】逐列车钩力量（逐集累计，纯观测）：
