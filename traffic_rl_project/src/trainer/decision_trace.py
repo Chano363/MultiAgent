@@ -15,6 +15,11 @@ class DecisionTrace:
         self.executed = []
         self.baseline = []
         self.branches = []
+        self.decision_head_position_m = []
+        self.decision_speed_kmh = []
+        self.decision_gap_err_mean = []
+        self.decision_gap_min_m = []
+        self.decision_raw_step_index = []
         self.discrete = getattr(env, 'ab_request_mode', 'continuous') == 'discrete'
         if self.discrete:
             self.request_classes = []
@@ -22,6 +27,29 @@ class DecisionTrace:
             self.safety_vetoed = []
             self.safety_event_counts = []
             self.safety_rules = []
+
+    def record_decision(self, env, raw_step_index):
+        """Observation-only pre-decision position/gap/speed (no state change)."""
+        heads = [float(tr.dynamics.pos[0]) for tr in env.trains]
+        speeds = [float(tr.dynamics.vel[0]) * 3.6 for tr in env.trains]
+        try:
+            gap_err, gap_min = env._gap_metrics()
+        except Exception:
+            gap_err, gap_min = float('nan'), float('nan')
+        self.decision_head_position_m.append(heads)
+        self.decision_speed_kmh.append(speeds)
+        self.decision_gap_err_mean.append(float(gap_err))
+        self.decision_gap_min_m.append(float(gap_min))
+        self.decision_raw_step_index.append(int(raw_step_index))
+
+    def decision_arrays(self):
+        return dict(
+            decision_head_position_m=np.asarray(self.decision_head_position_m, dtype=float),
+            decision_speed_kmh=np.asarray(self.decision_speed_kmh, dtype=float),
+            decision_gap_err_mean=np.asarray(self.decision_gap_err_mean, dtype=float),
+            decision_gap_min_m=np.asarray(self.decision_gap_min_m, dtype=float),
+            decision_raw_step_index=np.asarray(self.decision_raw_step_index, dtype=np.int64),
+        )
 
     def record(self, env, info):
         terms = env._last_reward_terms
@@ -69,6 +97,7 @@ class DecisionTrace:
                 safety_event_count=np.asarray(self.safety_event_counts, dtype=np.int64),
                 safety_rules=np.asarray(self.safety_rules, dtype='S256'),
             )
+        out.update(self.decision_arrays())
         return out
 
 

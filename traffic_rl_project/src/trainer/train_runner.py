@@ -44,12 +44,13 @@ class TrainRunner:
             assert_update_stage_allowed, dual_rate_entry_guard,
         )
         dual_stage, is_dual, synthetic = dual_rate_entry_guard(cfg, entry='runner')
+        is_probe = bool(getattr(cfg, 'probe_online_diag', False))
         if synthetic:
             # Only resume+update reaches here; still never enter real side effects.
             assert_update_stage_allowed(Path(cfg.checkpoint_dir).parent)
             raise RuntimeError(
                 'synthetic acceptance directory cannot enter real training')
-        if cfg.reward_pilot:
+        if cfg.reward_pilot and not is_probe:
             from src.trainer.reward_pilot import (
                 evaluate_checkpoint, require_prior_launch, validate_config,
             )
@@ -220,7 +221,7 @@ class TrainRunner:
 
             # 【续训】--episodes = 总目标集数 → 实跑 = 总目标 - 已训。
             # 非续训路径保持 --episodes = 实跑集数（行为不变）。
-            if is_dual and dual_stage not in ('collect', 'fit'):
+            if is_dual and not is_probe and dual_stage not in ('collect', 'fit'):
                 assert_update_stage_allowed(
                     Path(cfg.checkpoint_dir).parent)
 
@@ -496,6 +497,9 @@ class TrainRunner:
                     from src.trainer.decision_trace import save_trace
                     save_trace(cfg, global_ep + 1, results, agents.trace_update)
                     agents.trace_update = None
+                if is_probe and parallel is not None and hasattr(
+                        inter, 'save_probe_online_diag'):
+                    inter.save_probe_online_diag(cfg, global_ep + 1, results)
                 ep_reward = float(np.mean(self._traj_reward))
                 ep_peak = float(np.max(self._traj_peak))
                 ep_viol = int(np.sum(self._traj_viol))
@@ -598,7 +602,7 @@ class TrainRunner:
                         self._tlog.save_last(global_ep + 1, namer.best_path(cfg.seed))
                     self._periodic(inter, agents, namer, episode_rewards, peak_coupler, violations,
                                    global_ep, best_reward)
-                    if cfg.reward_pilot and (global_ep + 1) % 5 == 0:
+                    if cfg.reward_pilot and not is_probe and (global_ep + 1) % 5 == 0:
                         evaluate_checkpoint(cfg, global_ep + 1,
                                             namer.periodic_path(global_ep, cfg.seed))
 
@@ -856,5 +860,33 @@ class TrainRunner:
         # periodic checkpoint（fleet 保留 ep{gep+1} 存档协议）
         p = namer.periodic_path(global_ep, self.cfg.seed)
         if p and (global_ep + 1) % self.cfg.log_interval == 0 and not isinstance(agents, list):
-            agents.save(str(Path(self.cfg.checkpoint_dir) / p),
+            ckpt_path = Path(self.cfg.checkpoint_dir) / p
+            agents.save(str(ckpt_path),
                         metadata=self._ckpt_meta_now(global_ep + 1, best_reward))
+            if bool(getattr(self.cfg, 'probe_online_diag', False)):
+                from src.trainer.online_diag_probe import (
+                    compare_checkpoint_numerical_state,
+                    expected_old_reference_checkpoint,
+                )
+                ep_now = int(global_ep + 1)
+                ref = expected_old_reference_checkpoint(ep_now)
+                mismatches = compare_checkpoint_numerical_state(ckpt_path, ref)
+                probe_root = Path(self.cfg.checkpoint_dir).parent
+                gate_dir = probe_root / 'probe_match_gate'
+                gate_dir.mkdir(parents=True, exist_ok=True)
+                rec = {
+                    'schema': 'probe_online_diag_match_gate_v1',
+                    'episode': ep_now,
+                    'checkpoint': str(ckpt_path),
+                    'reference': str(ref),
+                    'numerical_state_equal': len(mismatches) == 0,
+                    'mismatches': mismatches,
+                }
+                (gate_dir / f'ep{ep_now:02d}.json').write_text(
+                    json.dumps(rec, ensure_ascii=False, indent=2), encoding='utf-8')
+                if mismatches:
+                    (gate_dir / 'FAILED.json').write_text(
+                        json.dumps(rec, ensure_ascii=False, indent=2), encoding='utf-8')
+                    raise RuntimeError(
+                        f'probe matched-replay numerical state mismatch at ep{ep_now}: '
+                        f'{mismatches[:4]}')

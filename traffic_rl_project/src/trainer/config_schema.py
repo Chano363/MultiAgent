@@ -100,6 +100,7 @@ class ExperimentConfig:
     decision_trace: bool = False
     reward_pilot: bool = False
     reward_pilot_parallel: bool = False
+    probe_online_diag: bool = False
     dirs: CkptDirs = field(default_factory=CkptDirs)
 
     # 便捷访问

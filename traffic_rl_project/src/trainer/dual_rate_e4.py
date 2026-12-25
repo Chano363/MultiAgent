@@ -675,6 +675,8 @@ def _looks_dual_cfg(cfg):
 
 def _is_dual_pair_context(cfg):
     """Evaluation/collector guard scope: dual pair tag/root or F/R arm only."""
+    if bool(getattr(cfg, 'probe_online_diag', False)):
+        return False
     root = Path(cfg.checkpoint_dir).parent
     arm = Path(cfg.checkpoint_dir).name
     return root.name.startswith(DUAL_RATE_PREFIX) or arm in DUAL_RATE_ARMS
@@ -2367,6 +2369,10 @@ def dual_rate_entry_guard(cfg, env=None, entry='guard'):
     Returns ``(stage, is_dual, synthetic)`` for legal dual paths.
     """
     stage = normalize_dual_rate_stage(env)
+    if bool(getattr(cfg, 'probe_online_diag', False)):
+        from src.trainer.online_diag_probe import validate_probe_entry
+        validate_probe_entry(cfg, entry=entry)
+        return 'update', True, False
     if not _looks_dual_cfg(cfg):
         return stage, False, False
     root, arm = validate_dual_config_contract(cfg)

@@ -485,6 +485,9 @@ class FastChaseAgent(BaseRLAgent):
         self.entropy_method = (
             f'gauss-hermite-{int(entropy_quadrature_nodes)} '
             f'H(B)+P(B=1)*(H(Z)+E[logsigmoid(Z)+logsigmoid(-Z)])')
+        # Observation-only probe capture hook (default off; never changes RNG/update).
+        self._probe_capture = False
+        self._last_update_diag = None
         self.buffer_states = None
         self.buffer_actions = None
         self.buffer_log_probs = None
@@ -769,6 +772,7 @@ class FastChaseAgent(BaseRLAgent):
         return adv
 
     def update(self) -> Dict[str, float]:
+        self._last_update_diag = None
         if self.buffer_states is None:
             return self._zero_stats()
         obs_arr = np.asarray(self.buffer_states, dtype=np.float32)  # [T,F,8]
@@ -801,6 +805,7 @@ class FastChaseAgent(BaseRLAgent):
             self._clear_buffer()
             return self._zero_stats()
         returns_clip = np.clip(returns, -2e5, 2e5)
+        probe_vn_before = (float(self.value_norm.mean), float(self.value_norm.std))
         self.value_norm.update(returns_clip[masks])
         returns_norm = self.value_norm.normalize(returns_clip)
 
@@ -891,6 +896,42 @@ class FastChaseAgent(BaseRLAgent):
                 steps += 1
             if approx_kl > self.target_kl * 1.2:
                 break
+        if self._probe_capture:
+            # Observation-only snapshot before buffer clear; no RNG/state change.
+            self._last_update_diag = {
+                'obs': np.asarray(obs_arr, dtype=np.float32).copy(),
+                'b': np.asarray(b_arr, dtype=np.int64).copy(),
+                'z': np.asarray(z_arr, dtype=np.float32).copy(),
+                'log_prob_old': np.asarray(old_lp, dtype=np.float32).copy(),
+                'value_denorm': np.asarray(values, dtype=np.float64).copy(),
+                'value_raw': np.asarray(
+                    (np.asarray(values, dtype=np.float64) - probe_vn_before[0])
+                    / (probe_vn_before[1] + self.value_norm.eps),
+                    dtype=np.float64).copy(),
+                'reward': np.asarray(rewards, dtype=np.float64).copy(),
+                'done': np.asarray(dones, dtype=np.float64).copy(),
+                'mask': np.asarray(masks, dtype=bool).copy(),
+                'gae_raw': np.asarray(tall_adv, dtype=np.float64).copy(),
+                'return_target': np.asarray(tall_returns, dtype=np.float64).copy(),
+                'return_target_clipped': np.asarray(returns_clip, dtype=np.float64).copy(),
+                'advantage_normalized': np.asarray(advantages, dtype=np.float64).copy(),
+                'return_norm_target': np.asarray(returns_norm, dtype=np.float64).copy(),
+                'value_norm_mean_before': probe_vn_before[0],
+                'value_norm_std_before': probe_vn_before[1],
+                'value_norm_mean_after': float(self.value_norm.mean),
+                'value_norm_std_after': float(self.value_norm.std),
+                'value_norm_count_after': float(self.value_norm.count),
+                'reward_rms_mean_after': float(self.reward_rms.mean),
+                'reward_rms_var_after': float(self.reward_rms.var),
+                'reward_rms_count_after': float(self.reward_rms.count),
+                'optimizer_steps': int(steps),
+                'approx_kl': float(approx_kl),
+                'approx_kl_mean': float(sum_approx_kl / max(steps, 1)),
+                'fast_switch_rate': float(
+                    (flat_mask_np & (b_arr.reshape(T * F_count) != 0)).sum()
+                    / max(int(masks.sum()), 1)),
+                'fast_active_fraction': float(int(masks.sum()) / max(T * F_count, 1)),
+            }
         self.training_step += 1
         self._clear_buffer()
         nsteps = max(steps, 1)

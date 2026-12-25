@@ -108,6 +108,8 @@ def _build_agents(env, cfg, device):
                     max_grad_norm=float(p.get('max_grad_norm', 0.5)),
                     device=device, decision_interval=1, physics_dt=float(dt),
                     rng_seed=int(getattr(cfg, 'seed', 0) or 0) + 1000003)
+                if bool(getattr(cfg, 'probe_online_diag', False)):
+                    fast._probe_capture = True
             else:
                 fast = None
             return DualRateFleetAgent(slow, fast, supply=supply)
@@ -137,7 +139,9 @@ def _build_interaction(env, agents, cfg):
             from src.trainer.dual_rate import DualRateFleetInteraction
             return DualRateFleetInteraction(
                 agents, env, num_agents=nt, act_dim=act_dim,
-                decision_interval=cfg.decision_interval)
+                decision_interval=cfg.decision_interval,
+                probe_online_diag=bool(
+                    getattr(cfg, 'probe_online_diag', False)))
         return MappoFleetInteraction(
             agents, env, num_agents=nt, act_dim=act_dim,
             decision_interval=cfg.decision_interval,

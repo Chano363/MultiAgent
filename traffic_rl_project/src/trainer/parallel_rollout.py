@@ -134,6 +134,8 @@ def _rollout_once(payload, init, max_steps, rand_seed, context=None):
     ep_reward, ep_peak, ep_viol, step, done = 0.0, 0.0, 0, 0, False
     gap_err_sum, gap_min, gap_steps = 0.0, float('inf'), 0
     while not done and step < max_steps:
+        if trace is not None:
+            trace.record_decision(env, step)
         env_act, value, aux = inter.act(obs)
         nxt, acc, term, trunc, info = obs, 0.0, False, False, None
         # 【COVER】累加本 decision 步内各 env.step 的正项 reward（与 transition reward 同口径：
@@ -177,10 +179,13 @@ def _rollout_once(payload, init, max_steps, rand_seed, context=None):
                   else 0.0)
     fast_obs_stats = (inter.export_observation_stats()
                       if hasattr(inter, 'export_observation_stats') else None)
+    probe_fast_context = (inter.export_probe_fast_context()
+                          if hasattr(inter, 'export_probe_fast_context') else None)
     return {
         'transitions': transitions,
         'fast_buffer': fast_buffer,
         'fast_obs_stats': fast_obs_stats,
+        'probe_fast_context': probe_fast_context,
         'distance_m': distance_m,
         'decision_trace': trace.arrays(di) if trace is not None else None,
         'reward': float(ep_reward),

@@ -3,6 +3,7 @@
 B1-B5 implementation for ADR-132.  Default-off fleet runs never import/use
 this path; explicit ``follower_chase_fast_policy=True`` is required.
 """
+import json
 import logging
 from pathlib import Path
 
@@ -591,7 +592,8 @@ class DualRateFleetInteraction:
     """Interaction wrapper implementing slow observe + fast raw-step observation."""
 
     def __init__(self, agent, env, num_agents, act_dim, decision_interval=1,
-                 deterministic_eval=False, store_fast=True, **kwargs):
+                 deterministic_eval=False, store_fast=True,
+                 probe_online_diag=False, **kwargs):
         if not hasattr(agent, 'fast') or not hasattr(agent, 'select_actions'):
             raise ValueError('DualRateFleetInteraction requires DualRateFleetAgent')
         self.agent = agent
@@ -600,9 +602,13 @@ class DualRateFleetInteraction:
         self.act_dim = int(act_dim)
         self.decision_interval = int(decision_interval)
         self.deterministic_eval = bool(deterministic_eval)
+        self.probe_online_diag = bool(probe_online_diag)
         self.requires_raw_step_observer = True
         self.provider = attach_fast_provider(
             env, agent, deterministic=deterministic_eval, store=store_fast)
+        if self.probe_online_diag and getattr(agent, 'fast', None) is not None:
+            agent.fast._probe_capture = True
+        self._probe_fast_rows = []
         self.last_fast_records = []
         # Observation patch (read-only; no RNG/trajectory effect).  Kept on the
         # interaction so parallel workers can return their per-trajectory sums.
@@ -631,6 +637,8 @@ class DualRateFleetInteraction:
         self._obs_stats = self._empty_obs_stats()
         self._limit_events = []
         self._traj_peak_force_n = 0.0
+        if hasattr(self, '_probe_fast_rows'):
+            self._probe_fast_rows = []
 
     def reset_trajectory_tracking(self):
         self._traj_peak_force_n = 0.0
@@ -871,8 +879,219 @@ class DualRateFleetInteraction:
             self.last_fast_records = self.provider.commit(
                 self.env, float(r_step), bool(done), expected)
         if isinstance(info, dict):
+            if self.probe_online_diag:
+                self._capture_probe_fast(r_step, done, info)
             self._record_observation(info)
         return self.last_fast_records
+
+    def _capture_probe_fast(self, r_step, done, info):
+        """Observation-only online fast transition context capture (no RNG)."""
+        events = info.get('fast_chase_events') or []
+        expected = int(getattr(self.env, 'num_trains', 3)) - 1
+        if len(events) != expected:
+            raise RuntimeError(
+                f'probe fast event count {len(events)} != expected {expected}')
+        evs = sorted(events, key=lambda e: int(e.get('ti', -1)))
+        if [int(ev.get('ti', -1)) for ev in evs] != list(range(1, expected + 1)):
+            raise RuntimeError('probe fast event follower order invalid')
+        if len(evs) != 2:
+            raise RuntimeError('probe online diag expects exactly 2 followers')
+        dt = float(getattr(self.env, 'dt', 0.1))
+        idx = len(self._probe_fast_rows)
+        row = {
+            'fast_obs': [], 'b_sampled': [], 'z_sampled': [], 'x_sampled': [],
+            'v_req_mps': [], 'v_req_clipped_mps': [], 'log_prob_old': [],
+            'mu': [], 'log_std': [], 'noise_std': [], 'switch_prob': [],
+            'entropy': [], 'coord_vmin_adj': [], 'decoded_v_bound_min': [],
+            'lift': [], 'gap_err_control_m': [], 'lead_tail_position_m': [],
+            'self_head_position_m': [], 'target_effective_gap_m': [],
+            'lead_head_speed_mps': [], 'self_head_speed_mps': [],
+        }
+        for ev in evs:
+            detail = ev.get('obs_detail')
+            aux = ev.get('fast_aux') or {}
+            if not isinstance(detail, dict) or not isinstance(aux, dict):
+                raise RuntimeError('probe fast event missing obs_detail/fast_aux')
+            obs = np.asarray(ev.get('obs'), dtype=np.float32)
+            if obs.shape != (8,) or not np.isfinite(obs).all():
+                raise RuntimeError(f'probe fast obs invalid: {obs.shape}')
+            def _f(key, src=detail):
+                val = src.get(key)
+                if val is None or isinstance(val, (bool, np.bool_)):
+                    raise RuntimeError(f'probe fast detail missing {key}')
+                out = float(val)
+                if not np.isfinite(out):
+                    raise RuntimeError(f'probe fast detail non-finite {key}')
+                return out
+            def _a(key):
+                val = aux.get(key, ev.get(key))
+                if val is None or isinstance(val, (bool, np.bool_)):
+                    raise RuntimeError(f'probe fast action missing {key}')
+                out = float(val)
+                if not np.isfinite(out):
+                    raise RuntimeError(f'probe fast action non-finite {key}')
+                return out
+            coord = float(ev.get('coord_vmin_adj'))
+            decoded = float(ev.get('decoded_v_bound_min'))
+            if not (np.isfinite(coord) and np.isfinite(decoded)):
+                raise RuntimeError('probe fast coord/decoded non-finite')
+            row['fast_obs'].append(obs)
+            row['b_sampled'].append(int(ev.get('b')))
+            row['z_sampled'].append(_a('z'))
+            row['x_sampled'].append(_a('x'))
+            row['v_req_mps'].append(_a('v_req_mps'))
+            row['v_req_clipped_mps'].append(
+                float(np.clip(_a('v_req_mps'), self.env.v_min, self.env.v_max)))
+            row['log_prob_old'].append(_a('log_prob'))
+            row['mu'].append(_a('mu'))
+            row['log_std'].append(_a('log_std'))
+            row['noise_std'].append(_a('noise_std'))
+            row['switch_prob'].append(_a('switch_prob'))
+            row['entropy'].append(_a('entropy'))
+            row['coord_vmin_adj'].append(coord)
+            row['decoded_v_bound_min'].append(decoded)
+            row['lift'].append(decoded - coord)
+            row['gap_err_control_m'].append(_f('gap_err_control_m'))
+            row['lead_tail_position_m'].append(_f('lead_tail_position_m'))
+            row['self_head_position_m'].append(_f('self_head_position_m'))
+            row['target_effective_gap_m'].append(_f('target_effective_gap_m'))
+            row['lead_head_speed_mps'].append(_f('lead_head_speed_mps'))
+            row['self_head_speed_mps'].append(_f('self_head_speed_mps'))
+        leader_head = info.get('head_position_m')
+        if leader_head is None or not np.isfinite(float(leader_head)):
+            raise RuntimeError('probe info missing finite head_position_m')
+        step_peak = info.get('step_coupler_peak_n')
+        row['head_position_m'] = [
+            float(leader_head), row['self_head_position_m'][0],
+            row['self_head_position_m'][1]]
+        row['raw_step_index'] = idx
+        row['time_s'] = float(idx + 1) * dt
+        row['reward'] = float(r_step)
+        row['done'] = bool(done)
+        row['step_peak_coupler_n'] = (
+            float(step_peak) if step_peak is not None
+            and np.isfinite(float(step_peak)) else float('nan'))
+        self._probe_fast_rows.append(row)
+
+    def export_probe_fast_context(self):
+        if not self.probe_online_diag:
+            return None
+        rows = self._probe_fast_rows
+        if not rows:
+            raise RuntimeError('probe fast context empty during export')
+        vector2 = ('b_sampled', 'z_sampled', 'x_sampled', 'v_req_mps',
+                   'v_req_clipped_mps', 'log_prob_old', 'mu', 'log_std',
+                   'noise_std', 'switch_prob', 'entropy', 'coord_vmin_adj',
+                   'decoded_v_bound_min', 'lift', 'gap_err_control_m',
+                   'lead_tail_position_m', 'self_head_position_m',
+                   'target_effective_gap_m', 'lead_head_speed_mps',
+                   'self_head_speed_mps')
+        out = {
+            'fast_obs': np.asarray([r['fast_obs'] for r in rows], dtype=np.float32),
+            'head_position_m': np.asarray(
+                [r['head_position_m'] for r in rows], dtype=np.float64),
+            'raw_step_index': np.asarray(
+                [r['raw_step_index'] for r in rows], dtype=np.int64),
+            'time_s': np.asarray([r['time_s'] for r in rows], dtype=np.float64),
+            'reward': np.asarray([r['reward'] for r in rows], dtype=np.float64),
+            'done': np.asarray([r['done'] for r in rows], dtype=bool),
+            'step_peak_coupler_n': np.asarray(
+                [r['step_peak_coupler_n'] for r in rows], dtype=np.float64),
+            'trajectory_index': self._log_context.get('trajectory_index'),
+            'episode': self._log_context.get('episode'),
+        }
+        for key in vector2:
+            if key == 'b_sampled':
+                out[key] = np.asarray([r[key] for r in rows], dtype=np.int64)
+            else:
+                out[key] = np.asarray([r[key] for r in rows], dtype=np.float64)
+        return out
+
+    def save_probe_online_diag(self, cfg, episode, results):
+        """Write per-episode/worker online fast transitions + GAE/value arrays."""
+        if not self.probe_online_diag:
+            return None
+        fast = getattr(self.agent, 'fast', None)
+        diag = getattr(fast, '_last_update_diag', None) if fast is not None else None
+        if not isinstance(diag, dict):
+            raise RuntimeError('probe fast update diag missing; refusing silent gap')
+        lengths = []
+        for i, res in enumerate(results):
+            ctx = res.get('probe_fast_context') if isinstance(res, dict) else None
+            if not isinstance(ctx, dict):
+                raise RuntimeError(f'probe fast context missing for worker {i}')
+            n_ctx = int(ctx['reward'].shape[0])
+            n_buf = len(res.get('fast_buffer') or [])
+            if n_ctx != n_buf:
+                raise RuntimeError(
+                    f'probe context/buffer length mismatch worker {i}: '
+                    f'{n_ctx} != {n_buf}')
+            lengths.append(n_ctx)
+        total = int(diag['value_denorm'].shape[0])
+        if sum(lengths) != total:
+            raise RuntimeError(
+                f'probe update rows {total} != sum worker rows {sum(lengths)}')
+        out_dir = Path(cfg.results_dir) / 'online_diag' / f'ep{int(episode):02d}'
+        out_dir.mkdir(parents=True, exist_ok=True)
+        scalar_keys = (
+            'value_norm_mean_before', 'value_norm_std_before',
+            'value_norm_mean_after', 'value_norm_std_after',
+            'value_norm_count_after', 'reward_rms_mean_after',
+            'reward_rms_var_after', 'reward_rms_count_after',
+            'optimizer_steps', 'approx_kl', 'approx_kl_mean',
+            'fast_switch_rate', 'fast_active_fraction')
+        update_keys = (
+            'value_denorm', 'value_raw', 'gae_raw', 'return_target',
+            'return_target_clipped', 'advantage_normalized',
+            'return_norm_target', 'mask')
+        start = 0
+        manifest = {
+            'schema': 't26_online_diag_fast_episode_v1',
+            'probe_only': True, 'not_for_acceptance': True,
+            'episode': int(episode), 'workers': len(results),
+            'worker_raw_steps': lengths,
+            'update_summary': {k: diag.get(k) for k in scalar_keys},
+        }
+        for w, res in enumerate(results):
+            stop = start + lengths[w]
+            ctx = res['probe_fast_context']
+            payload = {}
+            for k, v in ctx.items():
+                if k in ('trajectory_index', 'episode'):
+                    continue
+                payload[k] = np.asarray(v)
+            for key in update_keys:
+                payload[key] = np.asarray(diag[key][start:stop])
+            payload['b_buffer'] = np.asarray(diag['b'][start:stop], dtype=np.int64)
+            payload['z_buffer'] = np.asarray(diag['z'][start:stop], dtype=np.float32)
+            payload['log_prob_old_buffer'] = np.asarray(
+                diag['log_prob_old'][start:stop], dtype=np.float32)
+            payload['reward_buffer'] = np.asarray(
+                diag['reward'][start:stop], dtype=np.float64)
+            payload['done_buffer'] = np.asarray(
+                diag['done'][start:stop], dtype=bool)
+            if not np.array_equal(payload['b_buffer'], payload['b_sampled']):
+                raise RuntimeError(f'probe buffer/context b mismatch worker {w}')
+            if not np.allclose(payload['z_buffer'], payload['z_sampled'],
+                               atol=1e-6, rtol=1e-6):
+                raise RuntimeError(f'probe buffer/context z mismatch worker {w}')
+            if not np.array_equal(payload['reward_buffer'], payload['reward']):
+                raise RuntimeError(f'probe buffer/context reward mismatch worker {w}')
+            if not np.array_equal(payload['done_buffer'], payload['done']):
+                raise RuntimeError(f'probe buffer/context done mismatch worker {w}')
+            np.savez_compressed(
+                out_dir / f'worker{w}.npz',
+                probe_only=np.array(True), not_for_acceptance=np.array(True),
+                episode=np.array(int(episode), dtype=np.int64),
+                worker=np.array(int(w), dtype=np.int64),
+                trajectory_index=np.array(
+                    ctx.get('trajectory_index') if ctx.get('trajectory_index') is not None
+                    else -1, dtype=np.int64),
+                **payload)
+            start = stop
+        (out_dir / 'manifest.json').write_text(
+            json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
+        return str(out_dir)
 
     def end_episode(self):
         metrics = self.agent.update()
