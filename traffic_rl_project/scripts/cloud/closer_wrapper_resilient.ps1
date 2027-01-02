@@ -44,6 +44,7 @@ $trace = Join-Path $base "outputs\logs\cloud\closer_${tag}_${Role}_wrapper_trace
 $stdout = Join-Path $base "outputs\logs\cloud\closer_${tag}_${Role}_stdout.log"
 $selfLog = Join-Path $base "outputs\logs\cloud\closer_${tag}_${Role}.log"
 $pullDir = Join-Path $base "outputs\results\${tag}_${Role}"
+$pullReceipt = Join-Path $base "outputs\logs\cloud\pull_receipt_${tag}.json"
 $deadlineAbs = (Get-Date).AddMinutes([int]$cfg.deadline_min)
 
 function W([string]$m) {
@@ -69,6 +70,7 @@ while ($true) {
     '--exit-min-count', "$($cfg.exit_min_count)",
     '--poll-s', "$($cfg.poll_s)",
     '--pull-dir', $pullDir,
+    '--pull-receipt', $pullReceipt,
     '--self-log', $selfLog,
     '--region', $cfg.region
   )
@@ -76,6 +78,7 @@ while ($true) {
   # quick-eval results in results/decompose/). Pass one --pull-glob per entry.
   # [2026-11-21 ADR-085 s19.73] quick-eval completion gate: pass only when
   #   non-empty (an empty string means closer does not enable that gate)
+  if ($cfg.pull_timeout_s) { $a += @('--pull-timeout-s', "$($cfg.pull_timeout_s)") }
   if ($cfg.quick_eval_dir) { $a += @('--quick-eval-dir', $cfg.quick_eval_dir) }
   if ($cfg.quick_eval_log) { $a += @('--quick-eval-log', $cfg.quick_eval_log) }
   foreach ($g in $cfg.pull_glob) { $a += @('--pull-glob', $g) }

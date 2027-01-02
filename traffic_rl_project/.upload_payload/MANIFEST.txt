@@ -1,0 +1,8 @@
+git_commit=0b7b49925defd8a2332682253bcd4785e5975cdf
+git_tree=b750eea2358b8c5c40e498247c3dccf71c3f4164
+tracked_dirty_files=102
+staged_at=2026-12-16T00:41:42+08:00
+--- md5 ---
+004466273ebba59794683c5a790db0f4  /mnt/d/Code/MultiAgent/traffic_rl_project/.upload_payload/./MANIFEST.txt
+d8713835089155e406068375d35628d4  /mnt/d/Code/MultiAgent/traffic_rl_project/.upload_payload/./ref/ref_speed_meta.json
+3093f4ba1430a27ab597e4c37d7a8998  /mnt/d/Code/MultiAgent/traffic_rl_project/.upload_payload/./ref/ref_speed_table.npz

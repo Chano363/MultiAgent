@@ -1,0 +1,98 @@
+name: dual_rate_e_pair_s2_20261223_234500_R
+algorithm: mappo
+algo_params:
+  learning_rate: 2.0e-05
+  gamma: 0.999
+  gae_lambda: 0.99
+  critic: per_agent
+  clip_epsilon: 0.15
+  entropy_coef: 0.005
+  value_coef: 0.5
+  epochs: 10
+  batch_size: 128
+  max_grad_norm: 0.5
+  fast_learning_rate: 2.0e-05
+env_type: fleet
+env_cfg:
+  num_trains: 3
+  consist_preset: 10kt_1plus108
+  grade_profile: shuozhou_ningwuxi_beidaniu_49km
+  v_max: 20.833333333333332
+  v_min: 11.111
+  max_steps: 31500
+  route_end_m: 49600
+  max_accel: 1.0
+  use_coupler_constraint: true
+  coupler_force_limit_n: 1000000.0
+  speed_band_shape: ref
+  reward_term_log: true
+  speed_ref_table: outputs/sim_validation/phys_validation/refspeed_baseline_20261125_191448/ref_speed_table.npz
+  speed_over_w: 10.0
+  hierarchical: false
+  decompose: loco_ed_ab
+  ab_min_refill_s: 222.0
+  ab_min_hold_s: 0.0
+  ed_native_force_conversion: true
+  coupler_force_limit_emergency_n: 2250000.0
+  cyclic_notch_50: true
+  ab_staged_apply: true
+  ab_staged_gap_s: 3.0
+  ebi_stop_hold_mps: 0.5
+  cyclic_brake_trigger_kmh: 65.0
+  cyclic_release_kmh: 50.0
+  ed_release_coordination: true
+  ed_release_hold_s: 16.970343976123257
+  ed_release_boost_kn: 835.5980537119971
+  cyclic_ab_upgrade_kmh: 71.08494805964575
+  ed_upgrade_ramp_s: 16.65239691095876
+  ed_upgrade_ramp_scale: 0.8225254007598803
+  ed_grade_feedforward: true
+  coupler_override: release
+  eot: true
+  start_randomization:
+    enabled: true
+    min_m: 4300
+    max_m: 4300
+  record_ed_audit: true
+  speed_under_w: 10.0
+  speed_ref_w: 0.0
+  gap_eff_shape: valid_l1
+  gap_eff_scale_m: 150.0
+  gap_eff_w: 24.0
+  reward_combine: add
+  formation_relative_speed_obs: false
+  ab_request_mode: continuous
+  follower_traction_handoff: true
+  follower_chase_fast_policy: true
+  follower_chase_fast_supply: rule
+obs: env
+action: continuous
+interaction: mappo_fleet
+reward: env_default
+num_trains: 3
+decision_interval: 10
+episodes: 20
+curriculum: '31500:0'
+n_env: 4
+n_env_parallel: true
+parallel_traj_len: 0
+warm_start: true
+bc_episodes: 1
+bc_epochs: 6000
+bc_max_steps: 31500
+long_eval_interval: 0
+long_eval_steps: 31500
+init_speed_kmh: 60.0
+simcase: official
+ckpt_policy: fleet
+log_interval: 1
+dirs:
+  checkpoint_dir: outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500/R
+  results_dir: outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500/R/results
+  figures_dir: outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500/R/figures
+seed: 2
+decision_trace: true
+reward_pilot: true
+reward_pilot_parallel: true
+device: cpu
+omp_num_threads: 1

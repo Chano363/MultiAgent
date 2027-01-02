@@ -35,7 +35,7 @@ MB = "#8FAADC"        # 中蓝（时间线中段）
 LL = "#C9D4E8"        # 淡蓝（时间线起段）
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                   "ppt_talk", "midterm_20261018", "images", "示意底稿")
+                   "docs", "reports", "ppt_talk", "midterm_20261018", "images", "示意底稿")
 
 
 def new_ax(w=10.0, h=5.6):

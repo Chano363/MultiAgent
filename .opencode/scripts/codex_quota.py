@@ -313,8 +313,13 @@ def main() -> int:
         message = redact(str(exc))
         print(message, file=sys.stderr)
         lowered = message.lower()
-        if any(token in lowered for token in ("auth", "login", "401", "unauthorized", "token")):
-            print("提示：Codex 登录可能已过期，运行 `codex login` 后重试。", file=sys.stderr)
+        if any(token in lowered for token in ("token_expired", "auth", "login", "401", "unauthorized", "token")):
+            print(
+                "提示：Codex CLI 的登录已过期或失效。它与 OpenCode 里的 ChatGPT / GPT Plus "
+                "登录是两套独立凭证——OpenCode 里模型能正常用，不代表 Codex CLI 的登录仍然有效。\n"
+                "请运行 `codex login --device-auth`，按提示打开链接并输入一次性代码完成重登，然后重试本插件。",
+                file=sys.stderr,
+            )
         else:
             print("提示：检查 codex 安装、版本和 --codex 路径。", file=sys.stderr)
         return 1

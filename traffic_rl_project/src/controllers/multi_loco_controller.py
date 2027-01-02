@@ -330,6 +330,10 @@ class MultiLocoController:
         self.ab_derive_threshold = 0.5            # n ≥ 阈值 → 请求 AB on
         self.ab_derive_release_margin = 0.05      # n < 阈值 − margin → 释放（滞回防抖）
         self.ab_derive_notch_idx = 2              # 派生档位 = AB_NOTCH_LEVELS[2] = MIN(70 kPa)
+        # 【ADR-111 / 2026-12-07】直接臂 AB 档位数：2 = 旧二值 MIN/RELEASE（零回归），
+        # 3 = RELEASE / MIN(70 kPa) / SERVICE(140 kPa)。由 env_cfg.direct_ab_levels 下发；
+        # 三档路径必须过映射审计后才能进 stage 2 pilot。
+        self.direct_ab_levels = 2
         # 【ADR-076 待验证 2026-11-20：逐列 AB 派生阈值偏置，默认关 = 零回归】
         # 诊断 §19.13.3 的根因：规则基线与我们的策略跑在同一套 env 协调律上
         # （同一 LEAD_TAIL_OFFSET_MPS=+5、同一 _formation_ref_gap / leader 迁就 /
@@ -1518,6 +1522,36 @@ class MultiLocoController:
                 self._ab_notch_step[i] = self._ab_step
         return final
 
+    def _direct_ab_from_action(self, a2: float) -> float:
+        """Map direct-arm a2 in [-1,1] to an AB level.
+
+        2-level: a2 < 0 -> MIN, else RELEASE (legacy zero-regression path).
+        3-level: notch_from_throttle(a2, allow_cyclic=False); EMERGENCY is
+        downgraded to SERVICE; returns 0.0 / -0.20 / -0.40.
+        4-level (ADR-112): allow_cyclic=True adds CYCLIC (-0.05); EMERGENCY
+        is downgraded to SERVICE; returns 0.0 / -0.05 / -0.20 / -0.40.
+        """
+        if self.direct_ab_levels >= 4:
+            notch = notch_from_throttle(float(a2), allow_cyclic=True)
+            if notch == AirBrakeNotch.EMERGENCY:
+                notch = AirBrakeNotch.SERVICE
+            return {
+                AirBrakeNotch.RELEASE: self.AB_NOTCH_LEVELS[0],
+                AirBrakeNotch.CYCLIC: self.AB_NOTCH_LEVELS[1],
+                AirBrakeNotch.MIN: self.AB_NOTCH_LEVELS[2],
+                AirBrakeNotch.SERVICE: self.AB_NOTCH_LEVELS[3],
+            }.get(notch, self.AB_NOTCH_LEVELS[0])
+        if self.direct_ab_levels >= 3:
+            notch = notch_from_throttle(float(a2), allow_cyclic=False)
+            if notch == AirBrakeNotch.EMERGENCY:
+                notch = AirBrakeNotch.SERVICE
+            return {
+                AirBrakeNotch.RELEASE: self.AB_NOTCH_LEVELS[0],
+                AirBrakeNotch.MIN: self.AB_NOTCH_LEVELS[2],
+                AirBrakeNotch.SERVICE: self.AB_NOTCH_LEVELS[3],
+            }.get(notch, self.AB_NOTCH_LEVELS[0])
+        return self.AB_NOTCH_LEVELS[2] if a2 < 0.0 else 0.0
+
     def get_action_direct_ed_ab(
         self, train_env, rl_actions, v_max: float = 80.0 / 3.6,
         v_min: float = 40.0 / 3.6, v_max_adj: float = 0.0, v_min_adj: float = 0.0,
@@ -1525,8 +1559,13 @@ class MultiLocoController:
         """ADR-103 pure-MARL arm: direct ED/AB commands, no rule amplitude.
 
         rl_actions (num_loco, 2) in [-1, 1]^2:
-          [:,0] -> ed = clip(0.5 * (a + 1), 0, 1)
-          [:,1] -> AB = MIN (70 kPa) when a < 0, else RELEASE.
+          [:,0] -> signed drive: positive = electric brake depth in [0,1],
+                   negative = traction in [-1,0]. The single-train env maps
+                   ed_frac < 0 to throttle and keeps the safety layer active.
+          [:,1] -> AB level. 2-level (legacy): MIN (70 kPa) when a < 0,
+                   else RELEASE. 3-level: RELEASE / MIN / SERVICE
+                   (allow_cyclic=False). 4-level (ADR-112): adds CYCLIC
+                   (50 kPa); EMERGENCY is downgraded to SERVICE.
 
         The rule-based cyclic-braking state machine is bypassed, but the
         existing AB bookkeeping and safety chain stay active: 222 s refill
@@ -1540,16 +1579,16 @@ class MultiLocoController:
         vmax_eff = float(v_max) + float(v_max_adj)
 
         for k in range(n):
-            ed = float(np.clip(0.5 * (float(np.clip(rl[k, 0], -1.0, 1.0)) + 1.0),
-                               0.0, 1.0))
-            ab = self.AB_NOTCH_LEVELS[2] if float(rl[k, 1]) < 0.0 else 0.0
+            ed = float(np.clip(float(rl[k, 0]), -1.0, 1.0))
+            ab = self._direct_ab_from_action(float(rl[k, 1]))
 
             # Same safety chain as get_action_notch: RL cannot switch off
             # SERVICE at/above the operating ceiling, and cannot apply a new
             # AB source before the refill interlock has elapsed.
             near_upper_limit = vel >= vmax_eff - self.AB_SUPPRESS_MARGIN_MPS
             if near_upper_limit:
-                ab = self.AB_NOTCH_LEVELS[2]
+                ab = (self.AB_NOTCH_LEVELS[3] if self.direct_ab_levels >= 3
+                      else self.AB_NOTCH_LEVELS[2])
             if (ab < 0 and not self.ab_high_speed_bypass_gate
                     and not self._ab_gate(k, True)):
                 ab = 0.0

@@ -5,8 +5,9 @@ tag = WScript.Arguments(0)
 mode = "run"
 If WScript.Arguments.Count = 2 Then mode = WScript.Arguments(1)
 If mode <> "run" And mode <> "resume" Then WScript.Quit 2
+' Supported tags: handoff_traction_s2_YYYYMMDD_HHMMSS or handoff_wbc_s2_YYYYMMDD_HHMMSS
 Set check = New RegExp
-check.Pattern = "^handoff_traction_s2_[0-9]{8}_[0-9]{6}$"
+check.Pattern = "^(handoff_traction_s2|handoff_wbc_s2)_[0-9]{8}_[0-9]{6}$"
 If Not check.Test(tag) Then WScript.Quit 2
 Set sh = CreateObject("WScript.Shell")
 If mode = "resume" Then

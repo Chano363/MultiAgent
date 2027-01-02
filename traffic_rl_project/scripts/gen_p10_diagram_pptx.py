@@ -196,7 +196,7 @@ def build():
     gap(0.50, 0.82, "列距 L23")
 
     out = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                       "ppt_talk", "midterm_20261018", "P10_右栏素材_原生形状.pptx")
+                       "docs", "reports", "ppt_talk", "midterm_20261018", "P10_右栏素材_原生形状.pptx")
     prs.save(out)
     print("saved:", out)
 

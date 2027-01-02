@@ -17,6 +17,10 @@ param(
   [Parameter(Mandatory=$true)][string]$TaskPrefix,
   [string]$Instance = 'i-f8zcp6vvis4rnztw0p9y',
   [string]$Region = 'cn-heyuan',
+  [string]$ExitPattern = 'train_rc=',
+  [int]$ExitMinCount = 1,
+  [string[]]$ExtraPullGlob = @(),
+  [int]$PullTimeoutS = 0,
   [switch]$DryRun
 )
 
@@ -50,8 +54,8 @@ $cfg = [ordered]@{
   quick_eval_log = "$remoteRoot/logs/cloud/quick_eval_$tag.log"
   log            = "$remoteRoot/logs/cloud/lifecycle_${tag}.txt"
   start_marker   = $StartMarker
-  exit_pattern   = 'train_rc='
-  exit_min_count = 1
+  exit_pattern   = $ExitPattern
+  exit_min_count = $ExitMinCount
   poll_s         = 120
   abort_glob     = @(
     "$remoteRoot/results/formation_10kt_1plus108/$tag/BREAK_LINE.txt",
@@ -60,7 +64,8 @@ $cfg = [ordered]@{
   # NOTE (2026-11-19): quick-eval results live in results/decompose/ (file name
   # contains run_tag), while training products live in results/formation_.../<run_tag>/.
   # A single glob missed the quick-eval JSON (pilot: not pulled back) => two globs.
-  pull_glob     = @("$remoteRoot/results/formation_10kt_1plus108/$tag/*", "$remoteRoot/results/decompose/*${tag}*")
+  pull_glob     = @("$remoteRoot/results/formation_10kt_1plus108/$tag/*", "$remoteRoot/results/decompose/*${tag}*") + $ExtraPullGlob
+  pull_timeout_s = $PullTimeoutS
 }
 $cfgJson = $cfg | ConvertTo-Json -Depth 5
 # UTF-8 WITHOUT BOM: schtasks readers use PowerShell, but python json.load must also work.

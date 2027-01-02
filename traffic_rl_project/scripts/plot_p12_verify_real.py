@@ -31,10 +31,10 @@ LORANGE = "#FDF2E2"
 LGRAY = "#F4F6FA"
 
 ROOT = r"D:\Code\MultiAgent\traffic_rl_project"
-PPT_IMAGES = os.path.join(ROOT, "ppt_talk", "midterm_20261018", "images")
+PPT_IMAGES = os.path.join(ROOT, "docs", "reports", "ppt_talk", "midterm_20261018", "images")
 BASE = os.path.join(ROOT, "outputs", "sim_validation", "phys_validation")
 RUN = os.path.join(BASE, "single_production_newmark_70kmh_full_20261104")
-OUT = os.path.join(ROOT, "ppt_talk", "midterm_20261018", "images", "示意底稿")
+OUT = os.path.join(ROOT, "docs", "reports", "ppt_talk", "midterm_20261018", "images", "示意底稿")
 
 FIG_W, FIG_H = 12.8, 5.3  # 比例约 2.4:1，铺满 16:9 版心
 

@@ -58,6 +58,7 @@ FORBIDDEN_NAME_PREFIXES = (
     "HANDOFF_",
     "DIAGNOSTICS",
     "PROGRESS_",
+    "DECISIONS_",
 )
 
 # Hard failures in text payloads: these indicate narrative/decision leakage.
@@ -101,6 +102,7 @@ EXCLUDED_PATTERNS = [
     "**/PROJECT_PIPELINE.md",
     "**/CLAIM_EVIDENCE.md",
     "**/DECISIONS.md",
+    "**/DECISIONS_*.md",
     "**/ADR-*",
     "**/HANDOFF_*",
     "**/DIAGNOSTICS*",

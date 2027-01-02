@@ -1,0 +1,110 @@
+{
+  "task": "2. 自建标准 MPC 执行接口：主链可用状态、已知线路信息、禁止未来量、逐列指令语义、时序/安全权限、最小接入与验收字段",
+  "scope": "只读当前主链源码、ADR-122/133 与知识库；不实现MPC、不引用旧Tube MPC/NMPC实现或数字作为来源；旧实现只在文档中作历史边界，不作为接口设计依据。",
+  "authoritative_definition": {
+    "adr_122": "自建标准MPC是从零实现的标准滚动时域MPC，不移植/复制Song2026 Tube MPC代码/参数/状态构造/求解器，不以旧Tube MPC数字当对照；官方工况3列万吨1+0/49.6km/起点4300m/60km/h/控制步1.0s(10×0.1s)/route_end_m=49600/同一参考速度表；每个控制时刻用可验证预测模型滚动求解有限时域最优控制；目标含速度参考跟踪、列间间距误差、相对速度、控制量/平滑代价；显式速度带/间距/执行器能力约束；输出经主仓可执行的牵引/电制动及必要空气制动指令；预测只使用当刻及已知线路信息，不得偷看未来轨迹；模型/视界/权重/约束/求解器/失败回退须冻结并落metadata；控制接口与安全层语义冲突先修接口并做小冒烟/单测；确定性求解、单次整程、报solve_ms_mean/成功率。",
+    "refs": ["DECISIONS.md:2938-2942", "MPC_BASELINE_KNOWLEDGE_BASE.md:3-8", "RESEARCH_POSITIONING.md:355-365", "PROJECT_PIPELINE.md:145-154"]
+  },
+  "current_main_chain_facts": {
+    "slow_action_hold": "TrainRunner在cfg.decision_interval>1时对每个slow决策步取一次inter.act，循环调用env.step(env_act)共decision_interval=10次，累加reward后存一条慢transition；evaluate_decompose也以act_interval=decision_interval保持动作。但env内部每raw step仍调用规则控制器和fast callback；规则循环制动/AB状态机并非按1s冻结。",
+    "refs_slow_hold": ["train_runner.py:366-380", "evaluate_decompose.py:522-525"],
+    "env_step_chain": "TrainFleetEnv.step -> _step_decomposed_fleet（逐列ti=0,1,2）：当前控制器对每列调用 coordination_adj/快追距回调，生成 v_bound_min/max，调用 MultiLocoController.get_action_decomposed（或notch/direct分支）→ follower_traction_handoff映射 → final_edab；随后调用 TrainFormationEnv.step(final_edab) -> _step_decomposed：把每机车[ed_frac, ab_frac]转为throttle/ed_throttle/AB源，调用SafetyLayer.protect、ab_new_source_veto，然后TrainDynamics.step_vehicles_ed_ab。",
+    "refs_step_chain": ["train_fleet_env.py:2145-2606", "train_fleet_env.py:1761-1766", "train_env.py:640-789", "train_env.py:787-825"],
+    "controller_cycles_every_raw_step": "MultiLocoController._ab_step在get_action_decomposed每次调用（每个raw dt步，env.step一次）自增；注释明确不要乘decision_interval；AB充风/保持计时按raw dt步。",
+    "refs_controller_clock": ["multi_loco_controller.py:277-281,1082-1111,1344-1371"],
+    "fast_lower_bound": "双频快追距在每个raw step在_step_decomposed_fleet内计算v_bound_min=decoded_v_bound_min，并交给规则控制器作v_min_adj；规则控制器用它改变循环制动释放阈值(eff_v_min=v_min+v_min_adj)、ED前馈/牵引映射等；快追距不是直接执行器力指令。1秒MPC指令与0.1秒v_bound_min更新不同频。",
+    "refs_fast_lower_bound": ["train_fleet_env.py:2272-2341", "multi_loco_controller.py:1105-1110,1142-1165", "low_level_controller.py:143-164", "dual_rate.py:26-97"],
+    "action_space_and_decode": "慢策略/普通decompose每机车动作原始维度2：[ed_mod, ab_mod]∈[-1,1]^2；ContinuousPolicyNetwork输出2维高斯；规则基线ED=0..1，ed_mod以0.5系数叠加并在MultiLocoController默认ed_lower_clip=0.0截断；follower_traction_handoff分支可在跟随列非循环制动且final_ed≤1e-9时把负rl_eff ed映射为负ED（牵引）0.5*clip(ed_mod,-1,0)。TrainFormationEnv._step_decomposed解释最终final_edab：第0列<0为牵引throttle=-ed（clip0..1），>=0为ED深度ed_throttle∈[0,1]；第1列<0为AB源请求经notch_from_throttle(allow_cyclic=cyclic_notch_50)离散化，>=0不作新AB源（默认RELEASE）。",
+    "refs_action_decode": ["mappo_agent.py:144-191,519-534", "multi_loco_controller.py:1082-1191,2498-2536", "train_env.py:640-789", "braking.py:314-335", "train_fleet_env.py:1222-1230,2488-2502"]
+  },
+  "usable_current_state_and_line_info": {
+    "state_at_decision_time": [
+      "每列TrainDynamics当前 pos（全部109车，m，绝对里程）、vel（m/s）、grade（‰当前每车）、masses_kg/consist 参数、coupler_interface_forces()/per_vehicle signed（N，±方向）、air_brake_state()/当前档位、_brake_pressure（0–1缸压）、_air_brake_releasing/波传播状态、_brake_segment；以及当前加速度/时间步计数。",
+      "每列头位置env._train_heads[ti]；每列控制器当前AB状态_ab_on、上次apply/release raw step（用于222s充风/保持状态）；当前循环制动状态_cyclic_braking（若MPC不依赖规则机，可只作安全/诊断信息）。",
+      "当前列间实际净空 = trains[ti-1].dynamics.pos[-1] - _train_heads[ti]（m）；动态目标 _formation_ref_gap(ti)=1.1*d_safe（m），d_safe由ETCS制动距离当前状态/前列目标算出；相对速度、当前列参考速度表值。",
+      "当前ETCS曲线env.etcs_curve、etc_targets（ti>0为前列尾当前目标，按当前状态设置）；当前时间raw step index、dt=0.1s、controller decision interval=10。"
+    ],
+    "known_line_info": [
+      "线路坡度剖面 GradeProfile：segments列表（位置起点+坡度‰）、当前每车grade、按已知位置可查询的未来线路坡度；这是图纸/已知线路信息，可在预测视界使用。",
+      "分段限速 SpeedLimitProfile/line_limit_lookup_kmh（按已知位置查询）；参考速度表 ref_speed_table.npz（按领航列头位置绝对里程查值的配置化参考表）：当前配置加载，是已知参考输入；它是历史规则基线派生但作为冻结输入使用，运行时不得再读历史轨迹。",
+      "线路终点route_end_m=49600m、v_min/v_max/初始起点4300m等冻结配置；列车物理参数/编组预设/制动模型参数作为预测模型参数。"
+    ],
+    "forbidden_future_quantities": [
+      "env.step之后才产生的post-step state/info、下一raw step的pos/vel/coupler、未来实际leader状态；同一raw step中前列已步进后的post-t状态若用于同时刻全编队求解会构成时序不公平（除非明确采用逐列顺序控制时点并单列语义）。",
+      "未来实际轨迹：trajectory.npz/ed_audit/result.json中未来gap_air/safe_gap_m/actions/force、历史/他臂rollout轨迹、未来fast_chase_events或专家后续标签、其他策略的观测/动作。",
+      "未来参考速度/坡度如果来自未来实际运行轨迹而非已知线路表/冻结参考表；参考表允许作为已知配置输入，但不能读取未来执行状态或未来结果。",
+      "评估答案字段（final peak/gap/viol等）或未来求解结果；求解器不得依赖未来真实状态做后见修正。"
+    ],
+    "refs_state_line": ["train_env.py:430-457,787-825", "train.py:222-306,420-434,941-999", "grade_profile.py:38-118,291-306", "train_fleet_env.py:1269-1341,1657-1695,2047-2052,2344-2349", "evaluate_decompose.py:345-421,435-525"]
+  },
+  "per_column_command_table": [
+    {
+      "column": "leader ti=0 (领航列)",
+      "control_state_and_reference": "自身109车pos/vel/grade/coupler；领航机车速度参考来自冻结参考表按自身头位置；无前行列间gap目标（领航迁就/尾列约束若MPC目标包含编队协同须显式进目标函数，不可调用规则基线暗含迁移）；有ETCS线速/限速与route_end。",
+      "mpc_output_at_t_k": "该列机车(可多机车？本编组1+0每列1机车) [u_ed∈[-1,1]有符号ED/牵引, u_ab∈离散档请求]；u_ed<0牵引 throttle=-u_ed∈(0,1]，u_ed≥0 ED深度∈[0,1]；u_ab候选RELEASE/CYCLIC/MIN/SERVICE（EMERGENCY仅安全层/ATP强制，不作为MPC常态控制动作）。",
+      "timing_hold_clamp": "t_k=k*1.0s，raw step index 10k，求解用该时刻全列当前状态；命令在raw step 10k..10k+9共10×0.1s零阶保持；action clipping [-1,1]及环境ED/AB映射；物理执行受tractive/ED功率/粘着/AB压力波饱和限制。",
+      "authority": "MPC决定请求；TrainFormationEnv._step_decomposed的SafetyLayer.protect可削减/置零/强制制动；ETCS/超速可覆盖为SERVICE/EMERGENCY；ab_new_source_veto可丢弃新AB源；无MPC撤销安全层权限。"
+    },
+    {
+      "column": "middle ti=1 (中列)",
+      "control_state_and_reference": "自身状态 + 领航列尾当前pos/头速度（当前控制时刻，非未来）；gap=lead_tail-self_head；目标d_eff=env._formation_ref_gap(1)或冻结目标（须统一）；相对速度=lead_head_speed-self_head_speed；ETCS gap目标由前列尾当前状态；参考表按领航头位置。",
+      "mpc_output_at_t_k": "同leader单位/方向：[u_ed,u_ab]；通过预测模型对领航/自身未来响应和间距/速度代价优化；不得读领航未来真实轨迹。",
+      "timing_hold_clamp": "同上1.0s ZOH；若同时求解三列，应在t_k开始前快照全列pre-step状态并统一持有；逐列求解若使用前列post-step需单列声明并视为不同接口语义。",
+      "authority": "MPC请求→env安全层/SafetyLayer/AB veto/ETCS保护可覆盖；中间列不能绕过AB充风/保持222s安全门（若保留主环境安全链）；是否保留控制器层AB gate需冻结。"
+    },
+    {
+      "column": "tail ti=2 (尾列)",
+      "control_state_and_reference": "自身状态 + 中列尾当前pos/头速度；gap=mid_tail-self_head；d_eff=_formation_ref_gap(2)（或统一目标）；相对速度=mid_head_speed-self_head_speed；同ETCS/限速/参考表；无未来实际前列轨迹。",
+      "mpc_output_at_t_k": "同leader单位/方向：[u_ed,u_ab]；目标含自身速度跟踪、与中列间距/相对速度、控制/平滑代价。",
+      "timing_hold_clamp": "同1.0s ZOH和[-1,1]/物理饱和；命令保持跨10个raw step；下一控制时刻重新求解。",
+      "authority": "同middle：SafetyLayer与ETCS/AB否决最终权限；若MPC仅作用于请求层，实际ED/牵引/AB力以TrainFormationEnv信息与force_breakdown为准。"
+    }
+  ],
+  "physical_force_authority_chain": {
+    "request_to_physics": "MPC输出/RL/rule请求(无量纲，经主链映射) → TrainFormationEnv._step_decomposed：ED/traction映射为throttle[0,1]和ed_throttle[0,1]；AB档位/源经notch_from_throttle离散化(RELEASE/CYCLIC50/MIN70/SERVICE140/EMERGENCY；allow_cyclic=True)；SafetyLayer.protect按规则A车钩力→B间距→C反应式超速→D ETCS顺序投影（后续规则覆盖前面）；ab_new_source_veto可禁止新增AB源；ETCS EBI/SBI可提升AB为EMERGENCY/SERVICE并清空动作源；随后TrainDynamics.step_vehicles_ed_ab施加牵引力函数（功率/传动/粘着限制）、ED力函数（功率/粘着/0.85倍限制）、AB力（离散档位+波速传播+缸压上升/缓解波/循环衰减），记录actual_loco_ed=post-safety ED fraction和_force_breakdown（tractive_n/ed_n/air_n N）。",
+    "who_decides_vetoes": [
+      "MPC：只决定控制器级请求（signed ED/牵引、AB档请求）；不直接写动力学力。",
+      "MultiLocoController（若复用规则/调制/直接路径）：规则循环制动/AB 222s充风保持门控/并发AB源限制/车钩力源门控/超速低速门控可先修改或拒绝请求；若MPC独立路径绕过它，需明确这些门控是否不适用——这将是安全/接口差异。",
+      "TrainFormationEnv SafetyLayer：最终保护；coupler_override=release在≥1000kN时对牵引/ED制动分支置0（制动分支release）；gap protection禁止加速；overspeed强制FULL_SERVICE=-0.75；ETCS SBI强制SERVICE/EMERGENCY；ETCS EBI强制EMERGENCY；ebi_stop_hold无条件保持EMERGENCY。",
+      "TrainDynamics：物理饱和（牵引/ED/AB力、粘着/功率、制动波传播/缸压升压）最终决定实际物理出力；记录actual_loco_ed及分项力。"
+    ],
+    "refs_authority": ["train_env.py:562-601,640-789,815-825", "safety_layer.py:216-375", "braking.py:33-50,126-223,314-335", "train.py:716-875,941-999", "multi_loco_controller.py:1130-1191,1344-1371,1555-1611"]
+  },
+  "timing_and_double_protection_risks": {
+    "1s_command_vs_0.1s_fast_lower_bound": [
+      "当前F/R双频在env._step_decomposed_fleet每个raw step计算v_bound_min并交给规则控制器；规则控制器每次raw step重算循环制动/ED/AB。若标准MPC仅1s求解却复用get_action_decomposed或打开fast chase，它的请求会被0.1s规则基线/快追距下界反复修改/覆盖，产生“规则替代决策”，不能把结果归因MPC控制器。",
+      "若标准MPC独立绕过规则基线/快追距直接输出1s ZOH命令，则与F/R相比删除了0.1s快追距/规则组件；ADR-122（12-17）未包含ADR-132（12-19）双频快通道，存在定义冲突，不能单方面称同接口。",
+      "若MPC每0.1s调用一次求解器（把hook放在_step_decomposed_fleet每raw步），则违反ADR-122的1.0s控制步定义并改变求解预算/时序；若只在第10步求解但无缓存沿用，则中间9步会重新走规则/RL路径。"
+    ],
+    "double_protection": [
+      "即使MPC走direct_ed_ab路径，MultiLocoController.get_action_direct_ed_ab仍执行_ab_gate(222s充风/保持)、近上限AB强制SERVICE、低速强制缓解；随后TrainFormationEnv._step_decomposed又执行SafetyLayer.protect和ab_new_source_veto。规则/RL直接臂本来也在这两层下运行，但Comparability必须明确MPC是否也在这两层下、还是绕过控制器层只过env SafetyLayer；否则“保护是否同源/重复”无定义。",
+      "如果MPC直接构造final_edab绕过MultiLocoController并送train_env.step，则只保留env SafetyLayer与动力学；这看似少一层，实际可能丢掉控制器内部222s充风/保持与AB并发门；对安全结果有实质影响，须冻结并由owner/方法审查。",
+      "SafetyLayer规则A/B/C/D按顺序施加，后施加者覆盖；记录MPC请求、controller_final、env_final、actual_*、safety_events、actions_modified、ab_safety_vetoed才能分辨哪一层改了命令；不得只报最终实际力归因MPC。"
+    ],
+    "refs_timing": ["train_fleet_env.py:2145-2341,2488-2606", "multi_loco_controller.py:277-281,1130-1191,1555-1611", "safety_layer.py:264-375", "train_env.py:705-789", "ADR-122:2938-2942", "ADR-132:3030-3034"]
+  },
+  "minimal_integration_proposal": {
+    "location": "最小代码接入点建议在 TrainFleetEnv._step_decomposed_fleet（即env.step内、逐列ti循环之前/入口）新增显式MPC provider缓存：仅当动作模式为MPC时，在raw_step_index % decision_interval == 0（1s边界）用全列pre-step快照+已知线路对象求解并缓存每列每机车final_edab；其余9个raw step直接复用缓存，逐列仍调用tr.step(final_edab)以保留TrainFormationEnv._step_decomposed的安全层/动力学/遥测。不得把MPC挂在get_action_decomposed的ed_mod叠加或用v_min_adj代替。",
+    "interface_shape": "每列返回与主链现有final_edab兼容的(num_loco,2)数组：[:,0]有符号ED/牵引（正=ED制动0..1，负=牵引throttle fraction -1..0），[:,1]映射为AB源请求（建议内部使用离散AirBrakeNotch枚举再编码为现有ab_frac，不让MPC输出kPa连续深度；若沿用ab_frac必须固定-0.05/-0.2/-0.4等阈值的编码）。或新增独立provider接口，但必须冻结编码/限幅/日志。",
+    "state_snapshot_contract": "在t_k求解前记录raw step、sim time、全列pos/vel/grade/coupler/air state、当前ETCS目标、已知线路剖面哈希/参考表哈希；不得调用未来step；所有预测量来自模型/当前状态/已知线路。",
+    "safety_layering_decision": "必须由owner/ADR先决定MPC是否走主环境SafetyLayer且是否保留MultiLocoController层AB门控；推荐最小公平方案是走主环境SafetyLayer（和现有TrainFormationEnv._step_decomposed安全链），并显式列出绕过的规则基线/快追距；若保留控制器AB门控，应作为共享安全组件而非规则基线决策，并记录每层否决。不可静默绕过安全层。",
+    "fallback_and_observable_logs": "每1s控制步逐列记录：mpc_status/solve_success、solve_attempts、solve_ms、requested_ed/ab、clipped_ed/ab、final_edab、controller_final/env_final、actual_loco_ed/actual_tractive_n/actual_ed_n/actual_air_n、safety_events、actions_modified、ab_safety_vetoed、fallback_flag/fallback_reason/fallback_source、state_snapshot_time/hash、next_solve_time；若求解失败/不可行/NaN/超时，按预注册的fallback（停止/上一hold/零动作/规则）记录次数并停止或标记，不得静默换成规则控制器充当MPC。",
+    "what_requires_new_code_or_approval": ["新增独立MPC controller/求解器与预测配置（模型/视界/权重/约束/求解器/回退）并冻结metadata", "新增显式env动作模式/provider入口与测试，不能改F/R默认路径", "新增MPC评估挂载和共同字段，不能复用旧Tube MPC评估入口或旧数字", "owner审批实现/小冒烟/窗口与预算"]
+  },
+  "pairing_and_acceptance_examples": [
+    {"name": "确定性同状态对拍", "setup": "同一冻结state snapshot/route/ref table重复求解两次；或同参数重启后同一t_k重放", "expected": "确定性求解器输出逐位/容差内一致；solve_ms可不同但命令相同；否则记录非确定性/失败暂停"},
+    {"name": "0.1s hold vs 1s command", "setup": "在固定状态上t_k求解一次，连续10个raw step检查env日志", "expected": "请求和缓存命令10步不变，不调用规则控制器/快追距；原始轨迹无MPC请求被规则替代；若状态安全层修改则仅safety_events/actions_modified变化，MPC请求保持"},
+    {"name": "安全层最终权限", "setup": "构造MPC请求强牵引/满ED或AB，在接近/超过车钩力1000kN、间距≤min_gap、超速/ETCS EBI边界运行", "expected": "SafetyLayer按A/B/C/D顺序覆盖并记录；实际力/actual_loco_ed/marker与请求不同；证明MPC无权关闭保护；若出现与F/R同状态安全权限不一致则停"},
+    {"name": "无未来信息反例", "setup": "在t_k求解后将未来实际step(n+1..n+9)的trajectory/未来leader状态/未来gap_air替换，核对t_k命令", "expected": "t_k命令不变（若只改变已知线路剖面则允许变化并另记）；若读取未来实际状态则命令变化=接口泄漏"},
+    {"name": "规则/快追距替换反例", "setup": "同样状态分别在fast chase开启/规则循环制动状态机活跃/关闭时运行MPC入口", "expected": "MPC独立路径命令不因0.1s规则状态/快追距下界被改写；若被改写说明规则替代已发生，停止比较"},
+    {"name": "恢复/中断对拍", "setup": "保存/恢复MPC内部状态、上次控制时刻、缓存命令与列车状态；在1s边界前后截断", "expected": "恢复后下一1s边界/中间hold与不中断运行一致；无重复求解/重复AB源/时钟跳变；不一致标记"},
+    {"name": "求解失败记录", "setup": "注入非有限状态/不可行/求解超时/异常", "expected": "记录solve失败、fallback路径和步数；按预注册停/标记；不得静默用规则输出冒充MPC成功"}
+  ],
+  "common_evaluation_fields": [
+    "协议标识：case=official, route_end_m=49600, start_m=4300, init_speed_kmh=60, eval_seed, decision_interval/control_step=1.0s, physics_dt=0.1s, max_steps, same reference_speed_table hash, same physics/safety config; report raw_step and control_step separately.",
+    "安全与完程：peak_coupler_kN（断面力绝对值峰值；≤1500安全线；≤1000仅内部目标）、band_rate（领航车速度∈[40,75]km/h时间比；≥0.90）、rear_end_steps（物理穿透；=0）、gap_min_m、endpoint_m/route_end_m、completed/route_complete、smoke；明确RL 0.1s步与MPC 1.0s控制步的计数单位及换算到秒。",
+    "编队指标：gap_err_mean_abs_m（官方现行定义，注意是每步先对列对平均再取绝对再时间平均，可能抵消；同时报pair_mae_m[2]与pair_missing_steps[2]、common_coverage_gap_error/valid-step counts）、relative_speed metrics/H2、completion steps/time、reward（若适用）、train_peak_coupler_kN/train_coupler_viol per train。",
+    "MPC特有：solve_ms_mean、solve_success_rate、solve_attempts_mean、fallback_count/fallback_steps、infeasible_count、timeout_count、request vs clipped vs controller_final vs env_final vs actual_loco_ed/tractive_n/ed_n/air_n逐列审计、safety_events/actions_modified/ab_safety_vetoed、state/route hashes、command timestamp/hold length。",
+    "可比性报告：同机同提交同物理/安全/参考表/起点/初速/协议；single deterministic MPC run vs MAPPO seeds区分；MPC是否经过SafetyLayer及ATP口径明确；不得用旧Tube MPC/NMPC结果或旧的1s/0.1s步数直接并表。"
+  ]
+}

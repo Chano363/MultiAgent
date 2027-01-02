@@ -213,6 +213,32 @@ def test_doc_hygiene_guard_allows_round_semantics(tmp_path):
         mod.ERROR_GLOBS = original
 
 
+def test_decisions_guard_catches_oversized_page_missing_link_and_duplicate(tmp_path):
+    """决策分卷超 200KB、缺索引链接、跨卷重复 ADR 都必须 FAIL。"""
+    mod = load_guard("check_decisions_pages")
+    d = tmp_path / "docs/logs/decisions"
+    d.mkdir(parents=True)
+    (d / "DECISIONS.md").write_text(
+        "# index\n[DECISIONS_2026-12.md](DECISIONS_2026-12.md)\n", encoding="utf-8"
+    )
+    page = d / "DECISIONS_2026-12.md"
+    page.write_text("## ADR-001 a\n" + "x" * 200_001, encoding="utf-8")
+    errs = mod.check(tmp_path)
+    assert any("体量" in e and "DECISIONS_2026-12.md" in e for e in errs)
+    extra = d / "DECISIONS_2026-11.md"
+    extra.write_text("## ADR-002 b\n", encoding="utf-8")
+    errs = mod.check(tmp_path)
+    assert any("缺分卷链接" in e and "DECISIONS_2026-11.md" in e for e in errs)
+    extra.write_text("## ADR-001 b\n", encoding="utf-8")
+    (d / "DECISIONS.md").write_text(
+        "# index\n[DECISIONS_2026-12.md](DECISIONS_2026-12.md)\n"
+        "[DECISIONS_2026-11.md](DECISIONS_2026-11.md)\n",
+        encoding="utf-8",
+    )
+    errs = mod.check(tmp_path)
+    assert any("ADR-001 跨分卷重复" in e for e in errs)
+
+
 # ---------- ③ 历史回归：真实状态必须合规 ----------
 
 def test_real_pipeline_section_is_clean():
@@ -227,3 +253,10 @@ def test_real_formal_docs_have_no_session_deixis():
     mod = load_guard("check_doc_hygiene")
     errors, _ = mod.check()
     assert errors == [], f"正式文档会话性字样回退: {errors}"
+
+
+def test_real_decisions_pages_are_compliant():
+    """真实决策分卷须 ≤200KB、索引链接齐、不跨卷重复。"""
+    mod = load_guard("check_decisions_pages")
+    errors = mod.check()
+    assert errors == [], f"决策分卷不合规: {errors}"

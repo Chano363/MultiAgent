@@ -37,7 +37,7 @@ import numpy as np
 from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Patch
 from matplotlib.lines import Line2D
 
-OUT = ROOT / "ppt_talk" / "midterm_20261018" / "images"
+OUT = ROOT / "docs" / "reports" / "ppt_talk" / "midterm_20261018" / "images"
 DPI = 300
 
 # 中文字体（框图用）；数据图英文用默认 DejaVu

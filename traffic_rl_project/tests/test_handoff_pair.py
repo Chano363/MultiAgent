@@ -115,3 +115,19 @@ def test_handoff_ps1_vbs_guards():
                    'if (Get-ScheduledTask -TaskName $autoresume -ErrorAction SilentlyContinue) {'):
         assert needle in ps1
     assert 'handoff_pair.py run' in vbs and 'handoff_traction_s2_' in vbs
+
+
+def test_handoff_wbc_design_sets_only_h1_weighting(tmp_path):
+    root = tmp_path / 'handoff_wbc_s2_20261218_120000'
+    h0 = design(root, 'H0', parallel=True)
+    h1 = design(root, 'H1', parallel=True)
+    assert h0.get('bc_weight_mode', 'none') == 'none'
+    assert h1['bc_weight_mode'] == 'traction_balance'
+    for arm in HANDOFF_ARMS:
+        validate_config(parse_experiment_yaml(_write_cfg(root, arm)))
+    path = root / 'H1' / 'experiment.yaml'
+    raw = yaml.safe_load(path.read_text())
+    raw['bc_weight_mode'] = 'none'
+    path.write_text(yaml.safe_dump(raw, sort_keys=False))
+    with pytest.raises(ValueError, match='frozen design'):
+        validate_config(parse_experiment_yaml(path))

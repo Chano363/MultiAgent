@@ -171,6 +171,9 @@ def apply_overrides(cfg: ExperimentConfig, overrides: List[str]) -> ExperimentCo
             raise ValueError(f"[config] override 需 key=value 形式：{ov}")
         key, val = ov.split("=", 1)
         _apply_override(cfg, key.strip(), val.strip())
+    allocation = cfg.algo_params.get('value_target_allocation', 'legacy')
+    if allocation not in ('legacy', 'conserve_total'):
+        raise ValueError('value_target_allocation must be legacy or conserve_total')
     return cfg
 
 

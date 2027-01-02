@@ -13,7 +13,7 @@ LBLUE = "#EAF1FB"; LORANGE = "#FDF2E2"; LGRAY = "#F7F9FC"; LGREEN = "#E9F4E9"
 OB = "#B8862A"  # 橙块描边
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                   "ppt_talk", "midterm_20261018", "images", "示意底稿")
+                   "docs", "reports", "ppt_talk", "midterm_20261018", "images", "示意底稿")
 
 
 def panel(ax, x, y, w, h, fc, ec, lw=1.4):

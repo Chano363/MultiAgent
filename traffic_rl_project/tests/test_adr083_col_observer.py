@@ -232,7 +232,11 @@ def test_diagnostic_1945_documents_the_observer_channel():
 def test_pipeline_and_decisions_record_the_channel():
     pipe = (ROOT / "docs" / "PROJECT_PIPELINE.md").read_text(encoding="utf-8")
     assert "§19.45" in pipe
-    dec = (ROOT / "docs" / "logs" / "decisions" / "DECISIONS.md").read_text(encoding="utf-8")
+    decisions_dir = ROOT / "docs" / "logs" / "decisions"
+    dec = "\n".join(
+        p.read_text(encoding="utf-8")
+        for p in sorted(decisions_dir.glob("DECISIONS*.md"))
+    )
     assert "§19.45" in dec
     assert "train_col_coupler_" in dec
 

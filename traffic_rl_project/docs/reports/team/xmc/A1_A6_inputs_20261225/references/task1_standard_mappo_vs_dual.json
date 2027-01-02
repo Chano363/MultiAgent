@@ -1,0 +1,123 @@
+{
+  "task": "1. Standard MAPPO 单因素对照：双频 F/R 接口、观测/价值/动作/请求解码/BC/恢复/评估差异与最小方案",
+  "scope": "只读源码、配置与 ADR/知识库；未改代码、配置或判据；未运行训练/评估。以 b0a04b6 的 Git 原件加 freeze_scope 四候选文件为研究代码版本；只在证据中记录差异和建议。",
+  "reference_definitions": {
+    "ADR_122_standard_mappo": {
+      "text": "共享 actor + centralized scalar critic（global state, critic='centralized_scalar'，不使用 per-agent value head）；与本文方法共用同一12维观测、同一动作接口（连续ED残差 + 离散AB请求/现有主链配置）、同一奖励、同一安全层、同一BC初始化、同一训练预算与固定-60确定性评估/停训协议；只保留 critic 结构的单因素差异。",
+      "refs": ["DECISIONS.md:2938-2942", "RESEARCH_POSITIONING.md:64-65,351,359"]
+    },
+    "actual_F_R_interface": {
+      "critic": "F/R 两个配置和 reward_pilot.design 均设 critic: per_agent（不是 centralized_scalar）。",
+      "ab_request_mode": "F/R 配置和 reward_pilot.validate_config / dual_rate_e4 均强制 env_cfg.ab_request_mode='continuous'；当前主配置 BASE 也是连续残差路径；离散 AB 先验被拒绝。",
+      "fast_channel": "F/R 都开启 follower_chase_fast_policy=true 和 follower_traction_handoff=true；F=learned fast supply（带 FastChaseAgent），R=rule fast supply（无训练快参数）。这是 ADR-122（12-17）之后 ADR-132（12-19）新增的双频接口。",
+      "refs": ["e1_proposed_config_F.yaml:7,63-66", "e1_proposed_config_R.yaml:7,63-66", "reward_pilot.py:96-115,197-214", "dual_rate_e4.py:653-659", "formation_ed_ab_3train_1plus108_w7edab20.yaml:17"]
+    }
+  },
+  "difference_table": [
+    {
+      "dimension": "慢策略观测与共享范围",
+      "current_F_R": "每台机车/列一个12维观测（速度误差、超上限/低下限裕量、规则基线ED、基线AB标志、局部车钩力、AB激活比例、AB释放比例、制动段序号、位置归一化、列间间距误差、AB充风就绪度）；formation_relative_speed_obs=false；3个agent共享同一慢策略参数；集中式value输入为3×12=36维全局串接。",
+      "standard_implied": "同12维观测和3-agent共享actor不变；centralized_scalar critic仍接收同一36维global state但输出标量而非3头。",
+      "verdict": "与ADR-122文本一致；但若Standard MAPPO不保留双频fast通道，需确认“同一观测接口”是否仅指慢12维而删去F/R的8维快观测。",
+      "refs": ["train_fleet_env.py:1125-1148,1932-1976", "mappo_agent.py:398-412,454-461", "e1_proposed_config_F.yaml:62", "reward_pilot.py:112,198-199"]
+    },
+    {
+      "dimension": "快追距观测/共享范围",
+      "current_F_R": "仅跟随列 middle/tail 有8维快观测（lead_tail-self_head、self_head位置、lead速度、self速度、有效目标距、target_valid、cyclic_before、role_is_tail），共享一个FastChasePolicyNetwork；中列/尾列顺序时点为前列已步进post_t、本列步进前pre_t；领航列无快动作。",
+      "standard_implied": "ADR-122未提快策略；Standard MAPPO若不保留8维快策略，则与F/R相差快观测/0.1s动作/双频供给并不仅是critic；若保留快策略，应称双频+标量慢critic，不是ADR-122字面“Standard MAPPO”。",
+      "verdict": "定义冲突，需owner决定Standard MAPPO是否包含0.1s快通道；不能默默删去或保留。",
+      "refs": ["train_fleet_env.py:2084-2143,2272-2341", "fast_chase_agent.py:1-14,35-45,52-76", "RESEARCH_POSITIONING.md:355-365"]
+    },
+    {
+      "dimension": "慢动作空间与AB请求",
+      "current_F_R": "每机车2维连续动作 [ed_mod, ab_mod]∈[-1,1]；ContinuousPolicyNetwork输出2维高斯（log_std clamp）；AB经规则调制阈值（±0.5/±0.15等）进入AB源/抑制/触发，不是离散三分类请求；env配置强制ab_request_mode='continuous'，拒绝ab_prior。",
+      "standard_implied": "ADR-122文字写“连续ED残差 + 离散AB请求/现有主链配置”；代码中另有HybridPolicyNetwork的离散AB三分类（FOLLOW/APPLY/SUPPRESS→0/-1/+1，带categorical AB头）；但当前F/R主链并非该离散接口。",
+      "verdict": "连续与离散AB不是命名差异：策略头分布（Normal二维 vs Normal+Categorical）、log_prob/entropy、动作采样、AB门控与prior均不同；ADR-122的斜杠口径需owner明确Standard MAPPO用continuous还是discrete，以及是否可称同一动作接口。",
+      "refs": ["mappo_agent.py:23-52,144-265,493-534", "multi_loco_controller.py:1082-1191", "train_env.py:640-789", "reward_pilot.py:200-203", "dual_rate_e4.py:653-657"]
+    },
+    {
+      "dimension": "快追距动作与请求解码",
+      "current_F_R": "FastChaseAgent输出b∈{0,1}和v_req_mps∈[v_min,v_max]（sigmoid(z)归一化），env解码off=coord_vmin_adj；on=max(coord_vmin_adj, clip(v_req)-v_min)，写入v_bound_min供规则控制器/evaluator；不直接产生ED/AB力；log_prob为B×X联合分布；共享policy+独立FastChaseValueNetwork。",
+      "standard_implied": "ADR-122的Standard MPC/Standard MAPPO文本未定义快追距开关/下界；若Standard MAPPO保留规则或学习快供给，其动作/请求链仍依赖双频接口；若删除，下界抬升完全不存在。",
+      "verdict": "需先决定快通道在Standard MAPPO中的状态；当前“动作接口相同”无法仅靠慢critic改动满足。",
+      "refs": ["train_fleet_env.py:2272-2341", "dual_rate.py:26-97", "fast_chase_agent.py:241-322", "mappo_agent.py:493-534"]
+    },
+    {
+      "dimension": "价值网络与慢critic结构",
+      "current_F_R": "MAPPOAgent.value=CentralizedValueNetwork(total_obs_dim=36, hidden[512,256,128], output_dim=3 for per_agent); get_value返回[N]反归一化向量；buffer_values[T,N]；GAE每agent独立value；advantages按agent列标准化；policy loss按agent ratio乘per-agent advantage；value loss在B×N均摊；ValueNorm.update接收returns[T,N]但count按T。",
+      "standard_implied": "critic='centralized_scalar'：同一36维输入/隐藏层，output_dim=1；get_value返回float；GAE返回值[T]，advantages全局标准化，policy loss用[B,1]广播advantage；value loss在B均摊；ValueNorm统计量与（尤其）策略梯度/价值目标尺度改变。只改critic会联动value参数末层形状/参数数、GAE/return形状、advantage标准化、policy loss权重、value loss均值分母、ValueNorm统计与初始化RNG消耗；actor结构/共享范围/慢观测/动作头/奖励面/安全层可保持。",
+      "verdict": "代码支持critic枚举切换，但“单因素”是研究设计层结论：确实只改critic结构，却改变多个训练目标统计量；需在预注册中明确这些联动，不能只说“只换一个头”。",
+      "refs": ["mappo_agent.py:268-302,325-355,398-412,556-571,604-641,749-840", "tests/test_per_agent_critic.py:1-6,95-110"]
+    },
+    {
+      "dimension": "快策略独立价值网络",
+      "current_F_R": "FastChaseAgent.policy共享；FastChaseValueNetwork(8D obs→scalar local value)独立存在；独立Adam optimizer（含policy+fast value）、独立GAE[ T,F]、按follower分链标准化、独立ValueNorm/奖励记录；每个raw step由env r_step存入fast，而慢策略每decision_interval聚合reward。",
+      "standard_implied": "Standard MAPPO定义只规定慢策略的共享actor+centralized scalar critic；无快速价值/快策略定义。F的快价值是local 8D而非global centralized scalar；R根本没有快网络。",
+      "verdict": "Standard MAPPO若只改慢critic，不会移除F的快策略独立价值网络/PPO更新；因此把这种系统叫Standard MAPPO会混同双频算法与标准单频MAPPO。必须明确快通道是否在标准基线中存在。",
+      "refs": ["fast_chase_agent.py:11-13,79-96,124-207,332-418,458-577,623-649", "dual_rate.py:501-550"]
+    },
+    {
+      "dimension": "奖励/优势/信用分配",
+      "current_F_R": "env输出同一标量reward（H1 reward面）；慢MappoFleetInteraction在decision_interval内累加r_step，每次慢决策存一条transition给所有agent；快DualRateFleetInteraction在每个raw step用r_step调用provider.commit，给两个follower各存一条fast transition；快gamma/lambda按物理时界换算，慢gamma=0.999/lambda=0.99，快约0.9999/0.9990。",
+      "standard_implied": "Standard MAPPO共享同一标量reward、慢GAE；若同样保留快通道，则reward频率/双优化器不变，critic改动只影响慢价值/优势；若去掉快通道，reward采样粒度与信用分配一并改变。",
+      "verdict": "reward面可保持相同，但快/慢的回报聚合频率与advantage形状本身已不同；需在对照说明中明确，不把慢critic变更写成全部算法差异。",
+      "refs": ["train_runner.py:366-380", "dual_rate.py:501-536", "fast_chase_agent.py:99-121,371-418", "train_fleet_env.py:2750-2930"]
+    },
+    {
+      "dimension": "BC初始化与保存恢复",
+      "current_F_R": "慢BC只优化agent.policy参数（policy-only Adam），存完整checkpoint含policy+value+value_norm+RNG；F额外BC快标签/切分/独立快BC并保存fast payload；R无fast payload；F/R双臂核验要求慢policy与value state_dict逐位相等。",
+      "standard_implied": "centralized_scalar慢critic的value_state_dict末层形状=1 vs per_agent=3，完整慢checkpoint不可能逐位相等；但同数据/种子/BC recipe下慢policy权重可保持相同（BC只更policy），value头需按shared scalar形状新初始化。若要求完整checkpoint同字节，则数学上不可能；若要求policy权重同源，则需明确value头不算BC一致性。",
+      "verdict": "需重新明确“同一BC初始化”的定义（policy权重/数据/recipe vs 整个checkpoint含value）；当前dual-rate组核验含value逐位一致，Standard MAPPO不能直接复用该gate。",
+      "refs": ["fleet_spec.py:481-515,613-669", "mappo_agent.py:930-959,1107-1148", "dual_rate_e4.py:2846-2906", "reward_pilot.py:239-259"]
+    },
+    {
+      "dimension": "checkpoint metadata/加载与评估",
+      "current_F_R": "MAPPOAgent checkpoint的model_signature只有num_agents/obs_dim/act_dim/ab_request_mode，critic写在metadata/metadata.json中；_validate_checkpoint用当前value网络state_dict形状逐项校验，错误critic形状会拒绝；evaluate_decompose用probe_critic_mode(metadata或value shape)构造；dual-rate F/R用DualRateFleetAgent复合checkpoint（slow+fast payload），metadata记critic/fast_chase_supply。",
+      "standard_implied": "centralized_scalar单独MAPPOAgent可被evaluate_decompose加载（probe支持），但现有reward_pilot.design/validate_config硬编码BASE critic=per_agent且要求YAML精确等于design，dual_rate_pair也绑定F/R双臂；当前没有可运行的Standard MAPPO arm/path。",
+      "verdict": "评估器可读centralized_scalar，但稳定入口/配对编排/配置冻结缺失；需要新增baseline config与独立运行入口（本轮不得实现）；model_signature未锁critic是已有可追溯性弱点，需另定是否补字段。",
+      "refs": ["mappo_agent.py:961-1035", "evaluate_decompose.py:52-73,1039-1067", "reward_pilot.py:96-115,188-214", "dual_rate_e4.py:653-659", "scripts/local/dual_rate_pair.py:283-292"]
+    },
+    {
+      "dimension": "训练协议/评估/预算",
+      "current_F_R": "seed2, CPU, decision_interval=10 raw steps=1.0s, episodes=20, n_env=4, bc_episodes=1, bc_epochs=6000, max_steps=31500, route_end=49600m, init_speed=60km/h, fixed-60 deterministic eval BC/ep5/10/15/20, safety/completion/stop gates; F/R same slow recipe except fast supply/payload.",
+      "standard_implied": "ADR-122要求同预算/同fixed-60评估；centralized_scalar必须复用相同数据/种子/20×4×31500/five-point eval，且需要独立BC checkpoint（相同慢policy数据/recipe）和相同停训线；若保留rule fast supply，其fast固定规则不耗参数/样本，预算口径需说明不等的只是critic参数（可忽略但需记录）。",
+      "verdict": "预算/评估文本可对齐；但必须新增Standard MAPPO基线实现/配置/窗口审批，不能复用当前F/R freeze 四文件。",
+      "refs": ["e1_proposed_config_F.yaml:70-97", "e1_proposed_config_R.yaml:70-97", "reward_pilot.py:188-196", "PROJECT_PIPELINE.md:65"]
+    }
+  ],
+  "what_each_reference_can_answer_and_missing": {
+    "F_reference": {
+      "can_answer_if_only_critic_changed": "在保留F的快策略/快价值/双频PPO/0.1s供给与双频BC的前提下，慢critic per_agent→centralized_scalar对慢策略学习与最终指标的影响；但这应称“双频+标量慢critic消融”，不是ADR-122定义的Standard MAPPO。",
+      "cannot_answer": "不能回答“标准MAPPO相对双频学习方法的优劣”而言只变一个因素：若删除快通道，则同时改变快观测/0.1s供给/fast BC/fast value/PPO结构，远超critic单因素；若保留快通道，则不是标准单频MAPPO定义。",
+      "missing": ["快通道是否属于Standard MAPPO的定义", "Standard MAPPO是否保留learned fast F或rule fast R", "双频fast value/PPO是否算在标准算法中", "与F对照时如何解释多因素差异"]
+    },
+    "R_reference": {
+      "can_answer_if_only_critic_changed": "以R为参照，仅把慢critic由per_agent换centralized_scalar，保持rule fast supply、12D慢观测、continuous AB、H1 reward、安全层、BC数据/慢policy初始化、预算、fixed-60协议，可回答“在固定规则快供给下慢critic结构的单因素影响”，并可作为最小可行Standard MAPPO基线候选。",
+      "cannot_answer": "不能把该基线直接宣称为“与F单因素比”的标准MAPPO：F与R还差learned fast supply/fast policy（及F的fast BC/optimizer/value）；F vs Standard-R 至少两个因素（fast供给+慢critic）。",
+      "missing": ["R未包含F的可学习快策略；若要回答F对标准MAPPO，需定义双频消融或2×2矩阵（critic × fast supply）并加预算/审批", "需新baseline arm/config/entry/独立BC value head及评估冻结；当前F/R pair验证和reward_pilot设计不支持centralized_scalar"]
+    }
+  },
+  "minimal_single_factor_plan": {
+    "recommended_minimal": "若必须保持单因素且不做新ADR定义：以R配置为唯一母版，只改 algo_params.critic='centralized_scalar'（其余env_cfg包括rule fast supply/continuous AB/handoff/12D/reward/safety、algorithm=mappo、seed、BC数据/recipe、预算、fixed-60评估全部不变），新增独立的standard_mappo_rule基线arm/config与独立冻结窗口；慢BC只保持policy权重/数据同源，value头按scalar形状另行初始化并记录；同时报告它只回答R口径慢critic效应，不能当F的单因素对照。",
+    "why_not_default": "该方案仍是建议，需owner/新ADR确认：ADR-122文字中的“Standard MAPPO”是否允许保留rule fast supply（双频R），以及continuous vs discrete AB最终口径；当前不得自行改定义或创建基线窗口。",
+    "minimum_code_changes_needed_later": [
+      "新增Standard MAPPO baseline配置/arm命名和独立预检/评估脚本；不得改写已冻结F/R或把centralized_scalar伪装成F/R。",
+      "reward_pilot/reward_pilot.validate_config 当前BASE/设计硬编码per_agent且禁止overrides；需要一个不绕过冻结检查的显式baseline design，或者在独立验证脚本冻结centralized_scalar配置。",
+      "BC/checkpoint协议明确value_state_dict形状：慢policy BC权重可与R/F同源，value头不能逐位一致；评估用probe_critic_mode读取并加载scalar头；metadata必须记录critic。",
+      "明确快通道：若保留R的rule fast supply，需把rule fast provider视为同接口固定基线组件；若不用，必须单列改变因素并在报告说明。"
+    ]
+  },
+  "counterexamples": [
+    {"case": "把Standard MAPPO定义为共享actor+centralized_scalar，但与F比仍保留F learned fast or删掉F fast", "failure": "若保留F fast，则声称标准单频MAPPO实际仍有双频learned fast/fast value/快PPO，不是标准MAPPO；若删去F fast，则与F同时差fast观测/0.1s供给/fast BC/fast value，不能归因于critic。"},
+    {"case": "只把critic改成centralized_scalar但保持YAML其他键，直接交给reward_pilot.run/dual_rate_pair", "failure": "reward_pilot.validate_config要求YAML精确等于design()（BASE critic=per_agent）且F/R pair只接dual_rate_e_pair_s2_；直接改critic会配置校验失败，不能作为已存在合法入口。"},
+    {"case": "把continuous AB与discrete AB当同一动作接口", "failure": "continuous使用Normal二维联合log_prob/阈值调制；discrete使用Gaussian ED+Categorical AB三分类及ab_prior，动作采样/熵/门控/BC头不同；同权重不可互载（mappo_agent检查ab_head）"},
+    {"case": "要求Standard MAPPO与F/R共享完整BC checkpoint含value逐位相等", "failure": "per_agent value输出维度3 vs centralized scalar 1，完整value_state_dict形状不同；只有policy权重/BC数据/recipe可同源，value头不可能逐位一致。"},
+    {"case": "以F vs centralized_scalar(R fast) 宣称为单因素学习收益", "failure": "F与R已差fast learned vs rule fast + slow critic；再加Standard-R只是两个/多个因素，不能把差异归因慢critic或标准MAPPO算法。"}
+  ],
+  "texts_needing_owner_redecision": [
+    {"text": "ADR-122 2938-2942（Standard MAPPO定义：同一动作接口“连续ED残差 + 离散AB请求/现有主链配置”）", "conflict": "当前F/R强制ab_request_mode=continuous，不存在离散AB请求；ADR-122斜杠文本与当前主链配置不一致。需明确Standard MAPPO用continuous 2D高斯还是discrete三分类AB，以及哪一个是“标准”。"},
+    {"text": "ADR-122/133 + PROJECT_PIPELINE §0.1/0.5（同12维观测/同动作接口对照）", "conflict": "当前双频F/R在慢12维外还有8维0.1s快观测/快动作/快价值/快BC/快PPO；ADR-122未定义Standard MAPPO对快通道是保留、删除还是显式变体。需owner明确标准基线是单频慢12D还是保留双频规则供给。"},
+    {"text": "ADR-122“同一BC初始化”", "conflict": "per_agent vs centralized_scalar的value head形状不同，完整checkpoint无法逐位相同；需明确同BC指同数据/同policy权重/同seed recipe，value头另行初始化。"},
+    {"text": "RESEARCH_POSITIONING §1.6 旧句“MPC入口无ATP/安全层回路”与 ADR-122“同环境评估/若控制接口与安全层语义冲突先修接口”", "conflict": "须owner决定自建标准MPC是否经过主环境SafetyLayer；若不过安全层，不能称完全同环境安全闭环；若经过，需修接口并记录保护权限。"}
+  ]
+}

@@ -44,13 +44,18 @@ class TrainRunner:
             assert_update_stage_allowed, dual_rate_entry_guard,
         )
         dual_stage, is_dual, synthetic = dual_rate_entry_guard(cfg, entry='runner')
+        from src.trainer.stage1a_earlystop import is_stage1a
+        stage1a = is_stage1a(cfg)
         is_probe = bool(getattr(cfg, 'probe_online_diag', False))
         if synthetic:
             # Only resume+update reaches here; still never enter real side effects.
             assert_update_stage_allowed(Path(cfg.checkpoint_dir).parent)
             raise RuntimeError(
                 'synthetic acceptance directory cannot enter real training')
-        if cfg.reward_pilot and not is_probe:
+        if cfg.reward_pilot and not is_probe and stage1a:
+            from src.trainer.stage1a_earlystop import evaluate_checkpoint, validate_training
+            validate_training(cfg)
+        elif cfg.reward_pilot and not is_probe:
             from src.trainer.reward_pilot import (
                 evaluate_checkpoint, require_prior_launch, validate_config,
             )
@@ -102,11 +107,18 @@ class TrainRunner:
             from src.trainer.resume import resolve_checkpoint, read_progress
             cfg.resume = resolve_checkpoint(cfg)
             resume_plan = read_progress(cfg, cfg.resume)
+            if stage1a and (resume_plan.done_ep != 0 or resume_plan.prior_rewards):
+                raise RuntimeError('stage1a BC must start a fresh training history')
             logger.info(
                 f"[resume] 源权重 {resume_plan.source_pt} | 已训 {resume_plan.done_ep} ep "
                 f"| best {resume_plan.best_reward:+.1f} | weights_only={resume_plan.weights_only}")
 
         env, agents, inter = Registry.build(cfg, device)
+        stage1a_observer = None
+        stage1a_capture = stage1a and os.environ.get('STAGE1A_CAPTURE_ONLY') == '1'
+        if stage1a and not stage1a_capture:
+            from src.trainer.stage1a_earlystop import attach_observer
+            stage1a_observer = attach_observer(cfg, agents)
         if isinstance(agents, list):
             num_agents = len(agents)
         else:
@@ -122,6 +134,16 @@ class TrainRunner:
         # 【续训】base metadata 为静态部分；训练进度（done_ep/best_reward/long_eval_best）
         # 由 _ckpt_meta_now() 在每次落盘时动态追加。
         meta_extra = {"hyperparameters": cfg_to_dict(cfg)}
+        if stage1a:
+            from src.trainer.stage1a_earlystop import is_value_window, sha256_file
+            if is_value_window(cfg):
+                root = Path(cfg.checkpoint_dir).parent
+                meta_extra['value_window'] = {
+                    'runtime_manifest_sha256': sha256_file(root / 'value_runtime_manifest.json'),
+                    'preflight_sha256': sha256_file(root / 'value_preflight.json'),
+                    'authorization_sha256': sha256_file(root / 'owner_authorization.json'),
+                    'note': 'Source identity is manifest-bound; git_commit alone is insufficient',
+                }
         if cfg.reward_pilot:
             meta_extra['reward_runtime'] = {k: getattr(env, k) for k in (
                 'speed_band_shape', 'speed_ref_w', 'speed_under_w', 'gap_eff_shape',
@@ -490,6 +512,14 @@ class TrainRunner:
                                 + int(res.get('term_steps', 0)))
 
                 # 并行 n_env 条轨迹跑完后统一 update，聚合指标取平均
+                if stage1a_capture:
+                    from src.trainer.stage1a_earlystop import capture_real_update
+                    capture = capture_real_update(cfg, agents, results)
+                    if parallel is not None:
+                        parallel.close()
+                    self._hb.stop(phase='preflight_captured', episode=0)
+                    logger.info('[stage1a] captured actual update input: %s', capture)
+                    return {'preflight_capture': str(capture)}
                 if cfg.decision_trace:
                     agents.trace_update = {}
                 metrics = inter.end_episode() or {}
@@ -603,8 +633,14 @@ class TrainRunner:
                     self._periodic(inter, agents, namer, episode_rewards, peak_coupler, violations,
                                    global_ep, best_reward)
                     if cfg.reward_pilot and not is_probe and (global_ep + 1) % 5 == 0:
-                        evaluate_checkpoint(cfg, global_ep + 1,
-                                            namer.periodic_path(global_ep, cfg.seed))
+                        if stage1a:
+                            from src.trainer.stage1a_earlystop import evaluate_preserving_state
+                            evaluate_preserving_state(
+                                cfg, agents, global_ep + 1,
+                                namer.periodic_path(global_ep, cfg.seed))
+                        else:
+                            evaluate_checkpoint(cfg, global_ep + 1,
+                                                namer.periodic_path(global_ep, cfg.seed))
 
             # 收尾：关闭并行进程池 / tqdm / TensorBoard writer
             if parallel is not None:
@@ -635,6 +671,8 @@ class TrainRunner:
                                 abs(v) / denom * 100)
                 logger.info("  %-14s %+8.4f", '合计', tot / n_steps)
             logger.info("=" * 60)
+            if stage1a_observer is not None:
+                stage1a_observer.close()
             self._hb.stop(phase='finished', episode=global_ep + 1)
 
         return {'best_reward': best_reward, 'rewards': episode_rewards,

@@ -28,7 +28,7 @@ if ($StopAfter -notmatch '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$') {
 }
 $deadline = [datetime]::ParseExact($StopAfter, 'yyyy-MM-ddTHH:mm', $null)
 
-$argStr = "-NoProfile -ExecutionPolicy Bypass -File `"$guard`" --instance $Instance --region $Region --stop-after $StopAfter --self-log `"$selfLog`""
+$argStr = "`"$guard`" --instance $Instance --region $Region --stop-after $StopAfter --self-log `"$selfLog`""
 $action = New-ScheduledTaskAction -Execute $py -Argument $argStr
 $repInterval = New-TimeSpan -Minutes 10
 $repDuration = New-TimeSpan -Days 3

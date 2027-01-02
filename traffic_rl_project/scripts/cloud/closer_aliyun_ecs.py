@@ -34,6 +34,7 @@ poweroff → 补 API stop"把 **ssh 超时 ≠ 机器关机** 两件事划了等
 AK：~/.aliyun_ak.txt（只读，不复制、不落日志）。
 """
 import argparse
+import hashlib
 import json
 import os
 import shutil
@@ -83,7 +84,11 @@ def ssh(ip, cmd, timeout=25):
             "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
             f"root@{ip}", cmd]
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        # Scheduled-task hidden consoles have an inherited/invalid stdin handle;
+        # Windows OpenSSH can authenticate then hang indefinitely unless stdin is
+        # explicitly DEVNULL (2026-12-16 measured: 3/3 inherit timeouts vs 3/3 ok).
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                           stdin=subprocess.DEVNULL)
         if p.returncode != 0 and SELF_LOG:
             err1 = (p.stderr or "").strip().splitlines()[:1]
             log(f"ssh 失败 rc={p.returncode} cmd[:60]={cmd[:60]!r} stderr={err1}")
@@ -95,7 +100,8 @@ def ssh(ip, cmd, timeout=25):
         # 网络抖动（丢包→SYN 重传）下单次超时不代表链路坏：隔 5s 重试一次
         time.sleep(5)
         try:
-            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+            p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                               stdin=subprocess.DEVNULL)
             if p.returncode != 0 and SELF_LOG:
                 err1 = (p.stderr or "").strip().splitlines()[:1]
                 log(f"ssh 重试失败 rc={p.returncode} stderr={err1}")
@@ -207,36 +213,266 @@ def quick_eval_pending(args) -> str:
     return ""
 
 
-def pull_artifacts(args):
+def _verify_pulled_sha256(pull_dir):
+    """If a .sha256 manifest was pulled beside its archive, verify before stopping."""
+    names = [n for n in os.listdir(pull_dir) if n.endswith(".sha256")]
+    for sha_name in names:
+        target = os.path.join(pull_dir, sha_name[:-7])
+        if not os.path.isfile(target):
+            log(f"⚠️ 回传校验失败：缺 {target}")
+            return False
+        try:
+            expected = open(os.path.join(pull_dir, sha_name), encoding="utf-8").read().split()[0].lower()
+            h = hashlib.sha256()
+            with open(target, "rb") as f:
+                for chunk in iter(lambda: f.read(4 * 1024 * 1024), b""):
+                    h.update(chunk)
+            actual = h.hexdigest()
+        except Exception as exc:
+            log(f"⚠️ 回传校验异常：{sha_name} {exc!r}")
+            return False
+        if actual != expected:
+            log(f"⚠️ 回传 SHA256 不匹配：{target} local={actual} expected={expected}")
+            return False
+        log(f"回传校验通过 SHA256 {target} {actual[:16]}...")
+    return True
+
+
+def _remote_glob_matches(ip, pattern, timeout=20):
+    """Return True/False if remote glob has matches; None if ssh itself failed."""
+    matches, out = ssh(
+        ip, "for f in " + pattern + '; do [ -e "$f" ] && printf "MATCH:%s\\n" "$f"; done',
+        timeout=timeout)
+    if matches != 0:
+        return None
+    return any(line.startswith("MATCH:") for line in out.splitlines())
+
+
+def _pull_remote_only(args):
     globs = list(args.pull_glob or [])
     if not globs or not args.pull_dir:
-        return
+        return True
     os.makedirs(args.pull_dir, exist_ok=True)
     ssh_path = _ssh_exe()
     scp = os.path.join(os.path.dirname(ssh_path), "scp.exe")
     if not os.path.exists(scp):
         log(f"⚠️ 找不到 scp（{scp}），跳过产物回传")
-        return
+        return False
     # 【2026-11-19】支持多个 --pull-glob（可重复传）：快评结果写在
     # outputs/results/decompose/，而训练产物在 outputs/results/formation_.../<run_tag>/
     # ⇒ 单一 glob 漏回传快评 JSON（pilot 首投实测漏回，红线5 证据链断）。
-    argv = [scp, "-i", KEY, "-F", _EMPTY_CFG, "-o", "BatchMode=yes",
-            "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
-            f"root@{args.ip}:{globs[0]}", args.pull_dir]
-    for extra in globs[1:]:
-        argv.insert(-1, f"root@{args.ip}:{extra}")
-    # 网络路径间歇性丢包（2026-11-18 w4cover 实测 rc=124/255 交替）：
-    # 产物回传失败 = 停机后产物滞留云盘，必须重试而非一次放弃。
-    for attempt in range(1, 4):
-        try:
-            p = subprocess.run(argv, capture_output=True, text=True, timeout=180)
-            log(f"产物回传(第{attempt}/3次) rc={p.returncode} → {args.pull_dir} "
-                f"{p.stderr.strip()[:200]}")
-            if p.returncode == 0:
-                return
-        except subprocess.TimeoutExpired:
-            log(f"⚠️ 产物回传(第{attempt}/3次)超时")
-        time.sleep(10)
+    # 2026-12-16 修正：同一条 scp 混传多个 glob，任一可选 glob 无匹配就整体 rc=1。
+    # 改为逐个 glob 回传；失败时先 ssh 确认远端是否真的无匹配，确认无匹配才跳过。
+    pulled_any = False
+    for pattern in globs:
+        ok = False
+        for attempt in range(1, 4):
+            argv = [scp, "-i", KEY, "-F", _EMPTY_CFG, "-o", "BatchMode=yes",
+                    "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+                    f"root@{args.ip}:{pattern}", args.pull_dir]
+            try:
+                p = subprocess.run(argv, capture_output=True, text=True,
+                                   timeout=getattr(args, "pull_timeout_s", 180),
+                                   stdin=subprocess.DEVNULL)
+                log(f"产物回传 {pattern}(第{attempt}/3次) rc={p.returncode} → {args.pull_dir} "
+                    f"{p.stderr.strip()[:200]}")
+                if p.returncode == 0:
+                    pulled_any = True
+                    ok = True
+                    break
+                remote = _remote_glob_matches(args.ip, pattern)
+                if remote is False:
+                    log(f"⚠️ 远端无可选产物匹配，跳过：{pattern}")
+                    ok = True
+                    break
+            except subprocess.TimeoutExpired:
+                log(f"⚠️ 产物回传 {pattern}(第{attempt}/3次)超时")
+            time.sleep(10)
+        if not ok:
+            return False
+    if not pulled_any:
+        log("⚠️ 所有产物 glob 均无匹配，拒绝以空回传通过校验")
+        return False
+    if not _verify_pulled_sha256(args.pull_dir):
+        return False
+    return True
+
+
+def _file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(4 * 1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _pull_snapshot(pull_dir):
+    files = []
+    for root, _, names in os.walk(pull_dir):
+        for name in names:
+            path = os.path.join(root, name)
+            rel = os.path.relpath(path, pull_dir)
+            files.append({
+                "path": rel,
+                "size": os.path.getsize(path),
+                "sha256": _file_sha256(path),
+            })
+    return sorted(files, key=lambda item: item["path"])
+
+
+def _pull_key(args, globs):
+    payload = json.dumps({"ip": args.ip, "pull_glob": globs}, sort_keys=True)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _try_lock_file(path):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    f = open(path, "a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0, os.SEEK_END)
+            if f.tell() == 0:
+                f.write(b"\0")
+                f.flush()
+            f.seek(0)
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                f.close()
+                return None
+        else:
+            import fcntl
+            try:
+                fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                f.close()
+                return None
+    except Exception:
+        f.close()
+        raise
+    return f
+
+
+def _unlock_file(f):
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+    finally:
+        f.close()
+
+
+def _acquire_pull_lock(path, wait_s):
+    deadline = time.monotonic() + max(0, int(wait_s))
+    while True:
+        handle = _try_lock_file(path)
+        if handle is not None:
+            return handle
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return None
+        time.sleep(min(5.0, remaining))
+
+
+def _write_json_atomic(path, payload):
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    os.replace(tmp, path)
+
+
+def _valid_pull_receipt(receipt_path, key):
+    try:
+        with open(receipt_path, encoding="utf-8") as f:
+            receipt = json.load(f)
+        if receipt.get("key") != key:
+            return None
+        source = receipt.get("source_dir")
+        files = receipt.get("files")
+        if not source or not os.path.isdir(source) or not isinstance(files, list) or not files:
+            return None
+        for item in files:
+            rel = item.get("path")
+            if not rel or os.path.isabs(rel) or ".." in rel.replace("\\", "/").split("/"):
+                return None
+            path = os.path.join(source, rel)
+            if not os.path.isfile(path):
+                return None
+            if os.path.getsize(path) != item.get("size"):
+                return None
+            if _file_sha256(path) != item.get("sha256"):
+                return None
+        return receipt
+    except Exception as exc:
+        log(f"⚠️ 回传共享回执不可用：{exc!r}")
+        return None
+
+
+def _materialize_pull(source_dir, pull_dir, files):
+    try:
+        for item in files:
+            src = os.path.join(source_dir, item["path"])
+            dst = os.path.join(pull_dir, item["path"])
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            if (os.path.isfile(dst) and os.path.getsize(dst) == item["size"]
+                    and _file_sha256(dst) == item["sha256"]):
+                continue
+            tmp = f"{dst}.closer_reuse_{os.getpid()}.tmp"
+            try:
+                shutil.copy2(src, tmp)
+                if (os.path.getsize(tmp) != item["size"]
+                        or _file_sha256(tmp) != item["sha256"]):
+                    raise RuntimeError(f"reused copy digest mismatch: {item['path']}")
+                os.replace(tmp, dst)
+            finally:
+                if os.path.exists(tmp):
+                    os.remove(tmp)
+        return True
+    except Exception as exc:
+        log(f"⚠️ 共享回执本地复用失败：{exc!r}")
+        return False
+
+
+def pull_artifacts(args):
+    globs = list(args.pull_glob or [])
+    if not globs or not args.pull_dir:
+        return True
+    receipt_path = getattr(args, "pull_receipt", "")
+    if not receipt_path:
+        return _pull_remote_only(args)
+    os.makedirs(args.pull_dir, exist_ok=True)
+    lock_handle = _acquire_pull_lock(
+        receipt_path + ".lock", getattr(args, "pull_lock_wait_s", 900))
+    if lock_handle is None:
+        log("⚠️ 等待对侧 closer 回传锁超时，下一轮重试")
+        return False
+    try:
+        key = _pull_key(args, globs)
+        receipt = _valid_pull_receipt(receipt_path, key)
+        if receipt is not None:
+            if _materialize_pull(receipt["source_dir"], args.pull_dir, receipt["files"]):
+                if _verify_pulled_sha256(args.pull_dir):
+                    log(f"✅ 复用对侧已校验归档，免重复公网下载 → {args.pull_dir}")
+                    return True
+        if not _pull_remote_only(args):
+            return False
+        files = _pull_snapshot(args.pull_dir)
+        if not files:
+            log("⚠️ 回传目录空，拒绝发布共享回执")
+            return False
+        _write_json_atomic(receipt_path, {
+            "key": key, "source_dir": os.path.abspath(args.pull_dir),
+            "files": files,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        })
+        return True
+    finally:
+        _unlock_file(lock_handle)
 
 
 def stop_instance(region, iid):
@@ -312,7 +548,12 @@ def main():
     ap.add_argument("--pull-glob", action="append", default=[],
                     help="产物回传 glob；可重复传（多个路径各回传到 --pull-dir）")
     ap.add_argument("--pull-dir", default="")
+    ap.add_argument("--pull-receipt", default="",
+                    help="双活共享回执路径：先完成校验的一侧发布文件清单，另一侧本地复用")
+    ap.add_argument("--pull-lock-wait-s", type=int, default=900)
     ap.add_argument("--poll-s", type=int, default=300)
+    ap.add_argument("--pull-timeout-s", type=int, default=180,
+                    help="单次产物回传超时秒数（大归档可在 config 里放宽）")
     ap.add_argument("--dry-run", action="store_true",
                     help="验证模式：完整走轮询/触发/产物回传链路，但【不调用停机 API】。"
                          "对训练实例做 closer 验证必须带此参数"
@@ -345,7 +586,11 @@ def main():
                 time.sleep(args.poll_s)
                 continue
             log(f"触发停机：{why}")
-            pull_artifacts(args)
+            pulled = pull_artifacts(args)
+            if not pulled:
+                log("⚠️ 产物回传/校验未通过，暂不停机，下一轮重试（deadline 仍兜底）")
+                time.sleep(args.poll_s)
+                continue
             if args.dry_run:
                 log("CLOSEOUT_OK [dry-run] 验证命中触发链路，跳过停机 API，退出")
                 return
@@ -363,7 +608,9 @@ def main():
         time.sleep(args.poll_s)
 
     log("触发停机：硬 deadline 到（检测无关兜底）")
-    pull_artifacts(args)
+    pulled = pull_artifacts(args)
+    if not pulled:
+        log("⚠️ 截止时产物回传/校验未通过；仍执行停机止血，产物保留在实例磁盘，人工恢复")
     if args.dry_run:
         log("CLOSEOUT_OK [dry-run] 验证命中 deadline 兜底链路，跳过停机 API，退出")
         return

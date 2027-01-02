@@ -1,5 +1,6 @@
+# Supported tags: handoff_traction_s2_YYYYMMDD_HHMMSS or handoff_wbc_s2_YYYYMMDD_HHMMSS
 param(
-    [Parameter(Mandatory=$true)][ValidatePattern('^handoff_traction_s2_\d{8}_\d{6}$')][string]$Tag,
+    [Parameter(Mandatory=$true)][ValidatePattern('^(handoff_traction_s2|handoff_wbc_s2)_\d{8}_\d{6}$')][string]$Tag,
     [Parameter(Mandatory=$true)][ValidateSet('register','check','start','resume')][string]$Mode,
     [switch]$LaunchApproved
 )

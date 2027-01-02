@@ -1759,3 +1759,3286 @@ M 置零步按前一行快照、当步控制器 ED、负残差与循环状态复
 **未验证/边界**：未执行生产整程、未声称闭环接管或安全指标通过；D 探针/整程、实验性 BC 拟合、E 训练/预算、正式切换、扩种、云资源与提交推送均未做。独立 `methodologist` 仍未建（正式训练窗前硬前置）；`FAIL_MULTI` 不变、C 继续挂起、H1 与规则专家/旧消融保留。
 
 **D 预注册清单与成本（未批、不启动）**：沿用 §4.32：D1 输入/哈希/配置/§0.8.2 与执行闸；D2 默认关逐值零回归；D3 列序开/改幅/撤销、负 coord、速度带限幅、规则无 fallback、安全层最终否决、双频采样/掩码/log_prob/GAE/串并行/评估/恢复机制探针；D4 短窗（≤6000 步仅活性/安全事件，不作峰值或整程判据）；D5 归档/故障分流/整程评估预算（整程读数另批）。估算 D **16–19 有效工时**（另加正式训练前 `methodologist` 与 E1–E3 5–6 h；不含审批/训练/返工/云费），云费用按红线 1 另行审批。B5 完成即停，不自动进入 D/E。
+
+#### 4.39 T26 attempt3 终态：局部续训完成、学习增益未达（2026-12-25）
+
+**终态/边界**：本地 CPU 双频双臂续训标签 `dual_rate_e_pair_s2_20261225_014000`（从源标签冻结 BC/ep20 与 attempt2 已验证进度 75 文件/2.29 GB；attempt1/2 只读）于 2026-12-25 02:55:05 落盘 `FINISHED`，closeout `terminal=FINISHED`、`violations_count=0`、五评估点 `between_arms_ok=true`，无 FAILED/STOP/INTERRUPTED。D4 十个评估点（两臂 bc + fixed_ep25/30/35/40）全部通过（peak≤1384.5019 kN、gap_min≥110.8818 m、endpoint≥49600.1353 m、steps≤27435、band_rate=1.0、rear_end_steps=0、审计/协议 ok）；但按批准原 criteria 独立复算，D3 两臂 fail（F 中位 -4.758%、R 中位 +4.380%）、D6 F-vs-R fail（+0.345%/+6.335%/+14.448%/+19.353%，3/4 可区分但全正，中位 +10.391%）、绝对门仅 ep35/ep40 通过（2/4）；ep25/ep30 official 与逐对/common 口径方向冲突，`coverage_conflict=true` 阻塞 supply-contrast claim。草稿 `no_positive_cue` 仅 `DRAFT_ONLY_NOT_APPROVED`；无稳定学习增益，无自动追加。
+
+**披露/证据**：评估 D4 全过不等于训练全程安全：新窗口 ep21–40 训练越线 F ep22/33/36/37/38（max 1712.7 kN）、R ep26/40（max 1788.1；R ep40=1537.2）；旧 ep1–20 越线（F ep7/11/15，R ep3/6/15/17/19）分列。相对 ep20、逐对共同覆盖/缺失与方向、逐列峰值、旧 T25 `COVERAGE_CONFLICT` 旧点结果均分列表存于 `outputs/logs/review/dual_rate_extension_20261224_123000/attempt3/T26_attempt3_final_adjudication.json`；回执/流水见 `docs/logs/RESULT.md` 页末、`PROCESS.md` 与本文件「原 LOG.md 并入」节，审查目录 `outputs/logs/review/dual_rate_extension_20261224_123000/attempt3/`。收尾已注销 5 个 T26 相关计划任务、无残留进程、automation paused、产物保留；后续方向待 owner 决定，未启动新训练或云资源。
+
+---
+
+## 原 LOG.md 并入：命令与证据（2026-12-19～2026-12-25）
+
+> 原独立 `docs/logs/LOG.md` 已于 2026-12-25 并入本执行流水并删除；以下正文原样保留（append-only）。今后命令、退出码与原始证据路径记录在对应证据目录（`commands.json`、`*.out/.err/.exit`、`check_all*.log` 等），过程与结论写 `docs/logs/PROCESS.md`/`RESULT.md`，本流水按日期追加。
+
+## 2026-12-19 · 文档指纹
+
+在 **WSL 仓库根目录**接手和交回时各运行一次。按交接时的工作区字节核对根契约、项目 README 和 docs 全目录，排除三份交接文档和 Python 缓存；不以 HEAD 代替交接基准。非零退出时报告差异，由验收方核对并发改动，不自行重置或更新基准。此检查只检测差异，不锁文件。
+
+```bash
+(
+  set -eo pipefail
+  digest=$(find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | sha256sum)
+  echo "$digest"
+  test "${digest%% *}" = 2ddb7d8f72b299d9323496c69df36cc2a405d6c74fc6c34095f528270ac575d2
+)
+```
+
+## 2026-12-19 · 独立复验
+
+WSL，目录 `traffic_rl_project/`，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`。下列命令退出 0，45 项通过。原交付方的测试和烟测日志在 `outputs/logs/review/handoff_traction_20261218/chase_dual_rate_B_20261219/`，与此次复跑分开计。
+
+```bash
+python -m pytest -q tests/test_fast_chase_dual_rate.py tests/test_follower_traction_handoff.py tests/test_paired_reward_collector.py --disable-warnings --tb=short
+```
+
+以下为同一解释器 `python -` 内存夹具的复现条件和输出摘要（退出 0 表示检查完成，发现下列非预期行为）。未调用训练窗口或整程评估。
+
+| 事项 | 最小复现及定位 | 观察 |
+|---|---|---|
+| 模型与控制来源 | CPU，`torch.manual_seed(12)`，3 × 12 维慢观测、2 维动作、per_agent、间隔 10、dt 0.1、双跟随列。临时保存 learned 后调用普通 `MAPPOAgent.load`；再删除 `dual_rate_signature` 和 `fast_chase.model_signature`，分别加载至 learned、rule。见 `src/trainer/dual_rate.py:249–281`、`src/algorithms/mappo_agent.py:950–980`。 | 三次均接受。评估 `evaluate_decompose.py:1027–1041` 与采集器 `paired_reward_collector.py:261–278` 均按环境开关选择加载器。 |
+| 供给及确定性 | `10kt_1plus0`、`long_downhill`、`loco_ed_ab`，启用快通道。rule 环境对 learned 包调用 `attach_fast_provider`；learned 环境用 `DualRateFleetInteraction(deterministic_eval=True, store_fast=False)` 对同一全零观测连续 `act`。 | 前者为 `RuleFastProvider`；后者慢动作 `array_equal=False`。只涉及该交互器，不能推断所有独立评估入口都随机。 |
+| 配置 | 对上述 learned 环境调用 `registry._build_agents`，`algo_params` 指定 `critic=per_agent, fast_learning_rate=1e-5`。 | `TypeError: MAPPOAgent.__init__() got an unexpected keyword argument 'fast_learning_rate'`。 |
+| 无效样本 | `FastChaseAgent(num_followers=1, device='cpu').compute_gae`，两步零奖励、`done=[0,1]`、`mask=[[1],[0]]`、`V=[[0],[v]]`。 | `v=0` 时有效步优势 0，`v=1000` 时为 999.8999549714794。 |
+| 专家数据 | `rows=tile(arange(1024),2)`，8 列均为行标识，`b=rows%2, x=0`，默认 `split_fast_chase_time_blocks`。 | 512 条留出行的标识全部出现在训练集。仅为重复输入反例；旧 H1 配置 `bc_episodes: 1`，未据此断言历史数据泄漏。 |
+
+静态核对：`src/evaluation/evaluate_decompose.py:1065–1086` 的重放只读慢动作；`src/trainer/specs/fleet_spec.py:226–232,369–394,467–474` 按事件追加且允许无快判据；`tests/test_fast_chase_dual_rate.py:614–692` 未对比恢复后的同批更新。以上三项为读码结论。
+
+## 2026-12-19 · 返修复现与验证
+
+工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`。日志目录 `outputs/logs/review/handoff_traction_20261218/chase_dual_rate_rework_20261219/`。
+
+```bash
+python -m pytest -q tests/test_dual_rate_rework.py --disable-warnings
+# 修复前退出 1：9 failed（六项反例夹具在旧实现上暴露故障）；日志 before_fix.log
+# 修复后退出 0：11 passed；日志 rework_pytest.log
+
+python -m pytest -q tests/test_fast_chase_dual_rate.py tests/test_follower_traction_handoff.py \
+  tests/test_train_env.py tests/test_fleet_decompose.py tests/test_p3_discrete_ab.py \
+  tests/test_p3_ab_pair.py tests/test_fleet_bc_initial_speed.py tests/test_cover_agent_wiring.py \
+  tests/test_formation_observation_schema.py tests/test_logging_metrics.py \
+  tests/test_per_agent_critic.py tests/test_paired_reward_collector.py tests/test_handoff_pair.py \
+  tests/test_resume.py tests/test_pilot_resume.py tests/test_mappo_train.py \
+  tests/test_train_fleet_env.py --disable-warnings
+# 退出 0；日志 regression_pytest.log
+```
+
+小型集成烟测与反例命令（同一解释器/目录，退出 0，保存至同一日志目录）：
+
+- 串行/并行恢复与双频烟测：`parallel_smoke.log`（2-env 并行 `PAR OK`，学习率/载荷校验通过）、`serial_resume_smoke.log`（1 ep→resume `RUN2 OK`）。
+- 采集器两臂：`collector_smoke.log`（rule/learned 5 步 smoke `rc 0`，fast telemetry 键齐全）。
+- CLI 错配与重放拒绝：`cli_rejections.log`（双频 `--replay-actions` 返回 1；rule 采集器遇 learned 复合包返回 1）。
+- 恢复同批更新最大差：`resume_diff.log`（慢/快 policy、value、optimizer 最大差均为 `0.0`；value_norm/training_step 一致）。
+- 受检文件空白与门禁：`whitespace_check.log`（`git_rc=0 py_rc=0`）；`check_all.log`（`[GATE OK]`）。
+
+文档指纹：接手时运行 LOG 指纹命令得到 `2ddb7d8f72b299d9323496c69df36cc2a405d6c74fc6c34095f528270ac575d2`（匹配基准）；交回前再运行时得到 `de7f7dd96edab627ac1515959feb44a800f002d4be55189494526964db4d6a55`（与基准不一致）。本轮未修改白名单外文档；期间观察到 `docs/reports/team_B_submission.md`、`docs/reports/team_A_experiments.md`、`docs/PROJECT_PIPELINE.md` 的修改时间晚于接手，按规则仅报告差异、未覆盖他人改动。
+
+## 返修复验：独立反例
+
+2026-12-19，验收方，WSL，`traffic_rl_project/`，`/home/chano/miniconda3/envs/traffic_rl/bin/python`。将上节两个测试文件列表合并为一次 `python -m pytest -o addopts= -q <18 个文件> --disable-warnings --tb=short`，退出 0，**186 passed in 129.04s**。原始 `before_fix.log` 末尾确有 9 个失败用例；`cli_rejections.log` 只显示返回码和普通输出，以下独立复核了实际拒绝原因。
+
+以下均为 `python -` 临时夹具，退出 0 表示完成检查，含预期外的接受或部分写入。无生产仿真、训练窗口或整程结论。
+
+- **正常恢复**：CPU 单线程，Torch、NumPy、Python 种子均为 115。用 `tests/test_dual_rate_rework.py` 的 `_make_bundle`、`_feed_bundle` 合成样本，更新一次后保存，原实例继续更新后取状态和动作。三种子改为 847，另建实例加载同一文件、同批更新；无手工回拨，两份 `_checkpoint_payload()` 递归核对共 923 个叶值一致，数值均有限，慢随机动作和快动作的 8 个返回字段逐值一致。GAE 用长度 7、12、19（种子同长度）的两列随机奖励、价值、逐列终止及掩码正向展开对照，最大绝对差 `4.44e-16`。
+- **配置与入口**：临时复制旧 `handoff_traction_s2_20261218_100404/H1/experiment.yaml`，快开关为真，显式切换 learned/rule，设置快学习率 `1.1e-5`。经 `parse_experiment_yaml` 和 `Registry.build` 读回两臂慢优化器均 `2e-5`；learned 快优化器 `1.1e-5`，rule 无快优化器。用临时 learned 复合包，替换 `evaluation.rollout` 为只读回调并在首步前中止。双频 `--replay-actions` 明确报“只含慢动作开环流”；规则臂误载 learned 包报 `rule-supply arm cannot load a checkpoint containing fast weights`。但采集器 `--rule-only --smoke --max-steps 1 --eval-seed 2` 配匹配的 learned 包和 YAML，进入回调时 `policy(env)` 全零，`env._fast_chase_callback` 为 `LearnedFastProvider`。见 `scripts/probes/paired_reward_collector.py:220–221,261–293`。
+- **异常加载**：CPU 单线程，`torch.manual_seed(21)`，每个反例用独立目标实例。对 `_make_bundle()` 的 `_checkpoint_payload()` 深拷贝，逐个变异后临时 `torch.save`，再 `dst.load(path)`；worker 用 `weights_payload()` 和 `load_weights_payload()`。每次记录两套策略首个参数张量与全局 Torch 随机状态。下表“改变”仅列实际对比过的量。
+
+| 单项变异 | 观察 |
+|---|---|
+| 删除外层 `model_signature`，或删除快侧 `fast_torch_rng_state` 或 `fast_optimizer_state_dict`，或令快侧 `model_signature.v_min=NaN` | 四种均被完整加载接受 |
+| 快侧 `fast_policy_state_dict` 首个张量设为 `None` | RuntimeError；慢参数、全局随机状态改变 |
+| 快侧 `fast_optimizer_state_dict.param_groups=[]` 或 `fast_torch_rng_state=torch.zeros(1,dtype=torch.uint8)` | 分别 ValueError / RuntimeError；快慢参数、全局随机状态均改变 |
+| worker 的快 `policy` 首张量设为 `None` 或快 `torch_rng_state` 换成同一坏值 | 均 RuntimeError；前者慢参数改变，后者快慢参数均改变 |
+
+**重复专家轨迹**：`src/trainer/specs/fast_chase_spec.py:272–299` 把一个分区整个包装成一个签名。以下复现使用与 `fleet_spec.py:238–240` 一致的全局递增步号。仅为合成反例，不据此推定历史实验泄漏。
+
+```python
+import numpy as np
+from src.trainer.specs.fast_chase_spec import split_fast_chase_time_blocks
+
+for n in (512, 513, 1024, 1280):
+    step = np.repeat(np.tile(np.arange(n), 2), 2)
+    obs = np.zeros((len(step), 8), np.float32)
+    obs[:, 0], obs[:, 7] = step, np.arange(len(step)) % 2
+    try:
+        d = split_fast_chase_time_blocks(
+            obs, step % 2, (step % 7) / 7, raw_step_ids=np.arange(len(step)) // 2)
+    except ValueError as exc:
+        print(n, exc)
+        continue
+    a, b = [d[s]["obs"][::2, 0] for s in ("train", "holdout")]
+    print(n, len(a), len(b), len(set(a) & set(b)))
+```
+
+实测：512 拒绝；513 返回 `1024 2 2`；1024 返回 `1536 512 512`；1280 返回 `2048 512 512`。后三项的留出步全部出现在训练集。
+
+## 交接指纹：逐文件核对
+
+2026-12-19，验收方。前轮接手、交回、复验三次总指纹不同。核实计划已有负责人排期、两份团队文档在工作区；前轮无逐文件快照，不能从总指纹或时间戳确定改动者。原记录保留。以下 **555 个文件的交接快照** 用于本轮接手和交回，取代页首历史命令。WSL 仓库根执行；先核对清单本身，再比较文件列表和每个文件内容。输出差异时只报告，勿重置、覆盖或自行更新清单。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/handoff_traction_20261218/chase_dual_rate_recheck_20261219/protected_docs.sha256
+  echo "873840474ab24007ae71d77dc09623a04ad32b59fe8734d8bf35f7555c475ca4  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-19 · 双频返修第二轮
+
+工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`。本节日志目录 `outputs/logs/review/handoff_traction_20261218/chase_dual_rate_rework_20261219/`。
+
+```bash
+# 修复前复现：退出 1，18 failed（20 项夹具中 2 项旧实现已满足）
+python -m pytest -q tests/test_dual_rate_rework2.py --disable-warnings > before_fix2.log 2>&1
+# 修复后：退出 0，20 passed
+python -m pytest -q tests/test_dual_rate_rework2.py --disable-warnings > rework2_pytest.log 2>&1
+# 19 个文件合并回归（前轮 18 文件 + 本轮新增夹具）：退出 0
+python -m pytest -q tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py \
+  tests/test_dual_rate_rework2.py tests/test_follower_traction_handoff.py tests/test_train_env.py \
+  tests/test_fleet_decompose.py tests/test_p3_discrete_ab.py tests/test_p3_ab_pair.py \
+  tests/test_fleet_bc_initial_speed.py tests/test_cover_agent_wiring.py \
+  tests/test_formation_observation_schema.py tests/test_logging_metrics.py \
+  tests/test_per_agent_critic.py tests/test_paired_reward_collector.py tests/test_handoff_pair.py \
+  tests/test_resume.py tests/test_pilot_resume.py tests/test_mappo_train.py \
+  tests/test_train_fleet_env.py --disable-warnings > regression_and_rework_pytest.log 2>&1
+```
+
+- 入口测试：临时夹具调 `scripts/probes/paired_reward_collector.py` 四次（`verify_rework2_cli.py`，日志 `rule_only_cli.log`）：learned YAML+learned 包+`--rule-only` 返回 1，原因写入中断标记且含 `--rule-only`/`learned`；纯旧规则路径、显式 rule 臂 `--rule-only`、正常 learned 均返回 0 并产出轨迹。
+- 烟测与恢复最大差：`parallel_smoke.log`、`serial_resume_smoke.log`、`collector_smoke.log` 通过；`resume_diff.log` 各模型/优化器最大差 `0.0`。
+- 文档逐文件清单：`manifest_check.log` 记录清单自身 SHA-256 `OK` 且 555 个受保护文件 `diff` 返回 0。
+- 门禁与空白：`check_all.log` 为 `[GATE OK]`；`whitespace_check.log` 记录 `git_rc=0 py_rc=0`。
+
+## 2026-12-19 · 检查点恢复独立复核
+
+验收方，WSL `traffic_rl_project/`，`/home/chano/miniconda3/envs/traffic_rl/bin/python`，PyTorch 2.5.1+cu121，本机 CPU 单线程和 CUDA。核对 `before_fix2.log` 末尾 18 个失败用例、`rule_only_cli.log` 的明确拒绝原因及三个正常入口，按上方「交接指纹：逐文件核对」实跑，清单自身及 555 个文件一致，退出 0。
+
+**可重复的故障**（仅内存合成样本与临时文件，未开启实验窗口）：
+
+- 正常 CUDA 保存再读：learned 报 `TypeError: RNG state must be a torch.ByteTensor`，目标慢策略首参数已改变。`fast_chase_agent.py:171,740–741,778–779` 的私有生成器在 CPU，校验将状态转到 CPU，但写入时又使用按 CUDA 映射的原张量。rule 复合包读回成功，但改变 CUDA 种子后不能恢复原 CUDA 随机流，下一慢动作不同。`mappo_agent.py:524–525,945–950` 的慢采样在策略设备上，存档只见全局 CPU Torch 状态。结论仅限本机同设备恢复。
+- CPU 合成更新一次后，慢/快 Adam 分别有 26/16 项参数状态。旧反例（快随机状态损坏、首权重为 None、空参数组）均在写入前拒绝。快 Adam 首项 `exp_avg` 换成长度 3 张量时，加载成功，到下一合成更新才出现 3 与 8 的维度错误；填 NaN 后更新产生非有限参数。`base_agent.py:56–78` 的临时 Adam 能读入字典不代表动量可用。快权重首元素 NaN 在复合包和 worker 均被接受，确定性 `v_req_mps` 非有限。
+- `weights_only=True` 仍读取 `fast_training_step`。设为 None 时加载报错，目标慢权重已改变。仅权重模式应忽略训练计数；恢复完整训练状态才需要该字段。正常 CPU 恢复、仅权重与旧慢包正例可加载。
+
+**复跑命令**：在上述目录，用项目 Python 执行整段。每项独立检查；退出 1 表示至少有一项未过。合成更新复用上一轮夹具。不得把 CUDA 不可用当成通过。
+
+```bash
+/home/chano/miniconda3/envs/traffic_rl/bin/python - <<'PY'
+import copy, tempfile, runpy, random
+from pathlib import Path
+import numpy as np
+import torch
+from src.algorithms.fast_chase_agent import FastChaseAgent
+from src.algorithms.mappo_agent import MAPPOAgent
+from src.trainer.dual_rate import DualRateFleetAgent
+
+torch.set_num_threads(1)
+torch.manual_seed(41)
+np.random.seed(41)
+random.seed(41)
+helpers = runpy.run_path("tests/test_dual_rate_rework2.py")
+feed = runpy.run_path("tests/test_dual_rate_rework.py")["_feed_bundle"]
+
+def updated():
+    agent = helpers["_bundle"]()
+    feed(agent)
+    agent.slow.update()
+    agent.fast.update()
+    return agent
+
+def cuda_bundle(arm):
+    slow = MAPPOAgent(num_drones=3, obs_per_drone=12, act_per_drone=2,
+                      device="cuda", critic="per_agent", decision_interval=10,
+                      physics_dt=0.1)
+    fast = FastChaseAgent(num_followers=2, device="cuda") if arm == "learned" else None
+    return DualRateFleetAgent(slow, fast, arm)
+
+def cuda_roundtrip(arm, path):
+    assert torch.cuda.is_available(), "CUDA unavailable"
+    torch.manual_seed(27)
+    a, b = cuda_bundle(arm), cuda_bundle(arm)
+    a.save(path)
+    state = torch.cuda.get_rng_state().clone()
+    obs = np.ones(36, np.float32)
+    expected = a.slow.select_actions(obs)[0]
+    if a.fast:
+        fast_z = a.fast.act(np.ones((2, 8), np.float32))["z"]
+    torch.cuda.manual_seed(849)
+    b.load(path)
+    assert torch.equal(state, torch.cuda.get_rng_state()), "CUDA RNG not restored"
+    assert np.array_equal(expected, b.slow.select_actions(obs)[0]), "slow action drift"
+    if b.fast:
+        assert np.array_equal(fast_z, b.fast.act(np.ones((2, 8), np.float32))["z"])
+
+def cpu_check(case, path):
+    src, dst = updated(), updated()
+    worker = case == "worker_nan"
+    ck = copy.deepcopy(src.weights_payload() if worker else src._checkpoint_payload())
+    f = ck["fast" if worker else "fast_chase"]
+    if case in ("moment_shape", "moment_nan"):
+        item = next(iter(f["fast_optimizer_state_dict"]["state"].values()))
+        if case == "moment_shape":
+            item["exp_avg"] = torch.zeros(3)
+        else:
+            item["exp_avg"].fill_(float("nan"))
+    elif case == "weights_only":
+        f["fast_training_step"] = None
+        torch.save(ck, path)
+        dst = helpers["_bundle"]()
+        dst.load(path, weights_only=True)
+        for side in ("slow", "fast"):
+            a, b = getattr(src, side), getattr(dst, side)
+            helpers["_equal_nested"](a.policy.state_dict(), b.policy.state_dict())
+            assert b.training_step == 0 and not b.optimizer.state
+        return
+    else:
+        sd = f["policy" if worker else "fast_policy_state_dict"]
+        next(iter(sd.values())).flatten()[0] = float("nan")
+    before = helpers["_capture"](dst)
+    fast_before = helpers["_capture_fast"](dst)
+    if not worker:
+        torch.save(ck, path)
+    try:
+        dst.load_weights_payload(ck) if worker else dst.load(path)
+    except (ValueError, RuntimeError, TypeError):
+        helpers["_assert_bundle_unchanged"](before, fast_before, dst)
+    else:
+        raise AssertionError("invalid state accepted")
+
+failed = []
+with tempfile.TemporaryDirectory() as tmp:
+    for case in ("rule", "learned", "moment_shape", "moment_nan",
+                 "policy_nan", "worker_nan", "weights_only"):
+        try:
+            check = cuda_roundtrip if case in ("rule", "learned") else cpu_check
+            check(case, str(Path(tmp) / (case + ".pt")))
+            print(case, "PASS")
+        except Exception as error:
+            failed.append(case)
+            print(case, "FAIL", repr(error))
+raise SystemExit(int(bool(failed)))
+PY
+```
+
+**验收方实跑回执**：上段整段运行退出 1，`rule` 随机状态不一致，`learned` 报 ByteTensor 类型错误，`moment_shape`、`moment_nan`、`policy_nan`、`worker_nan` 均接受了非法状态，`weights_only` 报 `int(None)`。对照回归为「双频返修第二轮」所列 19 文件，在 WSL 的项目 Python 下加 `OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` 和 pytest 参数 `-o addopts= --tb=short`，退出 0，`206 passed in 214.20s`。测试集合不同，七项未计入 206。
+
+## 2026-12-19 · 检查点恢复返修
+
+工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`，PyTorch 2.5.1+cu121，本机 CPU 与 CUDA（`torch.cuda.is_available()=True`）。开工与交回各运行上级「交接指纹：逐文件核对」的 555 文件清单，清单自身 SHA-256 `OK`、逐文件 `diff` 无输出，退出 0。本轮不新建输出证据目录，原始输出摘要如下。
+
+```bash
+# 接手/交回清单核对（WSL 仓库根）：555 文件一致，退出 0
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/handoff_traction_20261218/chase_dual_rate_recheck_20261219/protected_docs.sha256
+  echo "873840474ab24007ae71d77dc09623a04ad32b59fe8734d8bf35f7555c475ca4  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+# 工前复现七用例（将上方「检查点恢复独立复核」代码段原样写入会话临时脚本运行）：
+# 退出 1；输出：
+# rule FAIL AssertionError('CUDA RNG not restored')
+# learned FAIL TypeError('RNG state must be a torch.ByteTensor')
+# moment_shape FAIL AssertionError('invalid state accepted')
+# moment_nan FAIL AssertionError('invalid state accepted')
+# policy_nan FAIL AssertionError('invalid state accepted')
+# worker_nan FAIL AssertionError('invalid state accepted')
+# weights_only FAIL TypeError("int() argument must be a string, a bytes-like object or a real number, not 'NoneType'")
+# 新增回归在旧实现上：退出 1，14 failed / 1 passed in 33.38s
+python -m pytest -o addopts= -q tests/test_dual_rate_rework3.py --disable-warnings --tb=short
+# 修复后七用例：退出 0；输出：
+# rule PASS
+# learned PASS
+# moment_shape PASS
+# moment_nan PASS
+# policy_nan PASS
+# worker_nan PASS
+# weights_only PASS
+# 修复后新增回归：退出 0，15 passed in 29.55s
+python -m pytest -o addopts= -q tests/test_dual_rate_rework3.py --disable-warnings --tb=short
+# 原 19 文件 206 项加新增回归，OMP_NUM_THREADS=1 MKL_NUM_THREADS=1：退出 0，221 passed in 174.88s
+python -m pytest -o addopts= -q tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py \
+  tests/test_dual_rate_rework2.py tests/test_dual_rate_rework3.py \
+  tests/test_follower_traction_handoff.py tests/test_train_env.py tests/test_fleet_decompose.py \
+  tests/test_p3_discrete_ab.py tests/test_p3_ab_pair.py tests/test_fleet_bc_initial_speed.py \
+  tests/test_cover_agent_wiring.py tests/test_formation_observation_schema.py \
+  tests/test_logging_metrics.py tests/test_per_agent_critic.py tests/test_paired_reward_collector.py \
+  tests/test_handoff_pair.py tests/test_resume.py tests/test_pilot_resume.py \
+  tests/test_mappo_train.py tests/test_train_fleet_env.py --disable-warnings --tb=short
+# 项目门禁：退出 0，末行 [GATE OK] 全部守卫通过
+bash scripts/check_all.sh
+# 空白与 diff 检查：均退出 0，git diff --check 无输出，5 个改动/新增文件 trailing whitespace issues: 0
+```
+
+- 新增测试名：`test_cuda_roundtrip_restores_device_and_private_rng`（CUDA，rule/learned）、`test_corrupt_optimizer_momentum_rejected_atomically`（CPU，快慢 Adam 形状/NaN）、`test_nonfinite_weights_rejected_atomically`（CPU，快慢策略/价值与 worker）、`test_weights_only_ignores_invalid_training_counts_but_full_rejects`（CPU）、`test_initial_package_without_momentum_is_valid_and_loadable`（CPU）、`test_cuda_corrupt_rng_state_rejected_atomically`（CUDA）。
+- 清单核对输出：`protected_docs.sha256: OK`；`diff` 无输出（555 个受保护文件逐项一致）。门禁输出末行：`[GATE OK] 全部守卫通过`。
+
+## 2026-12-20 · 双频实现验收
+
+验收方独立复跑，WSL `traffic_rl_project/`，PyTorch 2.5.1+cu121，本机 CPU 与 RTX 4050 Laptop GPU。交回时旧清单自身及 555 个受保护文件全部一致。上节交付记录是摘要，未按要求另存修复前后完整日志。原七个故障有验收方前轮实跑记录；本次另存当前版本输出，未倒填改前日志。
+
+证据目录 `outputs/logs/review/handoff_traction_20261218/chase_dual_rate_acceptance_20261220/`。下列命令均退出 0：
+
+| 命令或复跑入口 | 结果 | 证据目录内文件 |
+|---|---|---|
+| 原样执行本页「检查点恢复独立复核」的七用例代码块 | 七项全部 PASS，含 CUDA 两臂；该组与 pytest 覆盖重叠，不累加 | `independent7.log` |
+| 用项目 Python 执行上节 20 文件合并 pytest 命令，`OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` | `221 passed in 100.77s` | `regression221.log` |
+| 同环境单独跑 `python -m pytest -o addopts= -q tests/test_checkpoint_protocol.py --disable-warnings --tb=short` | `6 passed in 7.65s`，含旧裸包和共享基类 | `protocol.log` |
+| 下方合成恢复核对 | CPU、CUDA 各自逐值一致；另在 CPU 上读入 CUDA 存档，快慢策略及价值网络四套权重一致 | `synthetic_resume.py.txt`、`resume.log` |
+
+合成恢复：种子 71，快私有种子 31，批量 2，单轮更新。先更新一次并采样再保存，连续分支再采样、更新和采样；改全局种子为 981 后新建实例，加载后走同样步骤，不手工回拨。比较加载时及第二次更新后的完整复合包、两次随机动作和损失；慢、快 Adam 分别有 26、16 项参数状态，设备内最大差均为 0。未比较不同设备的训练数值，未做生产续训。
+
+```bash
+audit=outputs/logs/review/handoff_traction_20261218/chase_dual_rate_acceptance_20261220
+sha256sum -c "$audit/checked_files.sha256"
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /home/chano/miniconda3/envs/traffic_rl/bin/python - < "$audit/synthetic_resume.py.txt"
+```
+
+**下一次交接指纹**：验收方同步计划后，与旧快照相比只有 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 变化。以下为新基准，WSL 仓库根目录执行；旧清单只用于追溯。差异只报告，执行方不更新基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/handoff_traction_20261218/chase_dual_rate_acceptance_20261220/protected_docs.sha256
+  echo "ee25b7beafbc400031435f8c78cf3d82bce0c56ef51ecdf46ff13445ad5fc0a6  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-20 · 双频 D1–D3 本地探针
+
+工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`，PyTorch 2.5.1+cu121，本机 CPU 与 CUDA（`torch.cuda.is_available()=True`）。按本轮批准只执行 D1–D3 本地探针；不执行 D4/D5、训练、整程评估、真实 BC 拟合、云资源或提交推送；未改 `src/`，未新建输出目录，只新增探针脚本并写白名单三份文档。
+
+```bash
+# 会话临时输出路径，仓内不保留输出文件
+python scripts/probes/chase_dual_rate_d_probe.py \
+  --out /mnt/c/Users/chano/AppData/Local/Temp/opencode/d_probe.json
+# 退出 0；overall_pass=true（D1/D2/D3 全通过）
+python -m py_compile scripts/probes/chase_dual_rate_d_probe.py
+# 退出 0
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python -m pytest -o addopts= -q \
+  tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py \
+  tests/test_dual_rate_rework2.py tests/test_dual_rate_rework3.py \
+  tests/test_follower_traction_handoff.py tests/test_train_env.py tests/test_fleet_decompose.py \
+  tests/test_p3_discrete_ab.py tests/test_p3_ab_pair.py tests/test_fleet_bc_initial_speed.py \
+  tests/test_cover_agent_wiring.py tests/test_formation_observation_schema.py \
+  tests/test_logging_metrics.py tests/test_per_agent_critic.py tests/test_paired_reward_collector.py \
+  tests/test_handoff_pair.py tests/test_resume.py tests/test_pilot_resume.py \
+  tests/test_mappo_train.py tests/test_train_fleet_env.py --disable-warnings --tb=short
+# 退出 0；221 passed in 98.31s
+bash scripts/check_all.sh
+# 退出 0；末行 [GATE OK] 全部守卫通过
+# 新基线 555 文件清单（WSL 仓库根，清单哈希 ee25b7be...）：清单自身 OK，diff 无输出，退出 0
+```
+
+**D1 读数**：16 个输入文件 SHA-256 已记录（下表）。`parse_experiment_yaml` 读回 `num_trains=3`、`decision_interval=10`、`v_min=11.111`、`v_max=20.833333333333332`（40/75 km/h）、`target_speed` 派生 57.5 km/h、YAML 无快策略键且默认关闭；显式开启规则供给的环境读回 `follower_chase_fast_policy=True`、`follower_chase_fast_supply='rule'`、`observation_schema.follower_chase_fast_obs_dim=8`。`scripts/check_start_conditions.py --experiment configs/experiments/formation_ed_ab_3train_1plus108.yaml` 退出 0、末行 `[PASS] 起点口径链一致`。§0.8.2 G1 不适用（非训练窗、0 更新、无整程、无云；正式训练窗仍须过闸）；执行闸记录在跑训练/探针进程为空，训练/整程/云授权标志均为 false。
+
+**D2 读数**：生产 YAML `env_cfg`（`max_steps=4`、`record_ed_audit=True`）对照默认无快键与显式 `follower_chase_fast_policy=False`：schema 均无 `follower_chase_fast_policy`/`follower_chase_fast_supply` 键，info 均无 `fast_chase_events`；reset 观测最大差 `0.0`，4 个原始步的观测/奖励/执行动作/审计最大差全部 `0.0`。
+
+**D3 读数（生产配置脚本化快请求 4 步）**：
+
+| 原始步 | 跟随列 | b | v_req_mps → 钳后 | coord_vmin_adj | decoded_v_bound_min | safety_events | actions_modified |
+|---:|---:|---:|---|---:|---:|---|---|
+| 0 | 1 | 0 | 15.0（关） | 0.0067 | 0.0067 | etcs_ebi | true |
+| 0 | 2 | 0 | 15.0（关） | -0.0459 | -0.0459 | etcs_ebi | true |
+| 1 | 1 | 1 | 25.8333 → 20.8333 | -0.0203 | 9.7223 | etcs_permitted | true |
+| 1 | 2 | 1 | 25.8333 → 20.8333 | 0.0069 | 9.7223 | etcs_permitted | true |
+| 2 | 1 | 1 | 16.111 → 16.111 | -0.0161 | 5.0 | etcs_permitted | true |
+| 2 | 2 | 1 | 16.111 → 16.111 | 0.0145 | 5.0 | [] | false |
+| 3 | 1 | 0 | 15.0（关） | -0.0143 | -0.0143 | etcs_permitted | true |
+| 3 | 2 | 0 | 15.0（关） | -0.0139 | -0.0139 | etcs_permitted | true |
+
+- 列序每步 `ti=[1,2]`；全部 8 事件解码公式吻合；`b=0` 负 coord 原样保留；`b=1` 超上限钳到 `v_max−v_min=9.7223`；改幅到 16.111 后解码 5.0；下一步 `b=0` 立即撤销回 coord。
+- 同状态配对 `b=0` vs `b=1`（常量 `v_req=v_max`，2 步）：step0 后观测逐值相同；step1 ti1 在相同状态下 `controller_final_ed` `[1.0]`（关）vs `[0.0]`（开），`actual_loco_ed` `[1.0]` vs `[0.75]`，两侧安全事件均 `etcs_permitted`——请求改变控制器并到达实际出力，同时安全层保留最终修正权。安全层例子：step0 ti2 `env_final_ed=[0.0]` 在 `etcs_ebi` 下实际 `actual_loco_ed=[1.0]`；脚本化 step2 ti2 实际牵引力最大 2698.48 N、空气力最大 797.10 N，力字段全部有限。
+- 规则 chase 禁用/无 fallback：快策略 `b=0` 4 步与 `follower_chase_lift_ablation=True` 的观测/奖励/执行动作/审计最大差均为 `0.0`；缺 provider 抛 `RuntimeError: ... no rule fallback is allowed`；provider 缺 `b/v_req_mps` 抛 `ValueError: ... missing required field(s) b/v_req_mps`。
+- 双频采样 `n=1/9/10/11`：慢决策 `ceil(n/10)`、慢样本行 `3×ceil(n/10)`、快样本行 `2n`（每条快样本形状 `[2,8]`）、末步 done、慢/快奖励和均等于原始步奖励和；`log_prob` 重算最大差 `0.0`，关步占位 z 不影响 log_prob（差 `0.0`），掩码行价值扰动对有效行优势/回报最大差 `0.0` 且掩码行优势 `0.0`；learned 事件 `ti=[1,2]`、事件 log_prob 重算差 `0.0`。
+- 串并行/评估/恢复：固定慢动作流 5 步，worker 与串行 fast buffer 均 5 条、最大差 `0.0`；确定性评估重复调用动作/价值/log_prob 逐值一致且全局与快私有 RNG 状态均不变；不同种子新实例载入复合包后下一慢动作、快 `b/z/log_prob` 与归一化计数一致。
+
+**D1 输入 SHA-256**：
+
+```
+6224f8c7c8a8da702f20f12c666c736abaad9f9fd9427dce404bd3aa64220058  src/environments/train_fleet_env.py
+fc3e332746969530967f2759c54346a2e92cfbde9d2b80a7dc3c1c64dda3a91c  src/trainer/dual_rate.py
+2ba2474698f287d9f5015b97c7c282b52c3c0e22d2a8d92b110e0363db74f378  src/algorithms/fast_chase_agent.py
+d357f64c8f3776fb75ed4a98f3cf820678ffcc1f8d990d08c440e03dd25d02b6  src/algorithms/mappo_agent.py
+60859504c72047c893af7bdfc4f5a966f6e9fd8c62c5ab59a3ddf0d4a04e31bd  src/algorithms/base_agent.py
+90ede55245f94860b6edabe2af46f6c44d17f673b45272268cab20ef39634bcd  src/trainer/specs/fast_chase_spec.py
+72b2a785953e1af2e781d8f81668e2cee850b93962356d7a539f99cdd06ae89d  src/trainer/parallel_rollout.py
+fbd35243311393a626386c37eba48964ce1213025bffbd3143910a52d3ab9417  src/trainer/train_runner.py
+a48bc53c2c6955f11b89cce289a05f73ed0eda4deb679353c64a80b45de53b46  src/evaluation/evaluate_decompose.py
+9510c92889ec4aab2c21106cc3942675c645eea126f7756be00134a9c57a37cf  scripts/probes/paired_reward_collector.py
+0b5f43a94c7b09ae209779c981c3268c9c7e0017ecf00ac10b43f43edc19f393  scripts/probes/chase_dual_rate_d_probe.py
+f4961f8baed79d9574ce9bb12e259975899908b77dc617b0d7a2378d9c35f684  configs/experiments/formation_ed_ab_3train_1plus108.yaml
+68383221b70378cc952fa2fa0f7cced4da08c750b122acb1d478fb6825429575  tests/test_fast_chase_dual_rate.py
+6d8baff20dd0d79f1cbd94d7fc0b09c2048377fba5b2fa289c6a19503b0ed603  tests/test_dual_rate_rework.py
+26394d83ee50e78049d6996fa9b03df2e36883fc60fad6664ae4e5363ad3407d  tests/test_dual_rate_rework2.py
+b3953bec861c3a1bb13e4c28e380fdc0de111b4f73b69271e18ff063b5dda74b  tests/test_dual_rate_rework3.py
+```
+
+**边界**：以上为短本地探针读数，不作峰值/安全、整程或训练判据；D4 短窗、D5 归档/故障分流/整程预算未执行；正式训练窗前仍缺独立 `methodologist`。
+
+## 2026-12-20 · 双频控制权探针复核
+
+验收方只读核查现有交付物，并用模拟数据检验比较器、配对判断和入口分流。未启动实际 D 探针、仿真或训练。原始临时文件已逐字节复制到 `outputs/logs/review/handoff_traction_20261218/chase_dual_rate_d_review_20261220/`：`d_probe.json`（SHA-256 `890497785ea370b3dbbe4086bb7278750e1cc039fea4dfc0cebdbe8a53dfccea`）、`d_probe_stdout.log`（UTF-16，起点检查中文行乱码，以 JSON 为准）。`offline_negative_checks.json` 为本次模拟反例结果，不能当作列车实测数据。
+
+- **来源**：Windows Python `hashlib.sha256` 对照 JSON 与上节 16 项清单，工作区逐项一致；B 验收 22 项文件及证据、555 项文档清单一致。H1 原配置 `outputs/checkpoints/formation_10kt_1plus108/handoff_traction_s2_20261218_100404/H1/experiment.yaml` 的 SHA-256 为 `591b58ec982694a95a4f33456e6e5c7cf3939db2b8a7c74453a963b650bdda4b`。该配置含 `follower_traction_handoff: true`。`chase_dual_rate_d_probe.py:45,74–78,343–350,453–474` 取通用主配置，未传此键；`train_fleet_env.py:619–620,2512–2536` 缺省为关，保留规则补发路径。原报告没有 H1 实例属性读回。
+- **复算**：按 `step,ti` 检查 4 步 8 事件及 `b=0` 保留、`b=1` 钳位后取最大值，解码最大差 0；1/9/10/11 步的快慢样本计数和末步终止相符，分支奖励和与原始和的最大差 0。D2 只有两种关闭写法的差值摘要，无法从原始数组重算。
+- **配对读数**：`paired_control_probe` 两臂从 step 0 就分别常关、常开；step 0 中列控制器请求已为 1 和 0。step 1 中列 `actual_loco_ed` 为 1 与 0.75，这是送入物理的电制动比例（`train_env.py:787–790,818–820`），不是牛顿值。8 条配对事件的牵引力最大绝对值全部为 0，均未保存电制动力。该步中列空气制动力最大绝对值分别为 811.518 和 811.188 N，前缀不同，不能归因于当步单一请求。2698.482 N 属于另一次 `scripted_control_probe` 的 step 2 尾列，慢动作为零，控制器 ED 为 0，环境 ED 为 −0.005444975；与旧规则注入路径相符。
+- **判定器反例**：WSL 项目 Python 用 `ast.parse` 仅取探针的 `_flatten_values`、`_max_diff`、`_force_max`、`_run_paired_control_probe`、`main`，不导入或运行真实环境。分别比较 `[NaN]` 与 `[1.0]`、全零 `(2,2)` 与 `(4,)`、两侧 `None`，均返回 `equal=true`、最大差 0。将配对记录送入模拟环境，保留指令与安全事件，固定观测相同，双方每条记录的牵引、电制动、空气力均为 `[0]、[0]、[100] N`，配对六项仍全真。用三个记录调用的替身依次返回 `pass=False/True/True`，入口返回 1，但实际调用序列仍为 D1、D2、D3。离线脚本第一次漏导入 Torch，补齐后退出 0，以上为成功执行的结果。
+- **授权核对**：交付方回执称已获批。现行 ADR-132 与计划仅载 B 授权，脚本 `main` 的 `approved` 是固定字符串，不能据此认定已获授权。补验待负责人确认。
+
+## 2026-12-20 · 双频 D1–D3 补验
+
+工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`，PyTorch 2.5.1+cu121，本机 CPU 与 CUDA。按更新后的 [RESULT](RESULT.md)「待确认的补验清单」1–4 重新执行 D1–D3 本地补验；不执行 D4/D5、真实 BC 拟合、训练、整程或云资源。保留验收方离线反例为负测，新增 `tests/test_chase_dual_rate_d_probe.py`。
+
+```bash
+# 独立证据目录：outputs/logs/review/chase_dual_rate_d_supplement_20261220/
+# 其中 command.txt 记录完整命令（--approval-basis 为负责人 2026-12-20 指示，
+# --legacy-env-path 为从 git HEAD 提取的旧路径参考包装，
+#  --evidence-dir 为该目录）
+/home/chano/miniconda3/envs/traffic_rl/bin/python scripts/probes/chase_dual_rate_d_probe.py \
+  --approval-basis "owner 2026-12-20 指示：未通过，文档已更新，重新执行；补验范围按 docs/logs/RESULT.md「待确认的补验清单」1–4（仅 D1–D3 本地探针与对应测试，不授权 D4/D5、训练、整程、BC 拟合或云资源）" \
+  --legacy-env-path outputs/logs/review/chase_dual_rate_d_supplement_20261220/reference_train_fleet_env_83b2b53.py \
+  --evidence-dir outputs/logs/review/chase_dual_rate_d_supplement_20261220
+# 退出 0；evidence_dir/exit_code.txt 内容 0；probe_stdout.log 汇总 overall_pass=true
+python -m py_compile scripts/probes/chase_dual_rate_d_probe.py
+# 退出 0
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 python -m pytest -o addopts= -q \
+  tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py \
+  tests/test_dual_rate_rework2.py tests/test_dual_rate_rework3.py \
+  tests/test_chase_dual_rate_d_probe.py tests/test_follower_traction_handoff.py \
+  tests/test_train_env.py tests/test_fleet_decompose.py tests/test_p3_discrete_ab.py \
+  tests/test_p3_ab_pair.py tests/test_fleet_bc_initial_speed.py \
+  tests/test_cover_agent_wiring.py tests/test_formation_observation_schema.py \
+  tests/test_logging_metrics.py tests/test_per_agent_critic.py \
+  tests/test_paired_reward_collector.py tests/test_handoff_pair.py tests/test_resume.py \
+  tests/test_pilot_resume.py tests/test_mappo_train.py tests/test_train_fleet_env.py \
+  --disable-warnings --tb=short
+# 退出 0；232 passed in 109.86s（含新增负测 11 passed）
+bash scripts/check_all.sh
+# 退出 0；[GATE OK]
+# 新基线受保护文档清单（清单哈希 ee25b7be...）：清单自身 OK、diff 无输出、退出 0
+```
+
+- 关键哈希：H1 `experiment.yaml` `591b58ec982694a95a4f33456e6e5c7cf3939db2b8a7c74453a963b650bdda4b`；探针脚本 `2387af8caf61fe69227bf72a14ea893a60d8b2d1efa2249f8f3689a371713cf1`；新增负测 `d385e253930d6f8e02b80d988ce45531d95dcc94ff8550efbf406dc60370feb9`；旧路径参考文件 `e1494e63ca97425ab96ceca9f0cb8350c6a4605711731c8397f0838b339306df`（git HEAD `83b2b53eb754cd7091a7b5fd9cd097f4b3bd6454` 的 `train_fleet_env.py`）；证据清单 `evidence_sha256.txt` 自身 SHA-256 `1399c01384f5e0305296b78fc9d1620dbe6eede71302bd2be4655726708be87d`（20 个文件逐项校验通过）。
+- **D1**：从 H1 派生 learned/rule 两版配置，差异均只有新增 `follower_chase_fast_policy=true` 与 `follower_chase_fast_supply`；运行时读回 `follower_traction_handoff=True`、`follower_chase_fast_policy=True`、learned/rule 供给、观测维度 8 及 8 字段/单位/时序/位置变换、`v_min=11.111 m/s`、`v_max=20.8333 m/s`（75.0/39.9996 km/h）、`num_trains=3`、`decision_interval=10`、`formation_relative_speed_obs=False`。真实 `LearnedFastProvider` 与 `RuleFastProvider` 回调均挂载读回成功。`check_start_conditions.py` 对 H1 退出 0 `[PASS]`。记录调用方批准依据；脚本无硬编码批准字段。进程检查可用、无冲突；`tests/test_chase_dual_rate_d_probe.py` 锁定 D1 失败、进程检查不可用或冲突时 `skipped_stages=['D2','D3']` 且 D2/D3 调用次数为 0。
+- **D2**：三臂（默认省略快键、显式关闭、旧路径参考包装）在 H1 配置、固定零动作、4 步下的 reset 观测/状态与每步观测/奖励/执行动作/审计/状态均逐值一致（严格比较器首个差异为空）；原始数组写入 `d2_raw_records.json` 与 `d2_raw_arrays.npz`，逐字段比较与首个差异写入 `d2_result_and_first_diffs.json`。旧路径参考与新闻两臂导入同一套当前物理/控制/安全模块（各模块哈希见 `d2_result_and_first_diffs.json.legacy_reference.physics_sha256`）。严格比较器负测对 NaN vs 1、NaN vs NaN、Inf vs Inf、形状不符、None vs None、空数组、空列表、缺失键、审计结构不一致均判 `equal=false` 并记录首个差异；新增 pytest 负测覆盖同组反例。
+- **D3（H1 固定前缀单点分叉；原始逐事件见 `d3_events.json`，配对差含完整 N 数组见 `d3_pairs.json`）**：
+
+| 场景 | 分叉点（列/步骤）与请求差 | 解码下界差 | 控制器/环境/实际 ED | 原始力配对差（max abs, N） | 判定层 |
+|---|---|---|---:|---|---|
+| 开 | ti1 / step3：off → on `v_req=16.111` | `0.000762→5.0`（差 4.999） | `1.0→0.389812`（差 0.610188） | 电制动力首项 `-500754.62→-194409.80`，差 306344.83；空气力 0.767；断面力 531226.44；牵引力 0 | 到达物理输入与实际力 |
+| 改幅 | ti1 / step3：on 16.111 → on 20.8333 | `5.0→9.7223`（差 4.722） | `0.389812→0`（差 0.389812） | 电制动力 194409.80；空气力 0.697；断面力 430005.36；牵引力 0 | 到达物理输入与实际力 |
+| 撤销 | ti1 / step3：on 16.111 → off | `5.0→-0.01434`（差 5.014） | `0.75→1.0`（差 0.25） | 电制动力 125481.37；空气力 0.408；断面力 411096.16；牵引力 0 | 到达物理输入与实际力（双方 `etcs_permitted` 修正后） |
+| 保护否决 | ti1 / step1：on 16.111 → on 20.8333 | `5.0→9.7223`（差 4.722） | 控制器/环境指令差 `0.601559→0`；实际 ED 均 `0.75` | 电/空/牵/车钩力全 0 | `etcs_permitted` 安全层将两臂都钳到 0.75，差异被安全层抵消 |
+| 尾列控制点 | ti2 / step3：off → on 16.111 | `0.006046→5.0`（差 4.994） | 控制器/环境/实际 ED 均不变（0/0/0.75） | 全 0 | 控制器输出前已抵消 |
+
+- D3 各场景分叉前 reset 观测、状态、控制器历史、全局 torch/numpy/python RNG 状态与分叉前全部事件逐值一致；受控列分叉控制点观测（`obs`/`obs_detail`/`coord_vmin_adj`）一致；请求表仅在指定 `(step,ti)` 单点不同；所有事件含完整非空有限的原值字段（`controller_*`、`env_final_*`、`actual_loco_ed`、`actions_modified`、`safety_events`、`actual_tractive_n`、`actual_ed_n`、`actual_air_n`、`actual_coupler_interface_n`）。牵引力在固定零慢动作下两臂均为 0：H1 牵引 handoff 需要慢策略负 `ed_mod`，本探针不要求快策略越过 H1 产生牵引；H1 下快请求已实际改变电制动力/空气力/断面力原始 N 值。脚本注入在事件中标注 `scripted_injection`；真实快网络为无已训练快权重时的可复现随机初始化 `FastChaseAgent`（seed `20261220`，未训练，权重 SHA-256 `ac5c6d26b370aca7d3d830f706594914162557ec5c8d898a2f1d6b7026313c9a`），经 `LearnedFastProvider` 产出 8 条完整事件并含 log_prob/二值开关；`RuleFastProvider` 产出 8 条事件，与专家标签最大差 0。
+- D3 其余机制检查：`n=1/9/10/11` 慢决策/慢样本行/快样本行计数、末步 done 与奖励和一致；`log_prob` 重算差 0、关步占位无关、GAE 掩码行扰动不影响有效行（差 0）；串并行 5 步 fast buffer 最大差 0；确定性评估重复动作/价值/log_prob 一致且 RNG 不变；复合包恢复后慢/快动作与归一化计数一致。
+- 证据目录文件：`command.txt`、`exit_code.txt`（0）、`probe_stdout.log`、`probe_stderr.log`、`run_meta.json`、`h1_experiment.yaml`（原始配置副本）、`derived_config_learned.yaml`、`derived_config_rule.yaml`、`config_diff_learned.json`、`config_diff_rule.json`、`input_sha256.json`、`d1_result.json`、`d2_result_and_first_diffs.json`、`d2_raw_records.json`、`d2_raw_arrays.npz`、`d3_result.json`、`d3_events.json`、`d3_pairs.json`、`reference_train_fleet_env_83b2b53.py`、`evidence_sha256.txt`。
+- **边界**：短本地 H1 固定前缀机制探针，不作峰值/安全、整程或训练判据；D4 短窗、D5 归档/故障分流/整程预算、真实 BC 拟合、训练、整程与云资源未执行；正式训练窗前仍缺独立 `methodologist`。
+
+## 2026-12-20 · 双频追距补验独立复核
+
+验收方在 WSL 的 `traffic_rl_project/` 下复跑新增测试、重算归档、离线回放网络并注入反例。没有运行列车仿真。原证据为 `outputs/logs/review/chase_dual_rate_d_supplement_20261220/`，独立复核目录为 `outputs/logs/review/chase_dual_rate_d_supplement_review_20261220/`。下列命令对应返修前版本；独立脚本校验原始代码哈希，返修后不能用改过的文件冒充原版本。
+
+```bash
+py=/home/chano/miniconda3/envs/traffic_rl/bin/python
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 "$py" -m pytest -o addopts= -q tests/test_chase_dual_rate_d_probe.py --disable-warnings --tb=short
+# 退出 0，11 passed in 5.68s
+review=outputs/logs/review/chase_dual_rate_d_supplement_review_20261220
+set -o pipefail
+"$py" "$review/offline_review.py" | tee "$review/offline_review.stdout"
+# 退出 0 = 完成复算及反例观测；反例中的 True 代表误放行。Torch 默认 6 线程。
+```
+
+- **来源**：20 份证据、26 项输入、7 项共享模块、B 验收 22 项清单均核对一致。旧版包装与 `git show 83b2b53:traffic_rl_project/src/environments/train_fleet_env.py` 逐字节相同。H1 原件和副本相同，派生配置只加两个快键，核对读回与命令、退出码 0、运行元数据。批准依据是交付方在命令和 LOG 记录的负责人补验指示；ADR-132 只批 B，不据此推定 D 后续授权。
+- **归档复算**：D2 三臂各 reset 加 4 步 JSON 一致，各 221 个 NPZ 数组同形同类型且字节一致。D3 共 88 条，72 条脚本事件逐项检查请求表、实际单点差、共同前缀、受控列观测与两列配对原值和差；全部事件按 H1 速度带重算解码，四类力形状为 109/109/109/108，有限。控制器历史及随机流以代码、存下的前缀状态摘要和比较记录核对，没有完整快照供独立逐值重算。中列有符号电制动力差见 [RESULT](RESULT.md)；撤销两臂 `etcs_permitted` 均出现，实际 ED 比例 0.75 和 1.0。保护否决两臂均 0.75；尾列控制器均为 0，这两组四类力差均为零。所有牵引力为零。
+- **来源区分**：以归档观测重建 seed 20261220 的随机网络，合并权重哈希及 8 次开关、请求、采样量和对数概率逐值一致，开 6 次；独立按专家公式复算规则臂 8 次均关。首次强制 OMP/MKL 单线程复核在权重哈希断言退出 1，按原探针命令默认线程重放通过；不能由此推断跨机结果或学习效果。
+- **离线反例**（行号指 `reviewed_sources.zip` 内探针）：D1 第 269 行跳过所有同名命令，模拟 `ps` 同时包含自己和另一探针时返回空表。第 443–451、570–581 行只查文件存在及 HEAD，未在导入前验证旧文件内容。D2 第 829、843–844、851–854、868–899 行按短臂比较，长度错误只写入未参与返回的 `all_equal`，状态放宽空值。用三臂记录替换采集、模拟 schema，原件通过；旧臂少末步已报 5 对 4 仍通过；三臂同将第一步中列电制动力置 None、空气力置空、删尾列审计这三例也分别通过。
+- **D3 离线反例**：从真实事件副本重做逐事件检查、配对、分类和 D3 总判定，其他子项复用归档。开启例四类力全改为相同后被正确拒绝。开启和保护否决分别删变体空气力末项，`max_abs_diff=None`，两例仍通过；尾列变体电制动力首项人为加 1 N 也通过。见第 535–567、925–929、1275–1302、1853–1891 行：缺长度约束，保护分支把不可比当作零，尾列只查到控制器/环境。以上故障均为内存注入，原始记录没有这些缺损。
+- **复核文件 SHA-256**：`offline_review.py` 为 `73a3ed8e8cacd5066edce30d4cf1bd00cf777dc40469f8810635907c022bfc60`；`offline_review.stdout` 为 `814e11fbb1d0f1d51ae529dea38e1a3a83bbd7cbfcc76875e83b66b6f59963e9`；`reviewed_sources.zip` 保存原探针和对应测试，为 `5a41899e81d15c060c181ba28a2f911b5903e031797b612ff9051f6a2040a33f`。
+
+**下一次交接指纹**：验收方同步计划前，旧基准 `ee25b7be…` 核验通过。同步后 555 项中仅 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 变化。下一轮按以下新清单执行，WSL 仓库根目录运行；差异只报告，执行方不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_d_supplement_review_20261220/protected_docs.sha256
+  echo "a2f8104bdee27b6b2c83d7ca0999ae6236b728d065dba669ad4e10a8764853d9  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-20 · 双频追距补验返修
+
+工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`，PyTorch 2.5.1+cu121。只做离线判定器与合成单测返修；**未启动环境、未重跑探针**，未改 `src/`、原归档、原清单或验收方反例；改动限 `scripts/probes/chase_dual_rate_d_probe.py`、`tests/test_chase_dual_rate_d_probe.py`、新独立证据目录及三份白名单文档。新证据目录 `outputs/logs/review/chase_dual_rate_d_probe_rework_20261220/`。
+
+```bash
+# 执行前后新指纹核查（WSL 仓库根）：清单自身及 555 项一致，退出 0
+bash /mnt/c/Users/chano/AppData/Local/Temp/opencode/manifest_check_new.sh
+# 依赖归档的离线复核（不启动环境/不重跑探针；使用原归档内存副本）：
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+/home/chano/miniconda3/envs/traffic_rl/bin/python scripts/probes/chase_dual_rate_d_probe.py \
+  --offline-review-archive outputs/logs/review/chase_dual_rate_d_supplement_20261220 \
+  --offline-review-out outputs/logs/review/chase_dual_rate_d_probe_rework_20261220
+# 退出 0；offline_review_exit_code.txt=0；D1/D2/D3 offline 全通过
+# 独立合成单测（不依赖归档；与上面分开执行）：
+/home/chano/miniconda3/envs/traffic_rl/bin/python -m pytest -o addopts= -q \
+  tests/test_chase_dual_rate_d_probe.py --disable-warnings --tb=short
+# 退出 0；pytest_synthetic.log 为 15 passed
+python -m py_compile scripts/probes/chase_dual_rate_d_probe.py
+# 退出 0
+bash scripts/check_all.sh
+# 退出 0；[GATE OK]
+# 原归档 chase_dual_rate_d_supplement_20261220/evidence_sha256.txt 校验仍返回 0（只读未改）
+```
+
+- 记录的程序/线程设置：离线复核与合成单测均在 `OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` 下执行；`torch_num_threads=1`、`torch_num_interop_threads=6`（见 `thread_settings.json`、`pytest_synthetic_thread_setting.txt`）。依赖归档的离线复核结果在 `offline_review_summary.json`、`offline_negative_checks.json`；合成单测日志/命令/退出码 `pytest_synthetic.log`（15 passed）、`pytest_synthetic_command.txt`、`pytest_synthetic_exit_code.txt`（0）分开存放。
+- **D1 复验**：模拟进程表下 `own_pid_only_clean` 得 `[]`；`other_probe_detected` 只报另一探针 PID/命令；`training_and_eval_detected` 报 `run_training.py` 与 `evaluate_decompose.py`；`ps` 抛错时返回不可用 `None`。旧包装固定 SHA-256 `e1494e63…306df` + `git show 83b2b53…` 原字节核对通过；篡改副本判 `legacy_reference_hash_mismatch` + `legacy_reference_git_bytes_mismatch`；含副作用恶意文件在导入前被拦截（哨兵未生成）。入口调用计数：`conflict_process`、`unavailable_process`、`wrong_legacy_reference` 三例均 `D1_pass=false`、`skipped_stages=['D2','D3']`、D2 与 D3 调用均为 0；`d2_failure_skips_d3` 为 D1 通过、D2 失败、`skipped_stages=['D3']`、D2=1、D3=0。
+- **D2 复验**：原归档三臂正例 `pass=true`（`all_required_arms_present`、`arms_complete_and_valid`、三组两两 `equal` 均真）。6 个注入负例均按预期拒绝并记录首错：`legacy_arm_missing_last_step` → `arm.legacy_old_path`/`record_count:4!=5`；`all_arms_ed_n_none_step1_middle` → `arm.default.records[1].state.trains[1].ed_n`/`none_value`；`all_arms_air_n_empty_step1_tail` → `…trains[2].air_n`/`empty_array`；`all_arms_drop_tail_audit_step1` → `ed_audit`/`audit_column_count:2!=3`；`all_arms_audit_missing_required_field` → `ed_audit[1].env_final_ed`/`missing_or_none`；`all_arms_state_none_step1` → `state.trains[0].pos`/`none_value`。
+- **D3 复验**：原归档 88 条事件正例 `pass=true`；事件数、列序、请求表/实发请求、解码/钳位与力形状全部按 H1 配置校验。10 个注入负例均拒绝并记录首错：开启与保护否决分别截短变体空气力末项 → `shape_mismatch:(108,)!=(109,)`；尾列变体电制动力首项 +1 N → `tail_canceled_at_controller.controller_output_unchanged`；开启四类力全改相同 → `open.reaches_physics_input_and_force`；删事件 → `amplitude.base.count:7!=8`；改实际请求 → `open.base.step0.ti1.request:actual_request_mismatch`；改解码 → `events[54].decoded_v_bound_min:decode_mismatch`；交换列序 → `open.base.column_order:events_order_mismatch`；缺失/None 空气力字段 → `events[14/54].actual_air_n:missing/none_value`。
+- **交付哈希**：探针脚本 `fa0d28ab2ec7696c8871cb8c95d4686b77bd44662d237811f3c89083772c697e`；合成测试 `328c2b396682da10a4dc8f4e19c2f51031fe756457c519f92cbb68a5c2b6c7bf`；新证据清单 `evidence_sha256.txt`（19 文件）自身 SHA-256 `6600721aca5bbaecaeaf4327cb1b6558b1e4b2ee7a1173cb4261bf045533020c`。新证据目录文件：`offline_review_command.txt`、`offline_review_stdout.log`、`offline_review_stderr.log`、`offline_review_exit_code.txt`、`offline_review_summary.json`、`offline_negative_checks.json`、`thread_settings.json`、`pytest_synthetic_command.txt`、`pytest_synthetic.log`、`pytest_synthetic_stderr.log`、`pytest_synthetic_exit_code.txt`、`pytest_synthetic_thread_setting.txt`、`manifest_check_intake.log`、`manifest_check_final.log`、`manifest_check_final_exit_code.txt`、`check_all.log`、`check_all_exit_code.txt`、`py_compile_exit_code.txt`、`old_archive_manifest_check_rc.txt`、`evidence_sha256.txt`。
+- **边界**：仅离线判定与合成单测，未启动列车仿真、未重跑探针；D4/D5、真实 BC 拟合、训练、整程、云资源与提交推送均未执行；短探针/离线判定不作峰值/安全或整程判据。
+
+## 2026-12-20 · 双频探针默认入口复核
+
+验收方在 `traffic_rl_project/` 下离线复核，未启动环境。原始补验 20 项与返修 19 项清单及其自身哈希均核实；原 26 个输入只有指定探针与测试变化。B 验收 22 项和上次独立复核文件一致。计划所载停点仍适用，555 项文档指纹沿用[上次复核末尾的 WSL 命令](#2026-12-20--双频追距补验独立复核)，清单 SHA-256 `a2f8104bdee27b6b2c83d7ca0999ae6236b728d065dba669ad4e10a8764853d9`。
+
+```bash
+# 以下为验收方已执行的命令。review 为只读证据，执行方另选新输出目录。
+py=/home/chano/miniconda3/envs/traffic_rl/bin/python
+review=outputs/logs/review/chase_dual_rate_d_rework_review_20261220
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 "$py" -m pytest -o addopts= -q tests/test_chase_dual_rate_d_probe.py --disable-warnings --tb=short
+# 退出 0，15 passed in 7.72s
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 "$py" scripts/probes/chase_dual_rate_d_probe.py \
+  --offline-review-archive outputs/logs/review/chase_dual_rate_d_supplement_20261220 \
+  --offline-review-out "$review"
+# 退出 0，Torch 1/6 线程；D2 6/6、D3 10/10 反例拒绝。摘要仅错误引用临时路径不同。
+set -o pipefail
+"$py" "$review/check_entry.py" | tee "$review/entry_results.json"
+# 退出 1，10 项中 3 项符合预期。下一轮只读调用 "$py" "$review/check_entry.py"，另存输出。
+```
+
+- **默认入口**：`check_entry.py` 以预检替代 D1 的环境读回，模拟 schema 与采集，保留默认 D2、D3 分派。`train_fleet_env.py:2540–2556`、`multi_loco_controller.py:1141` 生成 NumPy 字符串与布尔数组，探针 `:719–731,814` 拷贝时保持数组类型。原归档数值不变，仅恢复审计数组类型后 `:1067–1081` 对 3 臂 × 4 步 × 3 列 × 2 字段共报 72 处错误，首错为默认臂第一步首列 `ab_branch:not_list`；默认入口跳过 D3。换成 JSON 列表后 D2 过，`:2884` 抛 `NameError: name 'probe_d3' is not defined`，分叉调用 0 次。截短规则供给事件也因同一异常中断，未能检验拒绝路径。
+- **静态核查**：原 D3 采集体 `:2602–2772` 紧跟 `judge_d3_events` 无条件返回，缺少函数定义；严格事件判定只在离线入口调用。WSL 项目 Python `-m ruff` 不可用；Windows `D:\Anaconda\python.exe -X utf8 -m pyflakes scripts/probes/chase_dual_rate_d_probe.py tests/test_chase_dual_rate_d_probe.py` 退出 1，报告 `:2884` 未定义名称、`:489` 未用变量与 `:2433` 无插值 f-string。
+- **其他复现**：模拟同名探针和文件式评估进程均拦截；`scripts/local/run_stage2_seed100.sh:66` 所用模块式评估命令与空表却通过预检。只将开启组变体中列分叉开关由 1 改成 1.5，归档判定仍通过；`:2200,2445` 先转整数再比较。
+- **独立目录** `outputs/logs/review/chase_dual_rate_d_rework_review_20261220/`：`check_entry.py` SHA-256 `9e55085db4072dcff044ff5416e76f57426ff61df0823b90e43f08b01f967cc1`，`entry_results.json` 为 `84e4f1ab86cd9634165d6ee21b82ab140d45fd58395873b6634cc0a91ff81126`，返修版探针与测试快照 `reviewed_sources.zip` 为 `c947111d53213c34738490aee5158e86694a79a3547f847f143ddd8345d1d3fa`。这些是离线反例，不是列车仿真结果。
+
+## 2026-12-20 · 双频探针默认入口返修
+
+验收方上轮复核的 10 项中 3 项阻断本轮修复并复验。工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`；只做离线/合成验证，**未启动环境、未重跑探针或仿真**；`src/`、原归档、原清单、验收方反例目录只读未改。改动限 `scripts/probes/chase_dual_rate_d_probe.py`、`tests/test_chase_dual_rate_d_probe.py`、新证据目录 `outputs/logs/review/chase_dual_rate_d_entry_rework_20261220/` 与三份白名单文档。
+
+```bash
+# 执行前后新指纹核对（WSL 仓库根；清单自身 SHA-256 a2f8104b...，555 项一致，退出 0）
+bash /mnt/c/Users/chano/AppData/Local/Temp/opencode/manifest_check_new.sh
+# 验收方 check_entry.py 原件只读调用（原 review 目录未写入；stdout 另存新目录）：
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /home/chano/miniconda3/envs/traffic_rl/bin/python \
+  outputs/logs/review/chase_dual_rate_d_rework_review_20261220/check_entry.py
+# 退出 0；10/10 项 ok=true（见 check_entry_results.json）
+# 依赖原归档的离线复核：
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /home/chano/miniconda3/envs/traffic_rl/bin/python \
+  scripts/probes/chase_dual_rate_d_probe.py \
+  --offline-review-archive outputs/logs/review/chase_dual_rate_d_supplement_20261220 \
+  --offline-review-out outputs/logs/review/chase_dual_rate_d_entry_rework_20261220
+# 退出 0；D1/D2/D3 全通过，D2 6/6、D3 10/10 负例拒绝
+# 独立合成单测（不依赖归档）：
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /home/chano/miniconda3/envs/traffic_rl/bin/python -m pytest \
+  -o addopts= -q tests/test_chase_dual_rate_d_probe.py --disable-warnings --tb=short
+# 退出 0；22 passed
+# 静态未定义名称检查（Windows）：
+D:\Anaconda\python.exe -X utf8 -m pyflakes \
+  scripts\probes\chase_dual_rate_d_probe.py tests\test_chase_dual_rate_d_probe.py
+# 退出 0，无输出
+/home/chano/miniconda3/envs/traffic_rl/bin/python -m py_compile \
+  scripts/probes/chase_dual_rate_d_probe.py tests/test_chase_dual_rate_d_probe.py
+# 退出 0
+bash scripts/check_all.sh
+# 退出 0；[GATE OK]
+# 原归档 evidence_sha256.txt 校验退出 0（只读未改）
+```
+
+- **验收脚本逐例结果**（`check_entry_results.json`，全部 `ok=true`，退出 0）：`probe`、`file_eval`、`module_eval`、`empty_ps` 四项实际预检均失败，其中 `empty_ps` 原因为 `process_check_available,no_active_training_conflict`；`json` 与 `numpy` 两例 D2 均通过且 `first=null`、`errors=0`；`nonbinary_request` 失败首错 `events[14].b` / `not_integer:1.5`；`entry_runtime` 与 `entry_json` 均 `overall_pass=true`、退出 0、分叉调用 5 次、`first_d2/first_d3=null`；`entry_short_provider` 总判定失败、退出 1，首错 `events[80].actual_air_n` / `shape_mismatch:(108,)!=(109,)`。
+- **D1 修复**：进程扫描同时匹配脚本和模块形式（`evaluate_decompose.py`、`src.evaluation.evaluate_decompose`、训练脚本/模块等），只跳过本进程 PID；空表、仅表头、无可解析 PID 均返回 `None` 作为检查不可用，有效表仅本进程时返回 `[]`；`empty_ps` 预检因此失败。旧路径固定哈希/双字节校验与错误引用不导入保持上轮实现。
+- **D2 修复**：`ab_branch`/`clip_mask` 接受 JSON 列表和原生 NumPy 数组，并校验机车数、一维形状、元素类型/非空（`ab_branch` 拒绝空串；`clip_mask` 仅布尔或整数 0/1）；缺失、None、空数组、二维/错长、非有限/错类型拒绝。reset 力数组仅允许 None 或空一维数组；非空须为有限且形状正确的数组。同一三臂数据两种表示经默认入口均通过；6 个归档负例继续全部拒绝并记录首错。
+- **D3 修复**：`probe_d3` 从 `judge_d3_events` 返回语句之后拆出为独立函数，采集结束后调用 `judge_d3_events(all_events, scenarios, derived_learned)`；严格判定进入 `checks['strict_event_judge_pass']`、`first_error`、`errors` 与总结果，保留原前缀状态/RNG、采样、串并行、确定性与恢复检查。`_strict_int` 在转换前拒绝非整数/布尔（`b=1.5` → `not_integer:1.5`；步、列、场景步、分叉点、元数据请求同样先验），`_strict_finite_scalar` 拒绝非数值/非有限解码字段。规则供给事件截短一项即使分叉列全对也在事件校验阶段失败。默认入口新增合成成功路径（列表/数组）与规则供给截短失败路径，均不向 `run_pipeline` 传入替代 D2/D3 函数（仅用 `d1_fn` 替代环境预检，内部采集用夹具替代，默认 `probe_d2`/`probe_d3` 真执行）；pytest 22 passed。
+- **线程设置**：上述 WSL 命令统一在 `OMP_NUM_THREADS=1 MKL_NUM_THREADS=1` 下运行；记录 `torch_num_threads=1`、`torch_num_interop_threads=6`（见 `thread_settings.json`、`thread_settings_wsl.txt`）。
+- **新证据目录** `outputs/logs/review/chase_dual_rate_d_entry_rework_20261220/`：`check_entry_command.txt`、`check_entry_results.json`、`check_entry_stderr.log`、`check_entry_exit_code.txt`（0）、`offline_review_command.txt`、`offline_review_stdout.log`、`offline_review_stderr.log`、`offline_review_exit_code.txt`（0）、`offline_review_summary.json`、`offline_negative_checks.json`、`thread_settings.json`、`thread_settings_wsl.txt`、`pytest_synthetic_command.txt`、`pytest_synthetic.log`（22 passed）、`pytest_synthetic_stderr.log`、`pytest_synthetic_exit_code.txt`（0）、`py_compile_command.txt`、`py_compile_stdout.log`、`py_compile_exit_code.txt`（0）、`static_pyflakes_command.txt`、`static_pyflakes.log`、`static_pyflakes_exit_code.txt`（0）、`manifest_check_intake.log`、`manifest_check_final.log`、`manifest_check_final_exit_code.txt`、`check_all.log`、`check_all_exit_code.txt`、`old_archive_manifest_check.log`、`old_archive_manifest_check_exit_code.txt`（0）、`readonly_input_hashes.json`、`evidence_sha256.txt`。
+- **交付哈希**：探针脚本 `563d2fe233bc0acca5eb852e86f0feaa66ca69e293206c9f22fe587478353a32`；合成测试 `0d2eb68dd4aea7a7508c8b52a1812ef4c2ba97dba44b364700e0e39926a8aa22`；验收方原件 `check_entry.py` 仍为 `9e55085db4072dcff044ff5416e76f57426ff61df0823b90e43f08b01f967cc1`；旧归档清单 SHA-256 `1399c01384f5e0305296b78fc9d1620dbe6eede71302bd2be4655726708be87d`。**边界**：仅离线判定、模拟采集与合成测试，未启动列车仿真、未重跑探针；D4/D5、真实 BC 拟合、训练、整程、云资源与提交推送均未执行；短探针/离线判定不作峰值/安全或整程判据。
+
+## 2026-12-20 · 双频追距本地机制验收
+
+**验收方判定：D1–D3 通过，返修结束。** 依据此前 H1 原始机制证据与本轮默认入口离线复验。原始补验 20 项、上次返修 19 项、本次返修 31 项校验一致；本次交付清单 SHA-256 `fbac604a0130fa43046278f6a89da7db22ae58c5e7fe079546a3a41a92c92ea4`。核对交付方只读输入、B 验收 22 项无差异；对比最初 26 项输入，只有约定探针和测试文件变化。独立目录 `outputs/logs/review/chase_dual_rate_d_acceptance_20261220/` 保存入口结果、归档复核、线程设置、源码与独立检查脚本快照，`evidence_sha256.txt` 自身 SHA-256 `bf65d2c4a8faffb61f99f74cf97165d25a9f1998cbcb55cd48b4839d4e56e8fb`。
+
+```bash
+# 复验命令，WSL traffic_rl_project/；下列目录为已完成的只读记录，重验另选目录。
+py=/home/chano/miniconda3/envs/traffic_rl/bin/python
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+review=outputs/logs/review/chase_dual_rate_d_acceptance_20261220
+"$py" outputs/logs/review/chase_dual_rate_d_rework_review_20261220/check_entry.py > "$review/check_entry_results.json"
+"$py" scripts/probes/chase_dual_rate_d_probe.py \
+  --offline-review-archive outputs/logs/review/chase_dual_rate_d_supplement_20261220 \
+  --offline-review-out "$review" > "$review/offline_review_stdout.log"
+"$py" -m pytest -o addopts= -q tests/test_chase_dual_rate_d_probe.py --disable-warnings --tb=short
+"$py" -m py_compile scripts/probes/chase_dual_rate_d_probe.py tests/test_chase_dual_rate_d_probe.py
+```
+
+- 以上均退出 0，Torch 线程 1/6，合成测试 `22 passed in 10.88s`。Windows `D:\Anaconda\python.exe -X utf8 -m pyflakes scripts/probes/chase_dual_rate_d_probe.py tests/test_chase_dual_rate_d_probe.py` 退出 0。独立复验与交付的入口结果、负例、线程设置相同，归档摘要仅故意构造的错误引用临时路径不同。
+- 验收方原脚本 10/10 符合预期：同名进程、文件式及模块式评估、空表均中止；列表与数组均零错误；1.5 开关被拒。模拟采集、保留默认 D2/D3 分派，两种格式均完成五次分叉并退出 0。规则供给空气力数组短一项，D3 首错为 `events[80].actual_air_n`，108 对 109，入口返回失败码 1。归档正例通过，D2 6/6、D3 10/10 反例正确拒绝。
+- 本轮未重跑仿真。结论限本地接口、历史归档中的单点干预及返修后的离线判定；双频短窗活性和归档预算待负责人批准。下一组建议见 [RESULT](RESULT.md)。
+
+**新交接指纹**：验收方同步计划前旧基准核对通过，更新后 555 项中仅 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 变化。WSL 仓库根目录执行，差异只报告，执行方不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_d_acceptance_20261220/protected_docs.sha256
+  echo "b91cab5d136eb17068fc7049f841c840e0c7ef7d036e01554f96489a527a84fb  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-20 · 双频 D4 短窗活性与 D5 归档预算
+
+负责人本轮答复“下一次的范围已经确定，全面批准”；执行范围按 `docs/logs/RESULT.md` 顶部 D4/D5（仅本地短窗活性/归档/预算估算；整程、BC 拟合、训练、扩种、云资源和提交推送另批）。工作目录 `traffic_rl_project/`，WSL，解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`，`OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`，Torch `torch_num_threads=1`、`torch_num_interop_threads=6`；新增脚本 `scripts/probes/chase_dual_rate_d4_probe.py`、`scripts/probes/chase_dual_rate_d5_budget.py`，证据目录 `outputs/logs/review/chase_dual_rate_d4_d5_20261220/`。未改 `src/`、D1–D3 原归档或任何旧验收目录。
+
+```bash
+# 执行前后按 LOG 新指纹核对（WSL 仓库根；protected_docs.sha256 自身 b91cab5d...a84fb，555 项一致）
+bash /mnt/c/Users/chano/AppData/Local/Temp/opencode/d4d5_manifest_check.sh
+# D4：同机串行两臂，每臂 3000 物理步，零更新；先进程/起点/产物隔离预检
+/home/chano/miniconda3/envs/traffic_rl/bin/python scripts/probes/chase_dual_rate_d4_probe.py \
+  --out-dir outputs/logs/review/chase_dual_rate_d4_d5_20261220 \
+  --steps 3000 --seed 20261220 \
+  --approval-basis 'owner 2026-12-20: 下一次的范围已经确定，全面批准；按 RESULT.md 顶部 D4/D5 批准范围执行（规则供给与未训练快网络各一次，每臂最多 3000 物理步、零更新；D5 归档本次独立目录、复用 D1-D3 证据并给出单臂/两臂整程时间与空间估算；不启动整程、训练、BC 拟合、云资源或提交推送）'
+# 退出 0，d4_summary.json overall_pass=true，wall_s=116.43
+# D5：归档/复用 D1-D3 证据并估算整程预算（不启动仿真/整程）
+/home/chano/miniconda3/envs/traffic_rl/bin/python scripts/probes/chase_dual_rate_d5_budget.py \
+  --out-dir outputs/logs/review/chase_dual_rate_d4_d5_20261220 \
+  --d1d3-archive outputs/logs/review/chase_dual_rate_d_supplement_20261220 \
+  --approval-basis 'owner 2026-12-20: 下一次的范围已经确定，全面批准；按 RESULT.md 顶部 D4/D5 批准范围执行（规则供给与未训练快网络各一次，每臂最多 3000 物理步、零更新；D5 归档本次独立目录、复用 D1-D3 证据并给出单臂/两臂整程时间与空间估算；不启动整程、训练、BC 拟合、云资源或提交推送）'
+# 退出 0，d5_summary.json overall_pass=true，missing_items=[]
+/home/chano/miniconda3/envs/traffic_rl/bin/python \
+  /mnt/c/Users/chano/AppData/Local/Temp/opencode/audit_d4_evidence.py
+# d4_evidence_audit.json：两臂各 6000 事件/形状/列序/有限性与 D1-D3 清单 overall_audit_pass=true
+/home/chano/miniconda3/envs/traffic_rl/bin/python -m py_compile \
+  scripts/probes/chase_dual_rate_d4_probe.py scripts/probes/chase_dual_rate_d5_budget.py
+# 退出 0
+/home/chano/miniconda3/envs/traffic_rl/bin/python -m pytest -o addopts= -q \
+  tests/test_chase_dual_rate_d_probe.py --disable-warnings --tb=short
+# 退出 0，22 passed in 11.75s
+D:\Anaconda\python.exe -X utf8 -m pyflakes \
+  scripts\probes\chase_dual_rate_d4_probe.py scripts\probes\chase_dual_rate_d5_budget.py
+# 退出 0
+bash scripts/check_all.sh
+# 退出 0；[GATE OK]
+```
+
+- **D4 条件与读数**：`d4_preflight.json` 进程检查 27 个可解析 PID、活动冲突为空；`check_start_conditions.py` H1 退出 0；输入 12 项运行前后哈希一致；两臂同起点（`start_randomization=4300m`，初速 60 km/h，初始头位 `[4300.0, 2875.32, 1450.64] m`，初始观测/状态与第 0 步慢动作逐值一致），同慢策略 H1 `mappo_fleet_best_dec_ad2_cp_seed2.pt`（`93cf31c2…91ee`，策略状态 `60f88360…b8b0`；元数据 `done_ep=8`），全局/快种子 20261220，零更新。规则臂真实 `RuleFastProvider`（无快参数）：3000 步、慢调用 300、快回调 6000、事件 6000、`b=1` 3155/`b=0` 2845、解码改变 3155、`actions_modified` 1363、`ab_safety_vetoed` 183、安全事件 1610（`etcs_ebi` 576、`etcs_permitted` 787、`coupler_force_limit` 247）、四类非零力事件 1935/4065/4539/6000、`v_req` 越界 0/0、耗时 init 6.928s / env.step 13.999ms / loop 14.669ms / arm 50.95s。未训练快网络臂真实 `LearnedFastProvider` + 新初始化 `FastChaseAgent`（`training_step=0`、优化器空、权重 `35010db1…a727`、快私有种子 20261220）：3000 步、慢调用 300、快回调 6000、事件 6000、`b=1` 4385/`b=0` 1615、解码改变 4097、`actions_modified` 1092、`ab_safety_vetoed` 0、安全事件 1092（`etcs_ebi` 477、`etcs_permitted` 615）、四类非零力事件 1526/4474/3454/6000、`v_req` 越界 0/0、耗时 init 0.357s / env.step 18.478ms / loop 19.201ms / arm 57.98s。两臂逐事件校验全部通过；`v_req` 越上下限均未触发（已如实标注）；接口/权重不兼容、规则回填、列序/采样错、非有限数据、保护异常或提前中断均未发生。
+- **D5 归档与预算**：D1–D3 原归档清单（20 项）只读校验通过并整体复制为 `d1d3_*`（21 文件），D1/D2/D3 均 `pass=true`，D3 为 88 事件（72 脚本/8 真实快网络/8 规则）。按 45000 步整程上限（另测 31500 步 H1 YAML 上限，均未启动整程）线性外推：规则单臂 env-step-only 636.88s / 含校验 667.04s / 199,307,373 B；快网络单臂 831.86s / 864.38s / 192,068,452 B；两臂 1468.74s / 1531.42s（24.48/25.52min） / 391,375,825 B；31500 步两臂含校验 1074.18s / 275,171,155 B。预算只基于前 3000 步实测；未覆盖整程后段、保护频率、压缩变化、线路终点与长程内存，不能当作峰值、安全、方法优劣或整程结果。
+- **产物与哈希**：D4 脚本 `6be01fea5de5f785c5a3df765084adca144189ee3ff28587ebd8e00b3f3498f1`；D5 脚本 `0710a1adbccb7a187f0b7f34b45a94a0f5914d3ba70b378dd48f852a3267ed90`；`d4_summary.json` `fb8f9ca39aa1044e15cbfef617b11b874e1d534c06b7558372a1a61664cbf364`；`d5_summary.json` `b7e3ab9cb151727663f07ac5db6e179bc8192749cd460e17db77724efd12393f`；`d4_rule_events.npz` `cb2b18a242c52beaac6dc736a14ef902e660c25c5dc25d2f63b92dd00f53933f`；`d4_learned_events.npz` `92871a299fabc86f1f5be87d23125062f813787835754cd4f5b0e91988410c8c`；`d4_evidence_audit.json` `6825cbb0f189582be440d3e18c59ab37821e281c4e1f43ac2c197f2d93d4abbd`；D1–D3 清单 `1399c01384f5e0305296b78fc9d1620dbe6eede71302bd2be4655726708be87d`。证据目录含命令/退出码（D4=0、D5=0）、`d4_preflight.json`、`d4_run_meta.json`、两臂 `meta/steps/events.npz/config`、`d5_summary.json`、`d5_budget.json`、`d5_input_hashes.json`、`d4_evidence_audit.json`、`d1d3_*` 副本、静态/回归/门禁/指纹日志及最终 `evidence_sha256.txt`。
+- **边界**：D4 仅本地短窗活性与记录完整性（每臂 3000 步，非整程）；D5 仅归档与线性成本估算（未启动整程）；训练、真实 BC 拟合、扩种、云资源和提交推送均未执行；`FAIL_MULTI`、H1 牵引权、规则专家与 C 挂起原样保留。
+
+## 2026-12-20 · 双频短窗与预算独立验收
+
+**验收方：D4 短窗活性证据成立，D5 归档及修正后的预算验收通过。** 执行范围依据交付方记录的负责人批复，限本地短窗与归档预算。验收方只从归档重建观测、回放策略并核算预算，未启动环境、整程或更新参数。
+
+- `outputs/logs/review/chase_dual_rate_d4_d5_20261220/evidence_sha256.txt` SHA-256 `89e96b5d1fdf87a1d6ed069d332ca6fcbc92e4bfbf051e115b64a16da93aeb0e`，63 项一致；12 项输入与运行前后清单一致，21 份历史副本与 D1–D3 原件一致，B 验收清单、D1–D3 原归档及独立验收目录核对无差异。D4、D5 命令与退出码记录一致，均退出 0。独立运行两脚本的 Windows `pyflakes` 退出 0。
+- 独立目录 `outputs/logs/review/chase_dual_rate_d4_d5_acceptance_20261220/`：`review.py`、`review.json`、交付脚本快照 `accepted_sources.zip` 及交接指纹，`evidence_sha256.txt` SHA-256 `cd23ec4afe360359f0f740d07764a76c045999bd6f431e90d498c178dd42a46d`。WSL 项目目录下执行以下命令，退出 0；已归档的标准输出只读。
+
+```bash
+OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /home/chano/miniconda3/envs/traffic_rl/bin/python \
+  outputs/logs/review/chase_dual_rate_d4_d5_acceptance_20261220/review.py
+```
+
+- 两臂 H1 初态一致，独立重载慢权重、重算首个慢动作，与两臂一致。其余慢动作核对调用步号与十步保持。每臂 3000 步、300 次慢调用、6000 次快回调。逐步核对中尾顺序、本列推进前头位和前列推进后速度，重建八维观测。规则臂按原精度重算 6000 个开关与速度；网络臂按种子 20261220、Torch 单计算线程重建未训练权重，顺序重采样 6000 次，开关、速度、潜变量、归一化目标及对数概率均逐值一致。
+- 从原始数组重算，规则/网络请求开启 3155/4385 次，下界改变 3155/4097 次；开启不等于改变下界。核对解码、保护事件、实际力形状及有限性与非零计数。保护事件 1610/1092 条，覆盖 1303/1068 步，均未触发越界裁剪。两臂 `eval_mode=false`，网络为随机采样；只支持活性、时序和记录覆盖，不能按保护次数评优或裁定安全。
+- **预算勘误（替代上节空间估算）**：D5 把整份元数据视作固定开销。按相同 JSON 格式移去逐次快回调和慢决策步号列表，每臂减少 1,980,673 B。按原文件范围，修正量为每臂 `(目标步数/3000−1) × 1,980,673 B`。45000 步规则/网络约 227,036,795/219,797,874 B，合计 **426.13 MiB**；31500 步合计 **298.31 MiB**。两档初始化加记录循环分别为 1531.42/1074.18 s。短窗墙钟 116.43 s，其中 7.53 s 在两臂初始化与循环之外。仅线性估算，未计完整落盘时间、其他归档与压缩率、位数变化，不能当资源上限。原脚本未改，直接使用其空间读数仍会低估。
+- **另一项独立估算**：旧路径整程复现按 §4.24/4.32。`outputs/logs/review/handoff_traction_20261218/chase_lift_ablation_20261219/status.json` 十条 `verified` 的 `elapsed_s` 总计 3994.2 s，按均值外推十一条约 73.2 分钟。十个运行目录加计划 §0.1 的 H0 规则目录，结果、轨迹、区间和电制动审计共 2950.26 MiB。旧路径与 D4 的文件集不同。仅为待批范围估算，未复跑。
+
+**新交接指纹**：旧基准核对通过；验收方更新后 555 项中仅 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 改变。WSL 仓库根目录执行，差异只报告，执行方不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_d4_d5_acceptance_20261220/protected_docs.sha256
+  echo "8792ee2029414b64c7b1d04ffbdbad48ac20a15e7531b53a50d30ae521a20ee9  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-20 · 默认关闭双频旧路径整程复现
+
+工作目录 `traffic_rl_project/`（WSL Ubuntu 24.04），解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`（Python 3.10.20，Torch 2.5.1+cu121）；证据目录 `outputs/logs/review/oldpath_fullroute_repro_20261220/`。共 11 条运行各一次，串行、零更新、零云费；未改 `src/`、冻结输入或历史参照。
+
+启动前在 WSL 仓库根目录核对文档清单（`_manifest_check`，等价命令）：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_d4_d5_acceptance_20261220/protected_docs.sha256
+  echo "8792ee2029414b64c7b1d04ffbdbad48ac20a15e7531b53a50d30ae521a20ee9  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+预检命令（退出 0，`logs/preflight.json`：`pass=true`，13 项 `checks` 全 true）：
+
+```bash
+/home/chano/miniconda3/envs/traffic_rl/bin/python scripts/probes/oldpath_fullroute_repro.py \
+  preflight --out-root outputs/logs/review/oldpath_fullroute_repro_20261220 \
+  --approval-text '验收通过，按照下一批建议开始工作（RESULT.md 下一批建议：默认关闭双频的旧路径整程复现）'
+```
+
+预检留存：授权原文、`check_start_conditions.py` 三份配置日志（`logs/start_conditions_{H0,H1,M}.log`，均退出 0）、`runtime_default_off` 运行时读回（三配置 `follower_chase_fast_policy=false`、无 fast schema 键）、`config_diff`（仅预期差异）、H1/M `follower_chase_lift_ablation` 状态、`g1_applicability`（§0.8.2 非训练窗不适用逐项答复）、11 条命令行（`logs/commands_planned.txt`）、冻结配置/权重/参考文件 44 项哈希（`logs/preflight.json`）。当前源码树 212 文件（历史 209），SHA-256 `6b193885…9d1489f3`；`paired_reward_collector.py` 当前 `9510c928…c57a37cf`（历史 `8783b9e1…177ba784`）；源码相对历史：8 改（`base_agent.py`、`mappo_agent.py`、`train_fleet_env.py`、`evaluate_decompose.py`、`parallel_rollout.py`、`registry.py`、`fleet_spec.py`、`train_runner.py`）、3 增（`fast_chase_agent.py`、`dual_rate.py`、`fast_chase_spec.py`）、0 删。Torch 线程 `num_threads=1/interop=6`，`OMP/MKL=1`。
+
+调度：初次用 PowerShell `Register-ScheduledTask`（`wscript.exe` → `scripts/probes/run_oldpath_fullroute_repro_20261220.vbs` → `wsl.exe -e bash .../run_oldpath_fullroute_repro_20261220.sh`）启动 H0；因手工设置的周期触发导致 11:45/11:46/11:47 重复启动编排器，均在 `output_isolation` 检查（`run_dir_exists`）退出、未启动任何采集进程。11:49:43 H0 采集退出 0 后，比对器出现 `KeyError: 'ckpt_key'`（预检 schema 未带 `ckpt_key`/`exp_key`），保留 H0 输出并修复比对器后离线重比对（退出 0）。随后 `..._resume` 任务续跑，其一次性触发在 11:57:17 再次拉起编排器，第二次在 `output_isolation` 退出（未起采集、未改输出）。12:11:04 用无触发器的 `..._resume2` 任务续跑；12:08:50 比对器在 `H1_BC__chase_skip` 采集退出 0 后因 `import scripts.probes.chase_design_audit` 报 `ModuleNotFoundError`，修复为按探针目录导入后离线补比对（退出 0），再从 `ep5__orig` 续跑至 `ep20__chase_skip`。三个任务已停止/删除；事件与脚本哈希记于 `logs/recovery_note.json`，未重跑任何仿真条目。每次采集前由编排器复核清单、冻结配置/权重与源码树哈希。
+
+采集命令模板（11 条完整命令见 `logs/commands_planned.txt`；`--out-dir` 均为新目录）：
+
+```bash
+/home/chano/miniconda3/envs/traffic_rl/bin/python scripts/probes/paired_reward_collector.py \
+  --checkpoint <H0|H1 权重> --experiment <H0/H1/M 配置> \
+  --eval-seed 0 --max-steps 45000 --fixed-speed 60.0 --out-dir .../runs/<run> [--rule-only]
+```
+
+（H0 用相对路径 + `--rule-only`；H1/M 用绝对 WSL 路径以与参照 `result.json['args']` 逐字段一致。）
+
+| 运行 | 退出 | 耗时 (s) | 终到 (m) | peak (kN) | band | rear | 轨迹/审计 | metadata 协议差 |
+|---|---|---|---|---|---|---|---|---|
+| H0_rule | 0 | 493.9 | 49600.028 | 1294.179 | 1.0 | 0 | 52/18 条目字节一致 | 0 |
+| H1_BC__orig | 0 | 484.0 | 49600.899 | 1384.502 | 1.0 | 0 | 52/18 | 0 |
+| H1_BC__chase_skip | 0 | 489.8 | 49600.899 | 1194.523 | 1.0 | 0 | 52/18 | 0 |
+| ep5__orig | 0 | 499.6 | 49601.249 | 1303.407 | 1.0 | 0 | 52/18 | 0 |
+| ep5__chase_skip | 0 | 502.0 | 49600.676 | 1245.339 | 1.0 | 0 | 52/18 | 0 |
+| ep10__orig | 0 | 485.3 | 49600.687 | 1246.346 | 1.0 | 0 | 52/18 | 0 |
+| ep10__chase_skip | 0 | 507.2 | 49600.116 | 1185.169 | 1.0 | 0 | 52/18 | 0 |
+| ep15__orig | 0 | 483.4 | 49600.086 | 1410.576 | 1.0 | 0 | 52/18 | 0 |
+| ep15__chase_skip | 0 | 519.9 | 49600.086 | 1166.431 | 1.0 | 0 | 52/18 | 0 |
+| ep20__orig | 0 | 526.8 | 49600.088 | 1303.333 | 1.0 | 0 | 52/18 | 0 |
+| ep20__chase_skip | 0 | 511.9 | 49600.088 | 1242.299 | 1.0 | 0 | 52/18 | 0 |
+
+逐条比对细节在 `comparisons/<run>.json`：`result`（含 `reward`、`final_speed_kmh`、`gap_min_m`、`rear_end_steps` 等全部字段）、`endpoint_m`、`route_end_m`、`smoke`、`args`、`intervals.json` 精确相等；轨迹 52 条目与审计 18 条目按 zip 条目压缩字节+CRC 相等（`zip_entry_compressed_bytes_and_crc_equal`）。H0：规则动作全零、`env_final_ed` 27394×3 最大绝对差 `0.0`。五条消融臂（`_ablation_mapping_check` 重建）：`coord_max_abs_diff=0.0`、无 chase 循环失配 0、chase-alternative 失配 train1/train2 为 5437/3202、4048/5535、6109/5921、7987/8507、7452/1943，`no_chase`/`chase` 预测 true 数（H1_BC 13419/7982、9577/6375；ep5 10597/6549、12154/6619；ep10 14377/8268、11451/5530；ep15 15503/7516、12874/4367；ep20 15480/8028、9403/7460）与历史 `validity_*.json` 全部一致。metadata 仅来源版本差异：`collector_sha256` 历史→当前，`source_sha256.*`（H1/M 12 项含 collector，H0 14 项），`protocol_diffs` 全 0；`git_commit` 两侧字段均 `0b7b4992…`（preflight 记录仓库 HEAD `83b2b53e…`），`entry=paired_reward_collector.py`、Python 版本一致。
+
+收尾：`logs/summary.json` state `all_verified`、`overall_pass=true`，11 条耗时合计 5503.8 s；首条启动 11:41:40 至末条结束 13:19:08 墙钟 5848 s（97.5 min < 2 h）。`postrun_report` 复核退出 0：`manifest_prereturn` 通过（`8792ee20…` 555 项）、冻结输入/参考文件重算无差、源码树哈希不变、无活动进程与 oldpath 任务、磁盘余 70.49 GiB。`logs/final_report.json` 汇总 11 条，`logs/postrun_integrity.json` 全部完整性通过；`evidence_sha256.txt` 104 项，自身 SHA-256 `4635e5461a6847f4022c16580e5f69e9fc730073e16b1e0ccd8b3c44c66bf627`（目录 2.9 GB）；脚本最终 SHA-256：`scripts/probes/oldpath_fullroute_repro.py` `065c05ad…b0551d8e`，启动/续跑 VBS+sh 四件哈希记于 `logs/preflight.json`、`logs/postrun_integrity.json`。执行后核对 `protected_docs.sha256` 仍为 `8792ee20…21a20ee9` 且 555 项通过；本批仅改 RESULT/PROCESS/LOG 三份白名单文档。
+
+文档收尾：WSL 项目目录运行 `bash scripts/check_all.sh` 退出 0、`[GATE OK]`（7 个守卫全过；claim 台账 31 条历史 WARN 与文档会话字样 6 条历史 WARN 不阻塞，均非本批新增）。改完三份文档后在 WSL 仓库根目录复核 `protected_docs.sha256`（`8792ee20…21a20ee9`）与 555 项逐文件 `diff` 均通过，退出 0（`MANIFEST_AFTER_DOCS_OK`）。
+
+## 2026-12-20 · 旧路径整程独立验收
+
+**验收方结论：默认关闭双频的 11 条旧路径整程复现通过。** 只读复核原件和交付目录 `outputs/logs/review/oldpath_fullroute_repro_20261220/`，未启动新仿真。独立目录 `outputs/logs/review/oldpath_fullroute_acceptance_20261220/` 含验收脚本、标准输出 `review.json`、源码与调度脚本最终版本快照 `accepted_sources.zip`、新指纹。独立清单 `evidence_sha256.txt` SHA-256 `13cbbc07c6d9bf118a5aec7f2f844fead3b8a13fd2b7f52c77cef021c0c0ca0a`。
+
+```powershell
+# Windows，traffic_rl_project/，Python 3.13.5、NumPy 2.1.3，退出 0
+D:\Anaconda\python.exe -X utf8 outputs/logs/review/oldpath_fullroute_acceptance_20261220/review.py
+```
+
+- 交付清单 104 项无遗漏，历史 44 文件、三份配置、六份权重与预检锁一致。按旧 H0 规则、H1 原臂和消融各五点独立定位两侧目录，逐条核对命令参数、协议、结果全文、区间和终点。三配置默认关闭读回与观测字段一致，H1 与消融配置仅差指定开关。
+- 两侧分别解压，逐项比较数组名、形状、类型和完整数据字节。共 302051 个物理步，11 ×（52 轨迹 + 18 审计）= 770 个数组全同。H0 两份动作记录全零，27394 × 3 个环境最终电制动值最大绝对差 0。五条消融的中、尾列映射重建记录与历史 `validity_*.json` 对齐，直接从轨迹复核循环制动步数及切换数；本轮未另建环境重演控制器。
+- 按同机、固定初速 60 km/h、确定性、49.6 km、45000 步上限逐条复算。三列每列 108 个车钩断面力绝对最大值、领航头车速度带占比、列间净空非正步数、终点均与结果一致。11 条均完程，最高峰为 H1 ep15 原臂 1410.576 kN，速度带占比均为 100%，穿透均为 0。仅用于旧路径复现，不推及双频开启或学习收益。
+- **来源核对**：两侧 `metadata.git_commit` 均为 `0b7b4992…`。本机 `src/metadata.py` 优先读取 `.git_commit`，该文件确为此旧值；实查 `git rev-parse HEAD` 与预检同为 `83b2b53eb754cd7091a7b5fd9cd097f4b3bd6454`。11 份新元数据各自的 212 份源码 SHA-256 均与工作区一致，源码树摘要 `6b19388552b6339e48783f617a1ea600818dc9bbef8c456214367f829d1489f3`，采集器 `9510c92889ec4aab2c21106cc3942675c645eea126f7756be00134a9c57a37cf`。两侧元数据仅源码清单与采集器哈希不同。
+- **调度复核与时间勘误**：`orchestrator.log` 有 9 次编排启动，首次任务另触发 5 次（含上节漏列的 11:43、11:44），首次续跑另触发 1 次。两份启动日志共 6 次 `output_isolation/run_dir_exists`，实际采集开始与退出记录按预定 11 条一一交替，退出码全 0。两次离线补比较文件与恢复记录哈希一致。首个编排启动至最终结束为 5848 s；11 条计时合计 5503.77 s。`summary.total_elapsed_s` 约 4375 s 只覆盖最后一次续跑，不能用作整批时长。复查进程与计划任务无相关残留。
+
+**新交接指纹**：旧基准复核通过；验收方同步计划后 555 项中仅 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 改变。WSL 仓库根执行，差异只报告，执行方不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/oldpath_fullroute_acceptance_20261220/protected_docs.sha256
+  echo "4b0325082b58eb4be3359a22fa58b9e5d2841feb8022d923c9987e9f5ab59b15  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-20 · 双频配对实验 E1–E3 离线准备
+
+工作目录 `traffic_rl_project/`（WSL Ubuntu 24.04），解释器 `/home/chano/miniconda3/envs/traffic_rl/bin/python`（Python 3.10.20，Torch 2.5.1+cu121，NumPy 2.2.5）；证据目录 `outputs/logs/review/chase_dual_rate_e1_e3_prep_20261220/`。授权原文：“E1–E3 已批准：进入配对实验准备（锁定配对实验及学习收益判据；核实专家数据、BC 初始化和留出验证方案；完成训练预算、启动条件及独立方法审查准备）；5–6 有效工时，零训练更新、零云费用，完成后一次交回。”仅执行离线准备，未启动仿真 step、实际快 BC 拟合、训练更新、云调用或计划任务，未改 `src/`、冻结权重/归档或历史输入，未提交推送。
+
+执行前后核对受保护文档清单（555 项，基线 SHA-256 `4b0325082b58eb4be3359a22fa58b9e5d2841feb8022d923c9987e9f5ab59b15`）：
+
+```bash
+cd /mnt/d/Code/MultiAgent
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/oldpath_fullroute_acceptance_20261220/protected_docs.sha256
+  echo "4b0325082b58eb4be3359a22fa58b9e5d2841feb8022d923c9987e9f5ab59b15  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+  echo "MANIFEST_AFTER_DOCS_OK"
+)
+```
+
+进程与任务快照：WSL `ps` 无准备/采集/训练相关进程冲突；`prep_run_meta.json` 记录进程检查可解析 26 个 PID、活动冲突为空；Windows 计划任务总数 337，相关任务仅 `w8mul_closer_backup`、`w8mul_closer_primary`（均为 Disabled）；Windows 相关过滤命令 `Get-ScheduledTask | Where-Object { $_.TaskName -match 'chase|handoff|oldpath|w8mul|closer|prep|dual' }` 未见新任务。运行环境 `logs/prep_run_meta.json`：12 vCPU；WSL 内存总计 15.439 GiB、可用 14.648 GiB（结束 14.407 GiB）；磁盘可用 75,586,846,720 B（70.396 GiB，结束 70.395 GiB）；`torch_num_threads=6`、`torch_num_interop_threads=6`、`OMP_NUM_THREADS=null`、`MKL_NUM_THREADS=null`。
+
+离线准备命令（启动 14:41:43，结束 14:46:26，退出 0；脚本 SHA-256 `996dc744fd7072a545e35e0596589d90c28b6e42bacad122af1c1abe7a6064ef`）：
+
+```bash
+cd /mnt/d/Code/MultiAgent/traffic_rl_project
+/home/chano/miniconda3/envs/traffic_rl/bin/python scripts/probes/chase_dual_rate_e1_e3_prep.py
+```
+
+`logs/prep_run_meta.json`：`overall_prep_pass=true`、`design_input_check_pass=true`、`config_diff_only_allowed=true`、`start_conditions_pass=true`；`zero_execution_assertions` 记录 `simulation_env_steps=0`、`bc_fits=0`、`training_updates=0`、`cloud_calls=0`、`scheduled_tasks_registered=0`、`production_src_edits=0`、`historical_inputs_modified=0`、`env_step_calls_e2=0`、`env_step_calls_readback=0`、`offline_torch_checkpoint_load_only=true`。`commands.json` 记录两臂草案配置检查命令均退出 0，日志为 `logs/check_start_conditions_F.log`、`logs/check_start_conditions_R.log`（末行均为 `[PASS] 起点口径链一致`）。`TrainFleetEnv.step` 在准备进程内被禁用，未产生仿真步。
+
+| E1 读数 | 结果 |
+|---|---|
+| 对照与隔离 | H1 冻结 YAML 为基线（`591b58ec…4bdda4b`）；F/R 差异仅 `name`、三目录、`follower_chase_fast_policy=true`、`follower_chase_fast_supply=learned/rule`；运行时读回 F `learned`、R `rule` 且 `follower_chase_fast_policy=true`，env step 调用 0 |
+| 参数与样本开销 | 慢策略 37,508 + 价值 185,347 = 222,855；快策略 36,355 + 价值 9,473 = 45,828（占慢策略 20.56%）；单条完整线路慢样本 8,220，F 快样本 54,788，R 可训练快样本 0（规则回调 54,788）；训练上限每臂 2,520,000 环境步、F 5,040,000 快样本 |
+| D4 实测开销（仅短窗活性） | rule env step 均值 0.013998979 s、learned 0.018477896 s、比值 1.3199、差 4.479 ms；3000 步短窗不构成整程吞吐结论 |
+| 预列判据与待批 | 冻结 §0.5 硬线（peak≤1500 kN、band≥0.9、rear=0、49.6 km 线路到 49,600 m 完程且 `smoke=false`）；预列 BC/ep5/ep10/ep15/ep20 配对表、末两点与多集判读、目标缺失/共同覆盖/相对速度/请求到出力审计、失败即停条件；新阈值均归入 D1–D7 待负责人/方法学家批准（D7 为正式训练窗前硬阻断） |
+
+| E2 实测项 | 结果 |
+|---|---|
+| 专家源与行数 | 仅 H0 `eval/rule`（`zero_residual`）；27,394 步 × 中/尾两列 = 54,788 行、8 维观测，NaN 0；H1 只作覆盖核对且 5 个旧 H1 原臂覆盖数与 `R2_expert_labels.json` 中 middle/tail 全字段一致（H1 各臂步数/开关/缺失计入 `e2_bc_data_verification.json`，不混入训练） |
+| 标签与端点 | 开关 on 18,024 行（32.90%）、off 36,764 行；`target_valid=false` 3,150 行（开启 2,297 行）；顶端端点 374 行全在中列且全在训练块，底端 0；`labels_from_fast_events` 54,788 行逐行核对 0 失配，`expert_label_from_detail` 一致 |
+| 时序块划分 | 连续 512 步时间块 54 个（末块 258 步）：训练块 0–42 共 43 块 = 22,016 步/44,032 行（active 15,222、off 28,810、top 374）；留出块 43–53 共 11 块 = 5,378 步/10,756 行（active 2,802、off 7,954、top 0）；raw step id 唯一、重复签名 0、跨 split 重复 0、split_helper 拒绝重复 |
+| 既有 BC 与缺口 | H0/H1 `bc_warmstart_judge.json` 均 `pass=true`、`n_samples=82182`（3 个列车 agent × 27,394 步，非 3 集）、6,000 epochs、无快字段；缺口 E2-G1 缺已批快 BC 判据、G2 未实跑快 BC 拟合、G3 未实跑采集等价性、G4 留出段无顶端端点、G5 原始快 BC 数据未持久化 |
+
+| E3 项 | 结果 |
+|---|---|
+| 分阶段预算估算 | 旧窗实测 6.4753 h（含暂停与双臂并发）；双频两臂本地总窗估算 8.0–11.0 h，建议 12 h 累计上限偏紧；10 个冻结评估点 1.7–2.2 h / 3.5–4.5 GB；BC 准备 1.5–2.2 h（快 BC 拟合 15–45 min 为估算）；RL 段 6.2–8.5 h；训练产物 4.5–6.0 GB，建议可用磁盘≥12 GiB；两臂训练内存估算 4–6 GiB，建议可用 8 GiB，峰值 RSS 未实测（R8） |
+| §0.8.2 / 缺口 | G1 六问：Q1 判据部分待 owner，Q2 对标物待独立方法学家，Q3 从头属性待确认，Q4 双臂编排与确定性快评待实现/演练（`reward_pilot.py`/`handoff_pair.py` 仅支持历史/H0/H1/P3），Q5 ADR-070 护栏适用性待确认且未发现明确续训平台下限检查，Q6 未来窗口 closer 未注册/读回（现有 `w8mul_closer_*` 为 Disabled，G1 Q6 未满足）；G2/G3 待批阈值与新演练；R1–R8 已逐条列在 `e3_prewindow_checklist.json`（含快 BC 未演练、整程双频未测、串并行/续跑未生产尺度演练、方法学家未建） |
+| 方法学输入与调度草案 | `e3_methodologist_design_input.yaml` SHA-256 `d3b1a6015d532155e8bdc0740836c214274919ccfeac37605116750a480464b7`；`e3_methodologist_input_check.json` `pass=true`、`top_keys_allowed_only=true`、无结果类顶层键/禁用文本；`methodologist` 未建（D7 阻断）。调度草案仅按需单次启动、无周期/重复触发、互斥锁 + `launch_anchor` 累计计时、结束/中断清理；未注册任何任务 |
+
+证据目录 15 个文件及 SHA-256：
+
+```text
+c738e1a159b583e75ee775592c028cd699abd609b2f2d7ab750fe7f072450c79  commands.json
+e60d61678e08359884ab3eda36d3f096cc03f7f38d52a1101cab47817c92b0ee  configs/e1_proposed_config_F.yaml
+92503ac9e02d9b6206f47472f31e2026300085bbcfbea8a0d4f173ad3a5b342c  configs/e1_proposed_config_R.yaml
+1236f42138ac3ac6475d8af1d0f26f19abb921279c983330c5980a4c50e0334a  e1_protocol_draft.json
+37b6bff1651f1755a6cff376167efdf300f795364f71c45c3d36def8ba31f0d7  e2_bc_data_verification.json
+1bc4604fb55ce810a8095b3489dc874b7c3560e4dbd66cd1396850416afc471d  e2_bc_split_table.csv
+a1b813c3cb8d1dc187178d888ac48039a4c7592bdd74641320d2172793bc5842  e3_budget_estimates.json
+d3b1a6015d532155e8bdc0740836c214274919ccfeac37605116750a480464b7  e3_methodologist_design_input.yaml
+70250657ed1b018210dbe512460ce19d16cad329005cd1d6e3965fa5c748b265  e3_methodologist_input_check.json
+aec97f16a7e63beec3c47b912c02b0bce0ed6a91d689b2284d950851946c7333  e3_prewindow_checklist.json
+c4d07baa870adf9b6cf4818458f885079ad3ab3721996757fbca688204306d01  e3_scheduler_draft.json
+aa0a28f5e24d4c7b39a6ecfc7ec257cd651656041bef9de259b717ffb6d52b00  logs/check_start_conditions_F.log
+0789b5173c410f2015aa78f42fa8e67505d2b725b8dcfdd45137e8a40adaa6c0  logs/check_start_conditions_R.log
+8e864da2852950668d3705cea8e573dd3a4454681f8b620d4e7bc36dc0fb31f3  logs/input_hashes.json
+aef1b1fe1cc22d2f49b8f7c60e6cdb527703c73245d6fb7faabcdba27eb41796  logs/prep_run_meta.json
+```
+
+收尾：WSL 仓库根运行 `bash scripts/check_all.sh`，退出 0、`[GATE OK]`（7 个守卫全过；claim 台账 31 条历史 WARN 与文档会话字样 6 条历史 WARN 不阻塞，非本批新增）；改完三份白名单文档后复核 `protected_docs.sha256`（`4b032508…5ab59b15`，555 项）逐文件 `diff` 通过、输出 `MANIFEST_AFTER_DOCS_OK`；无相关残留进程/任务；仓库 HEAD 仍为 `83b2b53eb754cd7091a7b5fd9cd097f4b3bd6454`，未执行 `git add`/`commit`/`push`。执行仅覆盖 E1–E3 离线准备，未越界到 E4 实拟/整程/训练或云资源。
+
+## 2026-12-20 · 双频配对离线准备独立验收
+
+**E1–E3 按勘误通过，仅限离线准备。** 交付目录 `outputs/logs/review/chase_dual_rate_e1_e3_prep_20261220/` 原件保留。验收目录 `outputs/logs/review/chase_dual_rate_e1_e3_acceptance_20261220/` 含独立脚本、两份 JSON、修订设计草案、源码快照和指纹，`evidence_sha256.txt` SHA-256 `de9ec0bb1b59a3b1953d9e23978a2ed87ea5b2d5095d7ba263cf5ead17a8b3c9`。项目目录下执行，均退出 0：
+
+```powershell
+$d = 'outputs/logs/review/chase_dual_rate_e1_e3_acceptance_20261220'
+D:\Anaconda\python.exe -X utf8 "$d/check_archive.py"
+wsl.exe -e env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 /home/chano/miniconda3/envs/traffic_rl/bin/python "$d/review.py"
+D:\Anaconda\python.exe -X utf8 "$d/prepare_review_input.py"
+D:\Anaconda\python.exe -X utf8 -m pyflakes scripts/probes/chase_dual_rate_e1_e3_prep.py "$d/prepare_review_input.py" "$d/review.py" "$d/check_archive.py"
+```
+
+- **完整性与配置**：逐项核对交付 15 文件、490 份所列输入、212 份源码的树摘要及历史 H0/H1 评估表。另存准备脚本、历史重建辅助脚本、设计检查器与多集判决器哈希。两份 YAML 经正规解析、注册构造环境与智能体，禁止调用 `step`，独立复验两次输出逐字节相同。两臂慢策略和价值网络共 222855 参数，拟合前 26 个张量一致；F 多 45828 参数，快折扣 0.9998999549714793、GAE λ 0.9990009450780426、私有种子 1000005、默认 PPO 学习率 0.00002。仅核实当前构造行为，未批准训练参数。
+- **专家数据**：用 H0 初态和原始轨迹，按前列当步、本列前一步构造只读状态，从生产观测与标签函数逐步重算，并用归档协调牵引核对列距误差。54788 行、54 个时间块、两列分段 CSV 全项一致。训练/留出分别 44032/10756 行，开启 15222/2802 行，触顶 374/0 行。快观测成对步签名无重复。H1 五点只反解核对开关和触顶数。留出开关标签熵 0.5735852661、开启行归一化速度方差 0.0143333449，均为描述量，未用留出数据拟合。控制时点不可算 3150 行（其中 2297 行开启），与步后评价缺失 3758 列步时点不同。该留出只检验单轨迹快策略，慢 BC 使用整条轨迹。
+- **验收勘误**：`overall_prep_pass` 只汇总指纹、配置差异、起点、设计格式与进程检查。`reward_pilot.py` 的臂名和同步逻辑均未支持 F/R；`fleet_spec.py` 当前快通道总通过条件仅检查训练判读有限及非空，未强制留出表现。串行时不能让第一臂等待尚未启动的第二臂。`judge_window_multiset.py` 还要求可区分点比例达 75%，四点至少三点严格超过 5% 且方向一致；不能只比中位数。自身 BC 增量、同接口差异、绝对表现分别报告，任何新阈值仍待批。修订的 `methodologist_design_draft.yaml` SHA-256 `a3680dbb11ac3800e7762ff57c4fbc6e04ca3139c230ffc103b47899977dd413` 已过 `check_design_file` 顶层格式检查；未建正式审查包、未取得独立方法审查结论。
+- **预算勘误**：原 8–11 h 基于两臂并发，设计稿为同机串行。`train_runner.py` 在内联评估前写逐集 `time_s`。旧 H0/H1 各 20 行 CSV 独立求和为 12335.3/12213.7 s。用 H1 作为两臂基准，慢 BC 每臂采集加拟合 4578 s；沿用拟议的 F 快拟合 15–45 min 和十次评估 1.7–2.2 h，各只计一次。F 训练段按旧 H1 的 1.3–1.6 倍，若 R 按原速则合计 12.30–14.31 h，若 R 同倍数则 13.31–16.35 h。历史并发负载与未来串行不同，未计中断、启动等待、资源争用变化，非实测区间或授权上限。真实吞吐、内存及存储仍须实测。未启动拟合、仿真步、训练、调度或云资源。
+
+**新交接指纹**：旧基准通过，验收方更新计划后 555 项中仅 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 改变。WSL 仓库根执行，执行方遇差异只报告，不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_e1_e3_acceptance_20261220/protected_docs.sha256
+  echo "c2928cef1e9fe37d73ea9bc6a67b6e3ea36e98e7b742ce915c5f279e384904f3  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-20 双频实验 E4 本地最小实现与离线合成验收
+
+在本地工作区完成 E4 范围：双频 F/R 串行编排、BC 产物留存、双频验证/请求审计/共同覆盖/草稿判断、本地调度入口与离线合成验收测试。未运行真实训练、未调用模拟环境 step、未执行真实实验 BC 拟合、未注册计划任务、未使用云资源、未执行 git add/commit/push，也未进行独立方法学审查。D1-D7 仍未获批准，所有判断输出标记为 `DRAFT_ONLY_NOT_APPROVED`，临时目录测试中的 owner/criteria 文件仅作合成夹具，不代表正式批准。既有工作区未提交改动未被回退或归入本批。
+
+改动文件：`src/trainer/reward_pilot.py`（F/R 臂与配置校验、无等待 BC 发布、BC 评估前双侧一致性检查、双频评估协议/请求链审计/安全门、更新阶段前置门与输入哈希）；`src/trainer/specs/fast_chase_spec.py`（拟合前后 RNG 摘要、基率熵/端点覆盖/草稿门控标记，明确 draft_only/approved=false）；`src/trainer/specs/fleet_spec.py`（保留慢策略数据、逐原始步逐列快速标签、权重摘要、时间块切分、采集阶段停靠点与拟合前后 RNG 摘要，草稿门控与产物完整性校验）；`src/trainer/train_runner.py`（双频 collect/fit 阶段停靠点与更新阶段前置门）；新增 `src/trainer/dual_rate_e4.py`（双频 BC 双侧验证、请求到执行链审计、同协议配对/共同覆盖统计、审批与更新门、负向草稿分类）；新增 `scripts/local/dual_rate_pair.py`、`dual_rate_pair.ps1`、`dual_rate_pair.vbs`（串行本地调度、独占锁、不可变启动锚点与累计时限、重复触发拒绝、分阶段停止、中断恢复不覆写已验证产物、更新阶段需批准/判据/产物）；新增 `tests/test_dual_rate_e4.py`（假采集器、合成权重与临时目录经真实调度入口的 10 项验收测试，覆盖正常串行、错臂、权重/慢数据不一致、缺列/跨段重复、重复触发、累计超时、中断恢复、安全/完赛失败、阶段停止与四类负向草稿分类）。
+
+执行命令与退出码（日志均在证据目录）：`manifest_check.sh` 退出码 0（`MANIFEST_OK`，基线 `protected_docs.sha256` SHA-256 `c2928cef1e9fe37d73ea9bc6a67b6e3ea36e98e7b742ce915c5f279e384904f3`，555 项；编辑白名单日志后再次运行通过）；`python -m py_compile ...` 退出码 0；`pyflakes`（新增/改动的 E4 脚本与测试）退出码 0；`python -m pytest tests/test_dual_rate_e4.py -q` 退出码 0（10 项通过）；旧回归 13 个测试文件退出码 0（158 项通过）；`bash scripts/check_all.sh` 退出码 0（`[GATE OK]`）。
+
+已知缺口：D1-D7 未决（D7 仍阻塞正式训练，`fast_learning_rate` 维持隐式回退不变）；采集阶段有意停止后恢复为失败关闭（保留采集产物但不覆写，尚未支持从已保存采集数据直接拟合）；真实训练/评估链路未被本批合成验收实际执行（旧回归通过）；逐对绝对判据需预先批准的 criteria 配置（D6 未决），默认草稿判断不自动沿用历史 viol 上限也不会给出正式阳性通过；任务计划包装脚本未注册、未实机执行，未注册 closer；F/R 完整 PPO 与真实固定点评估未运行；证据目录 `outputs/logs/review/chase_dual_rate_e4_acceptance_20261220/` 含 `e4_summary.json`、`source_hashes.txt`、命令/日志/退出码、前后基线核对日志与 `evidence_sha256.txt`。
+
+## 2026-12-20 · 双频配对入口独立验收
+
+**E4 未通过，原自测不能证明更新前检查与恢复可靠。** 交付证据清单 `3f86085357e945881377189b67c50fdf0f0d7bd665f5c459140f0df807d7b8a6` 已逐项复核，34 项证据、9 项源码与测试均匹配。与 E1–E3 源码快照比较，`src/` 四改一增与回执一致。HEAD `83b2b53eb754cd7091a7b5fd9cd097f4b3bd6454`。独立归档 `outputs/logs/review/chase_dual_rate_e4_independent_20261220/`，`reviewed_files.zip` 保存被审九文件，未改执行方原件。
+
+**重放与范围**（WSL 项目目录，Python 3.10）。下列第一条退出 0 表示成功记录现状，验收看 `review.json` 的逐例行为。临时目录、假采集器、合成权重，禁止实际环境步、真实调度工作进程、Adam 步和两类策略更新。真实 `fleet_spec` 读取内存中 600 组合成事件，F/R 慢数据各 1800 行且相同，F 快标签 1200 行，切分检查通过，止于采集。Windows `D:\Anaconda\python.exe -X utf8 -m pyflakes` 检查独立脚本退出 0。
+
+```bash
+d=outputs/logs/review/chase_dual_rate_e4_independent_20261220
+py=/home/chano/miniconda3/envs/traffic_rl/bin/python
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+"$py" "$d/review.py"
+```
+
+**测试口径复核**：原归档 `pytest_e4.log` 和 `pytest_legacy.log` 分别为 10、158 项，原命令退出 0。独立复核给两组加同一拦截，用上述环境运行下列命令，`pytest.log` 记录 130 通过、38 项均因拦截退出，整体 rc=1。新增 E4 10/10 通过；38 项全部来自旧回归（双频 17、牵引移交 11、双频修复 4、BC 初速 3、P3 2、奖励 1），全部报 `real TrainFleetEnv.step prohibited`。例如 `tests/test_fast_chase_dual_rate.py:82` 真实调用 `env.step`。这是为核对范围而设的拦截，不是旧代码新增 38 项回归失败。交付方“零模拟步”只适用于 E4 合成验收，不适用于完整旧回归；单测调用也不等于启动真实实验。
+
+```bash
+read -r -a old < outputs/logs/review/chase_dual_rate_e4_acceptance_20261220/pytest_legacy_command.txt
+"$py" -c 'import pytest,sys
+from unittest.mock import patch
+from src.environments.train_fleet_env import TrainFleetEnv
+with patch.object(TrainFleetEnv, "step", side_effect=AssertionError("real TrainFleetEnv.step prohibited")):
+    sys.exit(pytest.main(sys.argv[1:]))' tests/test_dual_rate_e4.py "${old[@]:3}" --tb=short
+```
+
+**阻断反例（均限合成夹具）**：
+
+- `train_runner.py:152–158,188–222`：真实注册构造、保存及加载初始权重。无批准，普通恢复调用更新检查一次，被慢权重不匹配拦下；只把阶段换成 `collect` 或 `fit`，检查调用均为零，均到达课程解析并被独立探针截停。恢复关闭预热，原本设在预热分支的阶段退出失效。未运行训练循环。
+- `dual_rate_e4.py:450–522`：双侧 BC 正例通过，删掉批准及判据文件会拒绝。但保留合成批准，判据仅剩 `{"approved":true}` 仍过门。依次单独换成坏轨迹、空结果、错臂标记、错权重摘要、协议失败、请求审计失败，六例仍过更新检查。`audit_dual_rate_eval` 还接受全零重复步号、越界 x、错误解码下界、缺 `fast_safety_events` 的四例；其 `safety_events_present` 写死为真。解码正本见 `train_fleet_env.py:2310–2315`，采集字段见 `paired_reward_collector.py:149–208`。
+- `dual_rate_pair.py:318–325,536–720`：F 拟合期间写 STOP 仍派发 R；已有 BC 评估停靠点，重复启动虽被拒绝却写入 FAILED，合法恢复随后被拒；20 集权重配 19 行历史时恢复参数回落到 BC 纯权重。采集停靠后拟合明确拒绝，按披露的限制保留。静态核对：第 351 行无时限等待，阶段间才核时；第 298–304 行会删残缺评估；第 489 行先派发更新再补评，最后一集缺评估时还须处理 `resume.py:87` 已达总集数的拒绝。PowerShell 第 24、51 行恢复启动的是仅携带标签的任务，VBS 第 5、14–16 行默认 `run` 且不等退出。包装脚本未注册或执行。
+
+**交接**：按 [RESULT](RESULT.md) 顶部原范围返修。复验后建议冻结可复现单元。只读核对发现 `src/trainer/dual_rate.py`、`src/trainer/pilot_resume.py`、`src/algorithms/fast_chase_agent.py`、`scripts/probes/paired_reward_collector.py` 等必要依赖尚未跟踪。当前不宜只提交九文件，也不得整树收录。未暂存、提交或推送。
+
+**独立证据 SHA-256**（归档目录内）：
+
+```text
+fbe24170d1b5d13dbab5967378963844afd0b70998f7b977c1448037d7ab2562  reviewed_files.zip
+d25a33624f7ac087f5544723d5d0a7d7692fd6a68126cf3a2198ee0a17d4c889  review.py
+472e5496c703007713fa5ce09de9db5cf722501a95f2768fbe340ba03e09d055  review.json
+f4a505756330273ec49e6310f0fc46602817fb0fcd5b588cc6ac217e707d2ed3  pytest.log
+```
+
+**新交接指纹**：旧基准核对通过，验收方改计划后 555 项仅 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 变化。下列命令从 WSL 仓库根执行。执行方遇差异只报告，不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_e4_independent_20261220/protected_docs.sha256
+  echo "0353c03a78eb2c2a02d1413099e795e2f416bfe029c2d8a3b61e3e543c66e621  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-20 双频配对 E4 返修与离线复验
+
+按 [RESULT](../RESULT.md) 顶部三组返修任务与 [独立验收](PROGRESS_2026-12.md#L932) 阻断项，在本地完成 E4 范围返修，未新增研究任务；未运行真实训练、未调用模拟环境 `step`、未做真实实验 BC 拟合、未注册任务、未使用云资源、未执行 `git add/commit/push`，未做独立方法学审查。旧独立验收目录只读未改。
+
+返修内容：
+1. **训练入口与更新条件**：`run_training.py` 与 `TrainRunner.run()` 在 `os.makedirs`、心跳、metadata、env 构建、load 之前经 `dual_rate_entry_guard` 拒绝未知 `DUAL_RATE_STAGE`、`--resume` 与 `collect`/`fit` 矛盾组合、合成验收目录误入真实执行；合成目录的 `--resume` 更新路径仍先调用同一更新检查一次再拒绝，无训练副作用。`approval_status`/`validate_approved_criteria` 要求完整已批判据：`approved=true` 单独存在、缺 `absolute_gate` 字段、字段无效/布尔、草稿状态/草稿标记、错 tag/arms 均拒绝；草稿 BC 结论不替代批准。非合成临时夹具在截断的 `TrainRunner.run()` 中于课程解析前调用同一更新检查一次。
+2. **逐点复核评估证据**：新增共享 `verify_dual_rate_eval`/`write_eval_markers`，新评估（`evaluate_checkpoint`）、恢复复用、更新前门禁与固定点完成检查共用。逐点核对对应臂与时点 checkpoint payload、SHA-256、原始 `result.json`、`trajectory.npz`、`intervals.json`、摘要重算、协议、请求到执行链审计与安全门；损坏/空结果/错臂/错权重/协议或审计失败均拒绝，已核验文件或标记改动即停。审计核对两步列行数、连续唯一步号、`b` 开关、`v_req` 界、F 归一化请求与速度映射、R 规则供给、解码下界公式、安全事件记录及控制器/环境/实际出力数组；允许保护层依法否决/修改请求。合成采集器与正例按生产字段构造；仍拒绝增加/缺失跟随列与跨段重复。
+3. **停止与恢复**：调度准入检查只读，重复触发/终态/STOP/输入变化拒绝时不新增 `FAILED`、不改任何文件（测试比较完整文件集合并验证拒绝后可合法恢复）；锁 pid 仅通过准入后写入。每次派发前与受监管子进程内检查 STOP 与同一 `launch_anchor` 累计时限，超限终止进程组并收回退出码；F 拟合期间 STOP 不启动 R。严格 `_update_resume_args` 拒绝 20 集权重配 19 行历史与已满 20 集重开，不回退 BC 纯权重；最后更新完成但缺固定点评估时只从可核验 checkpoint 补缺项，不派发训练 worker，不覆写已核验产物；不完整未核验评估移入隔离保留而不删除；采集停靠后拟合仍明确拒绝并保留采集产物；PS1 恢复动作带 `resume`，VBS 同步等待并 `WScript.Quit rc` 传递退出码。
+
+改动文件：`src/trainer/dual_rate_e4.py`、`src/trainer/reward_pilot.py`、`src/trainer/train_runner.py`、`run_training.py`、`src/trainer/specs/fast_chase_spec.py`、`scripts/local/dual_rate_pair.py`、`dual_rate_pair.ps1`、`dual_rate_pair.vbs`、`tests/test_dual_rate_e4.py`（18 项）、新增 `tests/_fake_dual_rate_collector.py`。
+
+命令与退出码（全部记录于证据目录 `outputs/logs/review/chase_dual_rate_e4_rework_20261220/`）：
+- `manifest_before`：退出码 0（MANIFEST_OK）
+- `py_compile`：退出码 0（0）
+- `pyflakes`：退出码 0（0）
+- `pytest_e4`：退出码 0（18 passed）
+- `pytest_legacy`：退出码 0（158 passed）
+- `rework_probe`：退出码 0（40/40 cases pass）
+- `wrapper_offline`：退出码 0（overall_pass true）
+- `check_all`：退出码 0（[GATE OK]）
+- `rework_probe.json`：`overall_pass=true`，40 项（40 通过）；`wrapper_offline_check.json` 含 PS1 AST/动作检查与临时 VBS 退出码 7 传递。
+- `pyflakes.log`：新增/改动 E4 文件与测试退出码 0。
+- 收尾门禁 `bash scripts/check_all.sh` 退出码 0（`[GATE OK]`）；改完三份白名单文档后复核 `protected_docs.sha256`（新基线 SHA-256 `0353c03a78eb2c2a02d1413099e795e2f416bfe029c2d8a3b61e3e543c66e621`，555 项）通过、LOG 末尾指纹检查通过、再跑门禁通过，`evidence_sha256.txt` 记录目录清单。
+- 版本冻结只读候选：`readonly_freeze_candidate.json`（未暂存、未提交、未推送；列出未跟踪依赖、需拆混改文件和排除项）。
+
+已知限制：D1–D7 仍未批（`fast_learning_rate` 默认回退未改）；真实整程训练/评估未运行；采集停靠后不提供离线拟合器（按披露限制保留）；旧回归包含实际调用模拟环境 `step` 的单元测试，单独计数，不计入 E4 零模拟步证据；任务计划包装未注册未实机执行，closer 未注册。**停止于离线复验交付。**
+
+## 2026-12-20 · 双频入口与对照证据复验
+
+**E4 返修仍未通过。** [交接单](RESULT.md)顶部列出剩余范围。交付目录 `outputs/logs/review/chase_dual_rate_e4_rework_20261220/` 下 `evidence_sha256.txt`（`5c1d8d93ed9687fb1728ba9c58faf0969035a06e12d9c9107ea24ec1692978ef`）45 项、`source_hashes.txt`（`d76ed94ab0995f9d26713cb24753ab1f63534e71377d430853c9e9ab0ee3da5b`）11 项逐件匹配。交付侧专项 18、旧回归 158 均有通过日志与 rc=0；旧回归包含环境步。独立加环境步拦截运行全套专项在 230 s 被工具中止（rc=143，无完整结果），查交付原日志耗时 521.36 s，未重启整套。单独重放交付探针 **40/40 通过**，含批准及标记篡改、重复启动后恢复、F 停止不启动 R、历史缺行与末点补评；只用合成数据，无真实训练或模拟步。包装脚本以交付离线回执为限。
+
+**复现**：WSL 项目目录，独立目录 `d` 的 `reviewed_files.zip` 保存原 11 文件及采集器、双频代理、配置解析器。下列 Python 命令各 rc=0，后两项输出的是实际行为，退出码不是判定。Windows `D:\Anaconda\python.exe -X utf8 -m pyflakes` 检查独立脚本 rc=0。重放时用新临时路径，勿覆盖归档。
+
+```bash
+d=outputs/logs/review/chase_dual_rate_e4_rework_independent_20261220
+src=outputs/logs/review/chase_dual_rate_e4_rework_20261220
+py=/home/chano/miniconda3/envs/traffic_rl/bin/python
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+tmp=$(mktemp -d)
+"$py" "$src/rework_probe.py" --out "$tmp/probe.json"
+"$py" "$d/review.py" > "$tmp/review.json"
+"$py" "$d/crosscheck.py" > "$tmp/crosscheck.json"
+```
+
+- **入口**：非合成标记临时目录、真实注册构造和初始权重，无实验批准。`review.json`：`resume + collect/fit` 均先拒绝；正常恢复调共同检查一次并被缺少合规 BC 拦住。只改 `reward_pilot=false`，更新与空阶段均零次检查到达课程解析，已在此截停。`dual_rate_e4.py:96–125` 识别配对，`train_runner.py:52,216–220` 又以可覆盖的开关决定是否验证配置和批准。`dual_rate_pair.py:407–414` 正常调度更新走空阶段。`crosscheck.json` 验证 CLI 同样在被截停前尝试创建日志目录。另测无恢复来源的显式更新触及 BC 采集入口，已在采集前截停。
+- **慢决策周期**：已标记产物改动能拒绝。首次标记前，以 63 步、10 步一决策、7 个决策、末段 3 步及按生产函数汇总的奖励项为正对照。分别改周期、决策数、尾段、原始参数，或将参数、分段和奖励全部改为每步决策，五例均被接受。`dual_rate_e4.py:1206–1216` 仅检查步数和周期为正。生产格式见 `paired_reward_collector.py:126,247,302–314`。
+- **规则供给**：核对 D4 归档事件哈希，离线通过生产 `Recorder.arrays(10)` 重组快事件，其他列用占位值，仅验证事件审计。F/R 各 6000 条通过，重复步号拒绝。R 全部与控制时点双精度规则逐条相符；第 235 步尾列保持观测和开关，将请求由 17.514331035929725 改为 14 m/s，依式同步改解码下界，审计仍通过。`dual_rate_e4.py:967–970,1037` 只排除有限学习输出，未核实规则。规则来源 `dual_rate.py:36–41`、`fast_chase_spec.py:64–93`。此反例只涉及临时副本；不表示原 R 运行错用规则。
+- **冻结**：只读对照 `git ls-tree -r --name-only 83b2b53 -- .` 与候选，实际 `input_hashes` 依赖的 `scripts/local/reward_abc.py`、同名 `.ps1` 与 `.vbs`、`scripts/cloud/reward_abc_cloud.py` 均未列入且不在 HEAD。两项候选测试还直接导入未列入的 `scripts/probes/chase_dual_rate_d_probe.py`、`scripts/local/p3_ab_pair.py`。文件与外部速度表哈希见 `crosscheck.json`；这是已知缺项，尚未验证独立检出可复现。未暂存、提交、推送或注册任务。
+
+**独立归档 SHA-256**：
+
+```text
+bfee192cc8f7792d31e355b954fd0b28466767e6df116b906bcef6b25df53de4  reviewed_files.zip
+6c68e02d13582c62d604df4098a6459a2ceb6bfb8572755521f7ae69192478e3  review.py
+4f8eceecb4d8bd0dbbf51a430493c50d77e929af1e6f73db9228ae8cf8fd7a64  review.json
+ad5a288f8b94827b27b3a04f4bb7d83faf490afcce7c80f1491ded2651a99274  crosscheck.py
+2d0f74abeffd693ece35cf1929b622ccbc1496784342188c19846ff15b61377a  crosscheck.json
+653882d763a046a22e5fa0913791f116a3b07fbbd1d935ef07c41a3534363203  probe.json
+584720b68ea13b252e0d7ffd9767fc48523538ba70b4c3fb25bab62d74add104  probe.log
+```
+
+**新交接指纹**：旧指纹已核对，555 项仅验收方维护的 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 变化。WSL 仓库根执行；执行方如遇差异只报告，不重建或覆盖基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_e4_rework_independent_20261220/protected_docs.sha256
+  echo "ce575adf974aad89e6c22870d1ee94c1354846169a67d44f97fc765c477191f2  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-20 · 双频入口与对照证据复验返修
+
+**E4 第二轮返修完成，`round2_probe` 32/32 通过。** 范围限 [RESULT](../RESULT.md) 顶部三项反例与冻结清单补全，无新研究任务；未跑真实训练/环境步/真实采集拟合、未用云资源、未注册任务、未执行 git 暂存/提交/推送，未做独立方法学审查。旧独立归档只读未改。新证据目录 `outputs/logs/review/chase_dual_rate_e4_final_rework_20261220/`。
+
+改动：`src/trainer/dual_rate_e4.py`（实际配置入口/恢复来源门、慢周期与分段求和校验、R `obs_detail` 重算与观测一致性审计）、`src/trainer/train_runner.py`（实际双频路径无条件共同更新检查）、`scripts/probes/paired_reward_collector.py`（保存 `fast_obs_detail_json`）、`tests/_fake_dual_rate_collector.py`（生产格式正例含慢周期分段与观测细节）、`tests/test_dual_rate_e4.py`（新增入口绕过、63 步周期反例、R 阈值/裁剪/篡改/安全否决与 D4 归档重放测试）。
+
+```bash
+# 全部日志/命令/退出码在证据目录；WSL 项目目录，OMP/MKL=1
+bash outputs/logs/review/chase_dual_rate_e4_final_rework_20261220/manifest_check.sh  # 0, MANIFEST_OK (555, ce575adf...)
+python -m py_compile ...  # 0
+python -m pyflakes ...  # 0
+python -m pytest -o addopts= -q tests/test_dual_rate_e4.py <group1 13 nodes>  # 0, 13 passed in 49.53s
+python -m pytest -o addopts= -q tests/test_dual_rate_e4.py <group2 5 functions/6 items>  # 0, 6 passed in 142.39s
+python -m pytest -o addopts= -q tests/test_dual_rate_e4.py <group3 3 nodes>  # 0, 3 passed in 70.48s
+python -m pytest -o addopts= -q tests/test_p3_ab_pair.py tests/test_handoff_pair.py tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py tests/test_dual_rate_rework2.py tests/test_dual_rate_rework3.py tests/test_chase_dual_rate_d_probe.py tests/test_pilot_resume.py tests/test_follower_traction_handoff.py tests/test_fleet_bc_initial_speed.py tests/test_reward_abc.py tests/test_reward_abc_cloud.py tests/test_paired_reward_collector.py  # 0, 158 passed in 93.52s (contains env.step unit tests, listed separately)
+python outputs/logs/review/chase_dual_rate_e4_final_rework_20261220/round2_probe.py --out .../round2_probe.json  # 0, 32/32
+python outputs/logs/review/chase_dual_rate_e4_final_rework_20261220/freeze_indirect_check.py  # 0, no missing local imports
+bash scripts/check_all.sh  # 0, [GATE OK]
+```
+
+- **入口**：`reward_pilot=false` 覆盖加本臂恢复在 CLI 与运行入口的 update/空阶段均先拒绝；开关、臂、目录、未知阶段、`resume+collect/fit`、无恢复或错臂恢复、关闭快开关均拒绝且完整文件集合不变、无预热/课程解析；非合成夹具在合法本臂 BC 恢复的空阶段与 update 均到共同更新检查一次（随后被缺 BC 组拦下）。
+- **慢周期**：共享校验核对原始 args、`metadata.eval_args`、`intervals.json` 与 `decision_reward_terms`；63 步正例 7 次决策/尾段 3 步通过；错误周期/计数/尾段/参数/全套自洽 1 步与缺分段项均拒绝；新评估错误周期不写标记，恢复认领复用同检查。
+- **R 规则**：审计从 `obs_detail` JSON 校验位置/间距与 `fast_obs` 一致并重算 `expert_label_from_detail` 的开关/请求，再核解码；25m 阈值等/略高、限幅、合法否决通过；翻开关/替换请求并同步下界拒绝；D4 归档经 `Recorder.arrays` 重放 F/R 各 6000 事件通过，R 第 235 步尾列替换 14 m/s 被拒。
+- **冻结清单**：新增 4 个输入哈希依赖脚本与 2 个直接测试导入脚本；外部速度表路径/哈希单列不纳入 Git；HEAD+候选核对无缺项，22 个未跟踪 Python 候选文件间接导入无缺项；14 个必需混改文件与单独 handoff/paired-pilot 文件区分标注；只读未暂存/提交/推送。
+- **收尾**：`source_hashes.txt` 记录源码/测试哈希；改白名单文档后 `manifest_after.log`、`fingerprint_check.log`、`check_all_after_logs.log` 及 `evidence_sha256.txt` 结果见证据目录与 `e4_round2_summary.json`。**停止于离线返修交付。**
+
+## 2026-12-20 · 双频配对入口离线终验
+
+**E4 离线通过，关闭三项阻断和候选清单补缺。** 未批准真实采集、拟合、评估或训练，未做独立方法审查、注册任务、使用云资源或暂存、提交、推送。`DRAFT_ONLY_NOT_APPROVED`。下一步见 [RESULT](RESULT.md)。
+
+- **交付核对**：`outputs/logs/review/chase_dual_rate_e4_final_rework_20261220/` 的 `evidence_sha256.txt`（`32674bc76db0c19246160f9550c38235bc1ef63439ab3a4f4cc3a641c6fb58b3`）45 项与 `source_hashes.txt`（`27d3a36f73464bf9ff03fbc1d9080e7616f7519530367921ed3f9fb71aad50cb`）10 项一致。与上轮验收快照比，改动恰为回执五文件。交付旧回归 158 通过，含模拟环境步，未计为本次独立重跑。
+- **独立重放**：下列命令各 rc=0。`round2_probe.py` 重放 32/32。`replay.py` 核实上轮两个独立脚本的哈希后复用原用例，仅为旧事件补回归档的 `obs_detail`。`reward_pilot=false` 在空阶段和更新阶段均先拒绝，CLI 未创建目录，运行入口未进入预热或课程解析；正常本臂恢复到达共同检查一次，缺双侧 BC 被拦截。63 步正例通过，五个慢周期反例均拒绝。另取历史 H0、H1 冻结 BC 的原始参数、区间及奖励分量复算，分别 2740、2741 次慢决策，尾段 9、6 步，分段和一致。D4 F/R 各 6000 条快事件通过生产记录器和审计；R 第 235 步尾列改成 14 m/s 并同步改解码，按规则速度不符拒绝。`replay.json` SHA-256 `2e23f02abb7f81b3bf2fd516a2cf1ed35ffdad99a0b6050dc062e55225e12718`。
+- **隔离复核**：每组使用全新临时目录，以 `git archive 83b2b53eb754cd7091a7b5fd9cd097f4b3bd6454` 导出代码、配置、测试，再覆盖候选 41 个完整文件（26 个未跟踪、1 个入口、14 个必需混改文件）。只补入核过哈希的外部速度表和 D4 两份归档事件。清空 `PYTHONPATH`，核对导入位置，拦截 `TrainFleetEnv.step`。三组分别 13、6、3 项通过，合计 22 项，21 个测试函数无漏项、无重复，含一项双参数用例。三次覆盖文件和外部输入哈希相同。已补的六项依赖及三个预检脚本均可定位。Windows `D:\Anaconda\python.exe -X utf8 -m pyflakes` 检查两个独立脚本 rc=0。
+- **冻结边界**：完整候选可运行上述离线测试，未验证拆分后版本或实际物理步。`freeze_check.json` 核对 213 份源码，隔离版与工作区候选外的差异中 157 份仅换行，另有 `src/train_dynamics/train.py`、`braking.py` 与 `src/evaluation/evaluate_mpc_tube.py`。前两份工作区源码的哈希与 E1–E3 `accepted_sources.zip`、H0/H1 `eval/bc/result.json` 以及 `outputs/results/perf_verify_20261214/bc_e0_final/result.json` 的源码清单一致；与 HEAD 不同。该性能优化的单例 `bitwise_compare.json` 为真，不据此外推新训练。建议单列动力学前置版本，停用的 Tube MPC 不并入。拆分后按实际候选重新核对来源与必要测试。
+
+**终验证据**：`outputs/logs/review/chase_dual_rate_e4_final_independent_20261220/`，`evidence_sha256.txt` SHA-256 `43f971da90924a1bba1abbc24603c2d3fe2e7a22c5bb92f352544e45c40cae8d`，13 项逐一复核。`candidate.zip` 为这 41 个文件的验收快照，不是待提交补丁。WSL 项目目录复现如下；隔离脚本独占创建各组回执，先将其复制到同级新目录，按组串行执行。需要相同 HEAD、工作区候选与外部输入。
+
+```bash
+d=outputs/logs/review/chase_dual_rate_e4_final_independent_20261220
+src=outputs/logs/review/chase_dual_rate_e4_final_rework_20261220
+py=/home/chano/miniconda3/envs/traffic_rl/bin/python
+export OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+out=$(mktemp -d outputs/logs/review/e4_replay_XXXXXXXX)
+cp "$d/isolate.py" "$out/"
+"$py" "$src/round2_probe.py" --out "$out/probe.json"
+"$py" "$d/replay.py" > "$out/replay.json"
+"$py" "$out/isolate.py" 1
+"$py" "$out/isolate.py" 2
+"$py" "$out/isolate.py" 3
+```
+
+**新交接指纹**：验收前核对上一基准通过；验收方更新后 555 项仅 `traffic_rl_project/docs/PROJECT_PIPELINE.md` 改变。以下从 WSL 仓库根执行；执行方遇差异只报告，不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/chase_dual_rate_e4_final_independent_20261220/protected_docs.sha256
+  echo "ef852bae47ed6572ee307ff619bdaace185b94a76b14cd4dbc2e3489ccc9113e  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-20 · 双频冻结范围与 D1–D7 只读核对
+
+**只读交付冻结范围、14 混改文件逐 hunk 归属与 D1–D7 决策表；未批准、未改代码/E4/正本或归档，未暂存/提交/推送，未运行实验/注册任务/使用云资源。** 证据 `outputs/logs/review/dual_rate_freeze_scope_20261220/`（主报告 `freeze_scope_report.json`、`hunk_scope.json`、`review_checks.json`、指纹/门禁日志）。
+
+- 起点 HEAD `83b2b53` 与终验 `group1.json` 41 文件哈希全匹配；14 混改文件 165 hunk：145 纳入、14 排除、6 不可拆（精确行子段与依赖损失见 `hunk_scope.json`；4 个为纯行尾 hunk）。
+- 顺序与前置：① 动力学优化 `train_dynamics/train.py`/`braking.py` 独立前置（与 E1–E3/H0/H1/性能结果源哈希相符、≠HEAD；不回退、不混双频；排除停用 Tube MPC `evaluate_mpc_tube.py`）→ ② 先前配对通用依赖 → ③ 双频实现 → ④ 必需测试。外部速度表与 D4 learned/rule 两份事件按哈希单列、不进 Git。
+- D1–D7 全部待批/待建（D1 fast LR/系数、D2 快 BC 判据/6000 epochs、D3 增量与 F-vs-R、D4 45000 vs 31500 完程上限、D5 H0 参照、D6 绝对判据/旧 19384 不继承、D7 独立 methodologist `MISSING`）；未设新阈值、未代审。
+- 串行估算约 12.3–14.3 h 与 13.3–16.4 h（四点均 >12h，非实测/非已批）；内部锚点累计 12h 不复位；`dual_rate_pair.ps1` 任务时限 14h、STOP 文案固定 12h、check 过期写 STOP 仍 exit 0；`.vbs` 同步并透传 rc。
+- 核验：证据目录 `verify_report.py` 19/19（rc=0）；文档前后 `manifest_check.sh` 针对基线 `ef852bae...113e`（555 项）`MANIFEST_OK`；`check_all.sh` `[GATE OK]`。**停止于交回只读范围，待 owner 实际差异复核、行级拆分/范围/预算/包装器批准及 D1–D7 决策后再议本地冻结。**
+
+## 2026-12-20 · 双频冻结范围独立复核
+
+**裁定：只读调查按以下勘误验收。原清单不足以独立复现其列出的测试，改用修正清单申请本地冻结。** `ckb-dev` 基点 `83b2b53eb754cd7091a7b5fd9cd097f4b3bd6454`，暂存区空。未启动真实 BC、评估或训练，未注册任务或提交。E4 离线验收和 H1 `FAIL_MULTI` 不变。
+
+**证据**：`outputs/logs/review/dual_rate_freeze_scope_20261220/` 的 19 份文件全部对上清单，清单 SHA-256 `f8f0d7e797bcfeab4abc95f88ca4862a560b6e42adc3c3b3ebd342248108fbea`。在内存中重放 `verify_report.py` 到写文件前，19/19 与回执相同。独立证据在同级 `dual_rate_freeze_scope_independent_20261220/`，7 份证据的清单 SHA-256 `0a654490d74bd24da7a6363f8622ef7e3be8f3dd08b0883aef9423ee8e823e89`；`adjusted_scope.json` SHA-256 `03a6da22db355efe98203fce4a57307ae4df6fb31c1e55b411b5980ea69aedb6`。文档指纹另列。
+
+**差异复建**：复核 E4 `group1.json` 41 个文件、3 个输入和 `git diff -U0` 全部 165 个区间。WSL 临时目录按基点 `git archive` 提取 `src scripts tests configs run_training.py pytest.ini pyproject.toml`。14 个混改文件从基点按旧行号倒序替换；145 个纳入段跳过 4 个非实质段，14 个排除段保留原文，6 个混合段只拼接 `subranges` 的纳入行。其余文件按原始字节复制。两份动力学源码与 E1–E3 源包、H0/H1 的 BC 及性能归档哈希相同，与基点不同。停用的 Tube MPC 改动排除。通用依赖与双频层共有 12 个重复的“文件＋差异段”键，前层已引用后层模块；建议动力学单独提交，其余组成一个可验证单元。
+
+| 隔离复验（禁止 `TrainFleetEnv.step`） | 结果与证据 |
+|---|---|
+| 41 个候选加两份动力学源码、原 3 项输入 | `candidate_result.json` 记录哈希与命令，`tests/test_dual_rate_e4.py` 22/22 通过。 |
+| `test_inputs.json` 所列 3 项额外回归 | `before.log` 3 项失败；补 `scripts/local/p3_ab_pair.ps1`、`p3_ab_pair.vbs` 和归档 H1 `experiment.yaml` 后 `supplemented.log` 2 过 1 败。 |
+| 再带入速度表同目录的 `ref_speed_meta.json` | `supplemented_meta.log` 3/3 通过。元数据已在 HEAD 且工作区逐字节相同，缺失是选择性打包漏带。真实环境构造也需要它。 |
+
+**修正范围**：`adjusted_scope.json` 的 `code` 共 45 项（动力学 2、其余 43）；`external` 是复验需要的 5 项输入，其中 1 项基点已有，4 项取自外部归档，均不加入拟提交差异。上述 22 项和 3 项分别在两套输入下执行，未跑全部历史回归。Windows Pyflakes 扫描候选源码未见未定义名，仍报未用导入、局部变量及重定义（含拆分后闲置的 `weight_t`）；不能作为静态检查全绿或提交前检查已通过的凭证。实际提交前依 Git 规则 §四逐项检查。
+
+**实验设计复核（均未批准）**：对照 `chase_dual_rate_e1_e3_acceptance_20261220/methodologist_design_draft.yaml`、实际构造和调度路径。禁止真实步进和 Adam 更新，在修正候选中由 `reward_pilot.design` 生成配置，经解析与 `Registry.build` 构造 CPU 环境。F/R 均开启 H1 牵引和双频接口；F 为 learned，R 为 rule 且无快策略优化器。
+
+- **D1、D2**：F 快 PPO 实际学习率 `2e-5`、10 轮、批量 128，完整参数见 `adjusted_scope.json` 的 `runtime`。BC 另用默认学习率 `0.005`；当前快 BC 沿用慢 BC 的 6000 轮。把合成 F 的快 BC 留出判定改为失败，单臂验证即拒绝。草案条件实际阻断拟合验收，必须在首次拟合前决定。`--stop-after fit` 早于双臂一致性核验，不能据此宣布两臂初始化一致。
+- **D3–D5**：F 对自身 BC 看快慢联合更新，F 对 R 看整体供给差异；草案增益条件不能替代多集判决。评估采集上限 45000 步，`completed` 还限 31500 步，双频安全检查用 `route_complete`；整程验收前须明确超出 31500 步到站如何判读。当前串行只调度 F/R，旧 H0 是归档参照。
+- **D6、D7**：草案将 `viol` 暂作诊断，更新入口却要求已批准的 `viol_cap`，绝对判定也使用它。不沿用旧上限。`scripts/review/status.py` 仍报独立 `methodologist` 缺失，正式训练窗受阻。
+- **执行边界**：`dual_rate_pair.py` 的 `--stop-after` 缺省为 `full`，Windows 启动和恢复均未传阶段参数；启动检查文件存在不等于内容已获批准。串行四种估算约 12.3–14.3 h、13.3–16.4 h，均超过首次启动起累计 12 h 的默认上限，部分超过任务时限 14 h。恢复不重置累计时间；包装脚本超时写固定 12 h 文案，`check` 可返回 0。不得按此启动分阶段实验或自行延时。
+
+**交接指纹**：验收前旧基准通过，验收方更新后 555 项仅计划页改变。以下从 WSL 仓库根执行；执行方遇差异只报告，不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_freeze_scope_independent_20261220/protected_docs.sha256
+  echo "f25b40fe9028d18843f26d1adccc4e23b8bd337ae36616d1e3db840f2310b53b  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-20 · 双频本地冻结两次提交
+
+- 开工：`check_manifest_round.sh` 对独立验收基线 `protected_docs.sha256`（SHA-256 `f25b40fe9028d18843f26d1adccc4e23b8bd337ae36616d1e3db840f2310b53b`，555 项）输出 `OK` / `MANIFEST_INTAKE_OK`。
+- 隔离候选：`D:\Anaconda\python.exe -X utf8 prepare_isolated_tree.py`（临时目录）核对 adjusted_scope 45 个 code 哈希全匹配、external 5 项匹配；WSL 隔离树中 `run_isolated_e4.py` 22 passed（83.99s），`run_isolated_misc.py` 3 passed（7.05s）；规范化候选复验 22 passed（73.46s）、3 passed（5.47s）；动力学守卫 `pytest ... test_train_dynamics.py test_braking_propagation.py test_coupler_numba_parity.py test_grade_profile.py` 61 passed（26.47s）。
+- 提交前守卫：`check_agents_links.py` rc=0；`check_outputs_layout.py` rc=0；提交 1 `py_compile` rc=0；提交 2 `py_compile` 37 py 文件 rc=0；`git diff --cached --check` 无输出。
+- 本地提交：
+  - `d33c2826938b005196a7ce921d0f8da2c63d4f0b` `chore(dynamics): 冻结既有动力学与制动性能优化`（2 files, +305/-47；pre-commit `check_all.sh` `[GATE OK]`）
+  - `8c4c1898a6df1fe35f436f81e027dbb9849edf17` `feat(dual-rate): 冻结双频实现、共同依赖与配套测试`（43 files, +17953/-85；pre-commit `check_all.sh` `[GATE OK]`）
+- 提交后核对：`verify_commit_scope.py 1` 2 files / EOL normalized match；`verify_commit_scope.py 2` 43 files / EOL normalized match（10 EOL-only）；`git diff --cached --name-only` 空；工作区 45 项哈希前后一致（未触碰工作区）。
+- 提交树隔离复验：从 `8c4c189` 提取的树运行 E4 22 passed（65.91s）、补充 3 passed（4.14s）、动力学 54 passed/7 skipped（7.99s；隔离树未带 xlsx 源数据）。
+- 收尾：`git status --short` 5203 行（既有残留 + 8 个候选文件保留排除段/EOL 余项），`git diff --cached` 空；`check_manifest_round.sh` 输出 `MANIFEST_INTAKE_OK`；`bash scripts/check_all.sh` 收尾 `[GATE OK]` rc=0。未启动实验、未注册任务、未使用云资源、未推送。
+
+## 2026-12-20 · 双频提交与首次拟合入口独立复核
+
+**裁定：两次本地冻结通过。当前工作区不得直接作为实验版本。** 核对 `83b2b53 → d33c282 → 8c4c189` 的父链、全仓差异路径、`git diff --check` 和暂存区。按原子段从基点重建候选，先验原始 SHA-256，再按 CRLF → LF 核对实际 blob。第一笔仅动力学 2 个文件，第二笔双频 43 个文件，分别有 2、10 份换行规范化，内容无漂移。前次 41 项工作区哈希与 5 项复验输入均相符。8 个候选文件在工作区仍有差异，其中 3 个仅尾部空白，另 5 个包含排除改动。未覆盖这些差异。
+
+**独立复验**：从 `8c4c1898a6df1fe35f436f81e027dbb9849edf17` 用 `git archive` 提取源码、脚本、配置、测试和已有线路 xlsx、速度表元数据；另按哈希带入 4 项归档输入。WSL `traffic_rl` 环境，临时目录运行。`outputs/logs/review/dual_rate_commit_independent_20261220/verification.json` 记录参数、提交树 45 项哈希与日志哈希，文件 SHA-256 `365ef8bf04890a4f79abcb0e8f1b8796c2d96a9720f59ba7e70a4b38761aa460`。
+
+- `dynamics.log`：列车动力学、制动传播、车钩数值一致性、线路表共 61 passed，rc=0。此前跳过的 7 项已实际执行；线路表在提交树内。
+- `dual.log`：E4 专项 22 项和前轮补充回归 3 项，合计 25 passed，rc=0。禁止 `TrainFleetEnv.step`，没有真实采集、拟合、评估或 PPO。
+
+**首次运行前的独立检查**：证据见 `outputs/logs/review/dual_rate_admission_independent_20261220/`。非合成预检只在临时提交树内执行，进程派发由替身截断；恢复反例使用原测试的合成权重、数据和模拟时钟。未创建正式标签或批准文件，未注册任务。
+
+| 检查 | 实际结果与处理 |
+|---|---|
+| `prepare.log`、`receipt.json` | `prepare` 退出 0，F/R 起点检查通过，各有 43 项配置读回一致、5 项别名警告。229 项输入未含速度表元数据、三份预检脚本或版本覆盖文件。预检仅确认配置和当前输入，不能证明使用的是获批版本。 |
+| 版本来源 | 工作区 `src.metadata.git_commit()` 实读 `0b7b49925defd8a2332682253bcd4785e5975cdf`；项目目录 `.git_commit` 优先于 Git。该旧版本是 HEAD 祖先，但 `git diff --shortstat 0b7b499 8c4c189 -- src configs run_training.py` 有 23 个文件差异。无 Git 信息的临时归档返回空串。不能只改版本字符串；真实运行需干净、可核对的部署与相同工作目录。 |
+| 首次派发 | 非合成标记的临时树没有批准和判据文件，`approval_status.ok=false`。用替身调用调度 `main(['run', tag])`，已写 `started`、计时锚点并请求 `F/fit`，在替身处拦截。`dual_rate_entry_guard` 也接受合法配置的 `fit`。这证明缺少首次拟合授权检查，未证明 PPO 入口失守。Windows 首启只核文件存在及启动开关，启动与恢复都未传停点，VBS 固定指向主工作区。 |
+| `fit_boundary.json` | 补充前轮表述：调度器的拟合停点早于其自身双侧检查，但正常第二臂会在 `synchronize_bc` 先查双侧并写标记。合成正常组验证通过。模拟 R 中断且仅留残缺慢数据时，恢复尝试重新派发 R；在写回前截断，未实际覆盖。 |
+| `adopt_boundary.json` | 模拟 R 已写完产物、尚未同步即中断。正常、慢数据错、慢策略权重错三组恢复均认领 R、无重复拟合，均写 `STOPPED_AFTER_fit` 且无 `bc_pair_verified.json`。随后单独执行双侧验证，仅正常组通过。现有评估前检查仍拦矛盾组；拟合停点本身尚不能作一致性回执。 |
+
+三份复现 JSON 均内含探针。`receipt.json` SHA-256 `66f30b1d20618162a603423953797d3a673ad4c9f6a8721f6f5929c24b32d82a`；`fit_boundary.json` `2e5311a1f971a5f75de924e5ab7c907932312cb441a898a0b7369525dd2fabc9`；`adopt_boundary.json` `a59ef0dc756f372a0c7e24ba2d5ffff7d927a375cf6082c5134f0482ce4dcb55`。复用时在临时目录内重建输入，只替换真实派发，不得向主工作区的实验目录运行探针。
+
+**决策顺序（建议，未批准）**：
+
+- 首次只验证初始化。单独 `collect` 停下后不能用保存数据续拟合，已有测试锁定拒绝行为。建议新标签一次串行执行 F、R 的采集与拟合，双臂核验即停。快 BC 轮数和留出条件先交 D2 审查；现行 6000 轮是与慢 BC 共用的配置，不是优化结论。固定一次配方，不按留出结果调轮数。缺触顶样本就报告未检验。依据 `chase_dual_rate_e1_e3_acceptance_20261220/check_archive.json`，两臂 BC 部分约 2.8–3.3 h，仅供估算，未含等待与中断。记录时间、内存、样本、权重及随机流，不能从拟合通过推断闭环安全。
+- BC 整程前定 D4：分别报告 45000 步内到站及是否在 31500 步内到站，不以二者互代。暂停仍计入同一累计时限；同标签后续阶段须有独立授权和足够余量。全程串行四种估算均超过默认 12 h，不以分段重置解决。
+- PPO 前定 D1、D3、D5、D6：显式锁定快优化器参数；自身 BC 增量与供给策略差异分别判断；建议保留历史 H0 为归档参照；超限计数是否设门及依据必须先解决。D7：`scripts/review/status.py` 仍报 `methodologist MISSING`。先按审查规则 §10.5 核对校准资格，再组织独立方法审查。设计草案不能代替审查意见。正式窗口仍须过计划 §0.8.2。原 H1 `FAIL_MULTI` 不变。
+
+**交接指纹**：上一基准验证通过，555 项仅计划页变化。从 WSL 仓库根执行，差异只报告，不覆盖基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_commit_independent_20261220/protected_docs.sha256
+  echo "d7201e3a62c2e5a677c06492a7082d6bf886173faacefe6cabbd1c790bb6a165  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-21 · 首次 BC 夜间连续任务交接
+
+验收方核对基点 `8c4c189`、暂存区为空、上一基准通过。已核实用于复现的三个探针、隔离测试回执及 H0/H1 共 11 条轨迹的三件套路径。任务在 [RESULT 顶部](RESULT.md)，以负责人给执行方的本轮指令为准。执行方若遇单项受阻，记录最小反例并继续独立项；不要为等待答复挂起整轮。新基准 555 项，仅计划页变化。开工和收尾均从 WSL 仓库根执行：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_assignment_20261221/protected_docs.sha256
+  echo "5f05d52ea3535e4da9218a4ab0648346fc579f2482dfb42c98d276bf455b592c  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-21T01:19:02+08:00 · 首次 BC 夜间连续任务：分阶段入口修复与隔离验收（工作项 1–2）
+
+- **范围与候选**：仅在既有双频本地入口/共享检查/原专项测试上修改 5 文件（`scripts/local/dual_rate_pair.py`、`.ps1`、`.vbs`，`src/trainer/dual_rate_e4.py`，`tests/test_dual_rate_e4.py`）；相对 `8c4c189` 的隔离补丁 `candidate.patch` SHA-256 `4ce95e2e6095e5ec75550b3f9bd757558c3fd4e6c4640f2eb34bc7016d721371`，未暂存/提交/推送，保留工作区原有差异。
+- **实现**：显式 `--stop-after`（Python/PS1/VBS 均无默认 full）；准备/派发/直接入口共用版本、冻结输入（速度表元数据/预检脚本/双率入口/双臂配置/`.git_commit`）与批准（标签/双臂/提交/阶段/累计时限）核对；fit-only 不要求 criteria、不得评估或更新；更新保留既有 approval_status/criteria 检查；`STOPPED_AFTER_fit` 前统一 `verify_dual_rate_bc_group` 与双臂标记核对；完整产物核验认领、残缺/篡改拒绝保留现场；锚点完整性/时钟回拨与到期前/恰好/超时判定；CLI 退出码 0/1/2/3/4/5 区分。
+- **隔离验收**：用 `git archive 8c4c189 traffic_rl_project/{src,scripts,tests,configs,run_training.py,pytest.ini,pyproject.toml}` + 只读速度表/D4 归档副本 + `candidate.patch` 重建隔离仓库并提交（fixture HEAD `9b09f4f24d2c65323119766adaa32f8e32d8d447`，冻结路径 dirty=0；`__pycache__` 由 HEAD `.gitignore` 忽略）。命令 `~/.miniconda3/envs/traffic_rl/bin/python -m pytest -o addopts='' -q tests/test_dual_rate_e4.py` → rc=0，**31 passed in 50.17s**（日志 `isolated_pytest.log`，退出码 `isolated_pytest.exit`）。
+- **未打补丁的真实版本路径探针**：隔离仓库内 `python /mnt/c/.../actual_probe.py`（真实 git HEAD/metadata/冻结输入，无版本 monkeypatch；合成夹具仅替身拟合）→ rc=0，`git_commit=metadata_git_commit`、`frozen_source_clean=true`、`prepare inputs=233`、fit-only 通过直接入口、update 被拒、F/R 各一次拟合、pair marker/双臂 marker/`STOPPED_AFTER_fit` 齐且无 criteria；同一探针在含空格部署根 `/tmp/.../deploy with space/traffic_rl_project`（fixture HEAD `58fa0be610e68711b9d58db316c4a274bfc2bdd4`）→ rc=0。证据 `isolated_actual_probe.json`、`isolated_space_probe.json`。
+- **Windows 包装/参数验证**：PowerShell 解析 0 错误；含空格路径 fixture 中 PS1 缺停点/缺 LaunchApproved/缺 owner_approval/缺 anchor 分别返回 2/5/5/5（未触任务 API）；VBS 经 WScript 参数验证非法数量/模式/停点/标签均退出 2，WSL 命令替身实跑 `run/resume + --stop-after collect/fit/bc_eval/full` 原样传参并回传替身退出码 0/3/4/5（覆盖空格路径转义）；证据 `win_wrapper_validation.txt`。未注册/启动任何系统计划任务或真实训练/仿真/采集/拟合/评估。
+- **新增测试**：版本/输入漂移与批准 schema 零写入拒绝；fit-only 与越权续跑；正常拟合停点 markers/group；慢数据/权重错不写 pair/stop；三处中断（R未开始/R完成未同步/R残缺）认领/拒绝与既有标记篡改；到期前/恰好/超时/伪造锚点/回拨；CLI 退出码与错误退出；包装契约。
+
+
+## 2026-12-21T01:27:29+08:00 · 首次 BC 夜间连续任务：工作项 3–4 离线只读分析
+
+- **工作项 3（快 BC 留出集常数算术）**：读取 `outputs/logs/review/chase_dual_rate_e1_e3_acceptance_20261220/methodologist_design_draft.yaml`、`review.py`、`outputs/logs/review/chase_dual_rate_e1_e3_prep_20261220/e2_bc_split_table.csv` 与 H0 `/H0/eval/rule`，临时内联脚本（不在项目内新增工具）`python /mnt/c/.../e3_compute.py` exit=0，elapsed 12 s；证据 `e3_holdout_constant_analysis.json`、`e3_holdout_constant_groups.csv`、`e3_switch_blocks.csv`、`e3_holdout_constant_analysis.log`。投影 obs/b/x 哈希与 `review.json` 的三项哈希逐位一致（0 环境步）；54 块/切分边界 22016 与 `e2_bc_split_table.csv` 4 行全字段匹配（csv/e2 均 match=true）。训练/留出（middle/tail/merged）：p_train=0.3219/0.3695/0.3457、p_holdout=0.2125/0.3085/0.2605；H_holdout=0.5173/0.6179/0.5736 nats；active x mean train=0.7257/0.6526/0.6866、holdout=0.8209/0.7646/0.7876；var holdout=0.00909/0.01665/0.01433。训练常数在留出：CE=0.5468/0.6261/0.5904 与 CE−H_hold=+0.0295/+0.0082/+0.0168 nats；μ_train 常数 MSE=0.01815/0.02920/0.02452 与 MSE−Var_hold=+0.00906/+0.01255/+0.01019（偏差平方项），故训练常数严格劣于留出自身事后最优常数。目标不可算（控制时点 target_valid=false）3150 行，其中 train middle/tail 926/1638（on 845/954）、holdout 171/415（on 130/368），fallback 仍给出有限 b/x 并计入分母；推进后缺失 `safe_gap_m` 非有限 3758 个值（中/尾 1461/2297，涉及 3417 步），与标签缺失分开。触顶 active 374 全在 train middle，留出 0；代码保护核对（p=0/1 熵=0、无 active 时 active_mse=0 且仅在 active_count==0 时 draft_pass、`max(x_var,1e-12)+1e-15` 下限、holdout active 空组 fail-closed、holdout top=0→endpoint_generalization=untested、严格 `<`）。开关切换：train middle/tail 1016/1338、holdout 278/304，逐块闭合（`e3_switch_blocks.csv`），切分边界 22015→22016 两列均无切换；末块 258 步。合并会掩盖中/尾列基率与均值差异（合并方差含 0.00133/0.00076 列间均值项），留出 0 触顶故端点泛化未检验。
+- **工作项 4（11 条旧轨迹列距抵消与缺失）**：仅按顺序读 `handoff_traction_s2_20261218_100404/{H0,H1}/eval/{rule,bc,fixed_ep05,ep10,ep15,ep20}` 三件套中的 `result.json`/`intervals.json`/`trajectory.npz` 的两数组；临时内联脚本 `python /mnt/c/.../h4_compute.py` exit=0，elapsed 3 s；证据 `h4_offset_missing_analysis.json`、`h4_offset_missing_model_strata.csv`、`h4_comparison_table.csv`、`h4_offset_missing_analysis.log`。11/11 三件套齐全、协议检查 0 问题（eval_seed0/decision_interval10/max_steps45000/init60/production_newmark/route49600/endpoint≥route/smoke=false/safety三线），H0 rule policy=zero_residual、其余 deterministic；所有文件 checkpoint/experiment SHA-256 与 metadata 相符；11 条共享同一 `source_sha256`/collector/simulator/physics/reward_runtime，但每条 result metadata 无 hostname/machine/platform 字段（仅归档级 `fingerprint.json` 记录 LAPTOP-4P7ATC4B/WSL2/i5-13420H；机器绑定属缺项）。用 1.1 系数与 `gap_air`/`safe_gap_m` 重算官方值，11 条与 `result.json` 残差 ≤1.8e-13 m；去抵消（逐对绝对值的同分母全步均值）比官方高 1.440–1.758 m（全部来自 k=2 有效对相反符号步），k=0 步 199–349 步/模型按原式贡献 0（非真实零误差），k=1 无抵消；各模型分层闭合残差 <1e-12。13 组比较（H0 4 点对自身 BC、H1 4 点对自身 BC、H1 对 H0 BC+4 点）：官方方向在去抵消与共同有效聚合口径下 13/13 未反转；逐对共同有效只有 H0_ep10 tail 反转（自身有效 MAE ep10 28.979 < BC 29.141，共同有效 29.448 > BC 29.330，差 +0.280 m）。重点：H1 ep15/ep20 相对自身 BC 官方改善 −5.04%/−11.54%，去抵消 −1.212/−2.848 m、共同有效官方（非空步）−1.049/−2.816 m，且两对 MAE 在自身/共同口径均改善，保留为学习线索；但 H1 ep5/ep10 官方改善由尾列抵消/交换、中列 MAE 均变差（ep10 官方 −0.77% 而中列自身 +2.892/common +2.236），属最强反例；H1 vs H0 四点官方方向 −7.02%/+2.03%/−5.20%/−11.99% 且共同/去抵消方向同号，但归档 `H1_vs_H0.json` 仍为 `FAIL_MULTI`（1/4 通过、需 ≥3），保留不改判；所有步号对齐仅是原始步索引的时间对齐，不同轨迹闭环状态不同。未改主指标、阈值、种子或轮数；未来 F/R 同报官方 gap、逐对 MAE/缺失、共同有效覆盖与 MAE、去抵消与有效对分层诊断、relative speed、peak/band/rear_end/gap_min/endpoint/viol/reward/time。
+
+
+## 2026-12-21T01:34:04+08:00 · 首次 BC 夜间连续任务：收尾与最终验收口径
+
+- **最终隔离验证据（覆盖早前同候选构建日志）**：为补跑补充回归/旧入口回归与补入只读 fixture 后重建隔离树；最终 fixture HEAD 见 `isolated_build.txt`（`d3e258f5ed49292b1512ea3ef3405f0c70fd9cd8`），空格部署副本 HEAD 见 `isolated_space_build.txt`（`dcce5e7b774a32e43bb3ac7bf56ca3438fdab377`）；`tests/test_dual_rate_e4.py` **31 passed in 47.33s**（`isolated_pytest.log`/`.exit` rc=0）、补充回归 **3 passed in 3.73s**（`isolated_supplemental.log`/`.exit` rc=0）、受影响非双频旧入口 5 文件 **32 passed in 9.12s**（`isolated_oldentry.log`/`.exit` rc=0）、实际版本正常/空格路径探针 rc=0（`isolated_actual_probe.json`/`isolated_space_probe.json`）。首次补跑失败原因为隔离树缺只读 `docs/PROJECT_PIPELINE.md` 与外部 `H1/experiment.yaml` fixture（非候选代码失败），补入只读副本后复跑通过；前条记录的 `9b09…`/`50.17s` 等为候选早期同内容构建，以本条及最终 `evidence_sha256.txt` 为准。
+- **最终门禁/指纹**：`bash scripts/check_all.sh` rc=0（`[GATE OK]` 7 守卫，既有 WARN 非阻塞）；`protected_docs.sha256` 固定 SHA-256 `5f05d52e…b592c` 核对 OK（555 项，`MANIFEST_FINAL_OK`）；`repro/final_git_check.py` 记录暂存 0、status 5203→5208 新增仅 5 个目标文件行、HEAD 仍 `8c4c189`、`candidate.patch` 与当前工作区 diff 逐字节相同；证据清单 `evidence_sha256.txt`（46 项）及 `commands.json` 已生成。未新建项目工具/报告/调度器；未做真实运行/注册/云/Git 写操作；收尾后停止，不等待 8 小时窗口。
+
+## 2026-12-21 · 首次 BC 夜间交付独立复核
+
+**裁定：归档分析通过；启动和恢复退修。当前候选不予提交，不放行真实 BC。** [退修单](RESULT.md)限执行边界。没有改动候选源码、已存归档或项目 Git 历史。
+
+证据目录 `outputs/logs/review/dual_rate_bc_independent_20261221/`，19 项证据清单 `evidence_sha256.txt` 的 SHA-256 为 `b1df4fc984fee648919d9db2475e33150ecf3162cd00f29c130214bb560866fb`。另存本次文档指纹。DeepSeek 原清单 46 项逐一验真，5 个文件的 `git diff --binary` 与 `candidate.patch` 逐字节一致（SHA-256 `4ce95e2e6095e5ec75550b3f9bd757558c3fd4e6c4640f2eb34bc7016d721371`）。
+
+**独立复验**：从 `8c4c189` 提取提交树，应用补丁并核对文件哈希，在含空格路径的临时 Git 库运行。`fixture.json`、`regression.json` 记录输入及实跑命令。专项 31 passed、补充 3 passed、旧入口 32 passed，均 rc=0；补充中两项也在旧入口套件内。原验证脚本 `actual_probe.py` 使用真实 Git 与元数据，但跳过了外部预检，执行的是合成权重替身。本次 `entry_probe.txt` 和 `worker_probe.txt` 使用真实预检、真实授权解析及隔离夹具许可，拦截所有真实步进、拟合和评估。`setup.txt` 是临时树构造片段；各复现片段仅在对应的隔离环境使用。
+
+| 证据 | 复现结果 |
+|---|---|
+| `entry.json`、`entry.log` | 非合成预检成功，冻结 233 项输入。调度器无批准、申请越权均返回 5，未传停点返回 2。合法拟合仅向替身派发 F/R 各一次，真实双侧验证后停。调度恢复遇 STOP 返回 3、到期返回 4。直接执行训练入口：有批准但缺启动凭据时先写 `F/results/run.log` 再拒绝；拟合已停、存在 STOP、时限已过三种情形都到达环境构造前的截断点。 |
+| `worker.json` | 拟合完成且已有 STOP 时，直接进 `run_training.py` 实际触及 BC 调用一次，在函数入口截断。仅拟合许可下，直接调 `reward_pilot.evaluate_checkpoint` 请求启动评估；取其参数在同进程检查 `paired_reward_collector.main`，后者创建评估目录并走到构造环境前的截断点。没有启动评估进程或真实拟合。检查位置：`dual_rate_e4.py:620–623`、`reward_pilot.py:505–544`、`paired_reward_collector.py:241–265`。 |
+| `recovery.json` | 完整 R 可无重复派发认领，慢数据错、权重错、同阶段拟合残缺均拒绝。但 R 仅有残缺慢数据时改选 `collect` 恢复会再次派发 R，已在写回前截断。组标记仅把 `slow_weights_bitwise_equal` 改成 false，保留原摘要，仍写成功停点。核验期间写入 STOP 或模拟 3600 秒上限已过去 3601 秒，仍写成功停点。`supervise_process` 单独测试：计时锚点缺失或损坏均调用了进程替身并返回 0；不代表正常调度首次检查也能通过。见 `dual_rate_pair.py:502–512,601–609,885–888`、`dual_rate_e4.py:738–768`。 |
+| `ps.json`、`ps_stubs.txt` | Windows 在临时目录执行原 PS1，Git、任务与进程查询均以命令替身隔离。正常首启/恢复传递正确，越权评估被拒。首启已有 STOP、恢复批准时限由 1 h 改为 2 h 而锚点仍为 1 h 时，均调用改任务和启动替身并返回 0。下游 Python 仍能拦截，不能据此声称真实任务已运行。 |
+
+**归档验收**：
+
+- `holdout.json`：在隔离树用上轮独立投影方法重建 H0 规则轨迹 54788 行，零仿真步，三数组哈希、四行切分表、六组统计及 108 行切换块均相符。训练常数在留出段的开关交叉熵 0.590392、开启目标 MSE 0.024522，留出自身最优常数分别是 0.573585、0.014333。差值说明两段分布有别；事后常数按定义占优，不能由此推断模型拟合效果。374 个触顶标签只在中列第 18、38 块（从 0 计），留出无触顶。控制时点目标不可算 3150 行，推进后缺失 3758 个值。D2 仍待批准。
+- `archive.json`：从原 `handoff_traction_s2_20261218_100404` 的 11 条轨迹复算，核对 33 份文件记录、权重和配置、评估 seed0、固定 60 km/h、45000 步上限与共同来源。训练 seed2，逐条机器标识缺失。列距残差最大约 1.78×10⁻¹³ m；去抵消后增加 1.440–1.758 m。13 组共 403 个数值核对通过，聚合方向均保持；仅 H0 ep10 对自身 BC 的尾列由 −0.162 m 变为共同有效 +0.118 m。H1 ep15/20 两对均改善，ep5/10 中列变差。时间对齐不等于同状态，单种子不能证明稳定增益。原 `FAIL_MULTI` 仅 1/4 通过，要求至少 3/4。
+
+**后续限制**：`validate_anchor_authorization` 锁定首次批准的阶段上限。仅批准 `fit` 后，改批准上限再 `resume` 会被拒；首次拟合前应说明已有权重如何供另批评估使用，不能提前代批 `full`。D1–D7 的决定与方法审查均不由本次回归替代。
+
+**交接指纹**：旧基准通过，555 项仅计划页变化。开工与收尾从 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_independent_20261221/protected_docs.sha256
+  echo "73fddadc73b07c18ba04d59388dd47f528c307fb42e6ce5ce7c0f325a20c9631  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-21T02:46:14+08:00 · 首次 BC 入口退修与复验：三组修复、反例对照与隔离回归
+
+- **开工与旧候选复现**：核对保护清单 `dual_rate_bc_independent_20261221/protected_docs.sha256`（pinned `73fddadc…c9631`，555 项 `MANIFEST_INTAKE_OK`）、HEAD `8c4c189`、分支 `ckb-dev`、暂存区 0、状态行 5208；WSL 无活动进程/Windows 无新增运行任务（`intake.json`）。在 8c4c189 + `dual_rate_bc_overnight_20261221_000710/candidate.patch` 的隔离树复跑原探针（`old_*_probe.out`，rc=0）：复现 `direct_without_launch`/`direct_after_fit`/`direct_STOP`/`direct_expired` 写入 `F/results/run.log` 且到达 registry、fit-only 直接评估派发 collector 并创建 `F/eval/bc`、`partial_downgrade` 恢复重派 R collect、`moved_stop`/`deadline` 仍写成功停点、`pair_conflict` 仅改标志仍成功、锚点缺失/损坏仍派发子进程（rc=0）。
+- **修复与正反例（相同隔离夹具复跑）**：最终含空格路径隔离树（`/tmp/dual_rate repair acceptance 20261221`，真实 Git/metadata、非合成真实预检，HEAD `3b944f9df9f954765e9177bb8e4ea468f239e279`、冻结路径 dirty=0）`final_entry_probe.out`、`final_worker_probe.out`、`final_recovery_probe.out` 均 rc=0：
+  - 组1（训练/评估同授权）：direct 无启动凭据/拟合已停/STOP/到期均 `reached_registry=false, changed=[]`；正常 `dp.main run --stop-after fit` 实跑真实预检后仅向 F/R 拟合替身各派发一次且 pair/fit 标记齐；fit-only 直接 `evaluate_checkpoint` 与 collector CLI 均在派发/建目录前以“exceeds approved stage 'fit'”拒绝（`eval_call` 拒绝、无 `eval_dir`、`bc_attempts=0`）；专项新增正例证明获准 `bc_eval` 评估可到达 `supervise_process` 与 `evaluation.make_env` 替身；直接 `run_training.py`/`TrainRunner` 的缺凭据/STOP/到期/回拨/已停/partial/collect-marked 反例均在日志/目录/BC 前拒绝且字节不变。
+  - 组2（恢复保护与双臂回执）：`partial_downgrade` 与同阶段 fit 恢复均 `resume_calls=[]`、异常 `partial/incomplete BC/collect artifacts present (['R:partial'])...`、全树快照逐字节不变；R 完整未同步可认领、尚未开始臂可补一次、正常/valid_adopt 仍成功；`moved_stop` 与 `deadline`（含 exact=3600 参数测试）不再写 `STOPPED_AFTER_fit`/pair/R marker，分别返回 STOP（STOP=true）与 timeout（STOP=true）；`pair_conflict` 及 flag/missing/samples 变体因 `bc_pair_verified.json` 与重算完整 group 不等在写成功停点前拒绝，标记字节保留；`assert_update_stage_allowed` 同检查；F marker 缺字段在恢复前读-only 拒绝。
+  - 组3（停止计时贯穿）：`supervise_process`/`guard_dispatch` 在锚点缺失/损坏/回拨时派发前拒绝（`dispatch=0`），运行中丢失/损坏/回拨终止进程组并失败；拟合核验期间注入 STOP、恰好到期、超时均不写 `STOPPED_AFTER_fit`/pair marker 且返回对应失败；Windows PS1 命令替身（`ps_probe_results.json`）：正常 start/resume rc=0 并传 run/resume fit 参数，start_STOP/resume_STOP rc=3 无 SIMULATED ACTION/SET/START，resume_cap_mismatch（批准2h vs 锚点1h）rc=5 无任务改动，resume_overreach rc=5。
+- **隔离回归与交付**：`repair_complete.patch`（相对 `8c4c189` 重建，SHA-256 `49ca448354b78a4d36d2abcb42222fc390f879adac2fa55c6f5786f89bacd971`，7 文件：5 个上轮文件 + `reward_pilot.py` 仅 3 行评估门 + `paired_reward_collector.py` 4 行入口门，未带入 WBC 排除段）与 `repair_incremental.patch`（相对上轮候选，SHA-256 `12acf1e6aa29fde520ca0e6763c16a8e894547c702bced5af4fdf3d969a83f39`）均通过 apply 检查；`final_pytest.log` **43 passed in 52.82s**（rc=0）、`final_supplemental.log` **3 passed in 3.50s**、`final_oldentry.log` **32 passed in 9.21s**；最终 git 状态相对 intake 5208→5209 仅新增 `M traffic_rl_project/scripts/probes/paired_reward_collector.py` 一行，暂存 0、HEAD/分支未变、`reward_pilot.py` 既有排除段未动；门禁 `check_all.sh` rc=0（`[GATE OK]`），保护指纹 `MANIFEST_FINAL_OK`。证据清单 `evidence_sha256.txt` 67 项，SHA-256 `643d03f977c547e4f0c18fa56022a5fee22a96c6c773396cf1def828b4af7c27`。
+
+## 2026-12-21 · 双频调度与周期评估独立复核
+
+**裁定：原反例通过；候选暂不提交。** 当前调度没有约束到实际执行的臂和阶段，周期评估又误拒正常加载后的配置。下一轮只修这两处，交接见 [RESULT 顶部](RESULT.md)。以下均为隔离验证，权重、审批和轨迹来自测试夹具，没有真实采集、拟合、评估、PPO 或系统任务操作。
+
+**版本和复现**：逐项核对 `outputs/logs/review/dual_rate_bc_repair_20261221_020927/` 的 67 项清单，摘要与交回一致。分别从 `8c4c189` 应用完整补丁、夜间补丁加增量，七文件 SHA-256 全部相同。主工作区按 LF 对比仅 `reward_pilot.py` 多出原 WBC 排除段，见 `excluded.diff`。独立证据目录 `outputs/logs/review/dual_rate_bc_repair_independent_20261221/`，29 项 `evidence_sha256.txt` 的 SHA-256 为 `d37e1f26edf2097d33fa929d79b035e6232ed5384a6c5f057c230ea3e746f549`，保护清单另存。沿用 `dual_rate_bc_independent_20261221/setup.txt` 的临时 Git 树构造片段，使用本轮 `fixture.json` 和完整补丁，隔离路径含空格。`fixture.json` 中 `manifest` 字段继承夜间清单，七文件以 `patch`、`increment` 和 `files` 为准。
+
+| 证据 | 独立实得 |
+|---|---|
+| `regression.json`、三份测试日志 | 专项 43、补充 3、旧入口 32 全过；补充有两项与旧入口重合。Windows `ps.json` 七例均符合预期，正常两例触发命令替身，五个拒绝例无任务修改或启动调用。 |
+| `entry.json`、`worker.json`、`recovery.json` | 无权限、无启动凭据、已停、STOP、到期均在环境构造前拒绝，直接入口快照不变。残缺 R 改采集或仍拟合均零重派；完整组可认领。双臂回执矛盾、数据或权重不符、核验期间停止或到期均不能成功。缺失或损坏计时锚点零派发。 |
+| `pilot.json` | 非合成预检 233 项，调度至真实 CLI 和训练器，在 BC 函数处截断。F→R 各一次，均 1 集、31500 步上限、6000 轮配置，环境分别读到 learned/rule，保留牵引权，元数据版本匹配。只批拟合时直接采集器未建评估目录、未构造环境，修改批准阶段后恢复返回 5，快照不变。 |
+| `compat_compare.json`、`active.json` | `fit:F` 时 R 通过入口并触及 BC 替身一次；F 改为 collect 也通过入口检查。夹具批准上限为 full、实际停在 fit 时，直接评估能触及派发替身。只批 fit 时仍会拒绝评估。原因见 `dual_rate_e4.py:681–709,771–773,829–847`，只核启动凭据和批准上限，评估还允许阶段停点。 |
+| `active_probe.txt`、`active.log`、`active.json` | 走真实 fit 停点与 resume，替身采集器生成合成证据，两臂真实更新前检查通过即截断。按正式命名和 `done_ep` 构造 5/10/15/20 权重。加载前配置 8/8 到达评估派发替身，加载后 8/8 报 `pilot requires the frozen design without overrides`。单独保留任一变化也均被拒：训练器补入起点 seed=2、载入后关闭 warm_start（`train_runner.py:81–83,167,563`），而新评估门重用启动校验（`dual_rate_e4.py:746–748`、`reward_pilot.py:188–196`）。这是入口兼容性验证，未实际运行四次更新点。 |
+
+早期 `compat*` 片段手动模拟恢复状态，只用于定位；`dispatch.log` 是初版夹具替换采集器路径后触发冻结输入检查，预检正确拒绝。最终 `active_probe.txt` 在派发处截断，不改冻结输入和停点。后续复验以最终片段为准。
+
+### 首次实验的决定顺序与建议（均未批准）
+
+**拟合前先解决权重复用。** 推荐保留只到拟合的原授权，后续由独立批准的新标签读取原双臂证据。首次即批 full 会提前授予评估和更新权限，且暂停计时；重新拟合则增加成本，不能保证复用同一初始化。最小方案要求：原目录只读、两臂全量重验，绑定来源标签、版本、配置、样本、权重、核验回执和新阶段；新三目录隔离，禁止重采重拟和改写 checkpoint 元数据。原时限与用时留痕，新阶段需明确批准额度和总累计上限，不能用换标签续时；同标签暂停仍计时。原证据不完整、版本无法对齐或预算不明即停。当前仅核可行性，未授权开发新入口或执行。
+
+| 决定 | 建议、依据与停点 |
+|---|---|
+| D2 · 拟合前 | 建议一次固定 6000 轮、学习率 0.005，沿用现有调用，避免新增搜索或人为削弱初始化；这是现有配方，不是最优性证据。先确认慢数据与权重逐位一致、快慢随机流隔离；F 按时间留出，要求损失和梯度有限、开关交叉熵低于本次留出基准熵、开启目标 MSE 低于本次开启标签方差，保留端点，无留出端点标未验证。逐列核对确定性开关和实际抬升；若专家有开启而策略全关，建议暂停判读、先查行为，不自动调参。`dual_rate_e4.py:1297–1304` 已把草案失败用作阻断，须先批准口径；不能把草案通过写成接管成功。 |
+| D4 · 整程前 | 建议训练和 BC 采集仍限 31500 步；固定 60 km/h 评估按 45000 步上限、到达 49600 m 且非短窗判完程。另列实际步数和是否超训练时域，迟到须解释，不以旧 `completed` 覆盖双频 `route_complete`。所有点执行 §0.5 安全门和动作审计。 |
+| D1 · 更新前 | 建议锁定原快 PPO 默认组合：学习率 0.00002、10 轮、批量 128、裁剪 0.15、熵系数 0.005、价值系数及梯度范数上限各 0.5。开窗复核运行时优化器；首轮不搜参。 |
+| D3、D5 · 看结果前 | 建议沿用设计草案作为探索性判读：各臂独立比较自身 BC，四点相对改善中位数至少 5%、末两点均改善，逐对 MAE 和缺失不退化；F 对 R 四点齐，至少三点差异绝对值超过 5% 且可区分点同向有利、中位差低于 −5%，另过多集绝对门。分母非正或证据缺失不判正。F 对自身是联合更新增量，F 对 R 是整体供给策略差异。首轮不加 H0 第三臂，完整规则、H0 BC 和历史 H0/H1 分列；无同期 H0 不判替代原系统。 |
+| D6 · 更新前 | §0.5 安全门与多集绝对门分列。建议保留至少 3/4 同时通过；列距上限、相对峰值容差及超限计数上限须有本协议依据并预批。`viol` 不等于穿透，当前完整更新要求数值上限，不能填旧数或极大占位值；若改为仅诊断须先裁决判据和实现，未定则停止在更新前。 |
+| D7 · 正式训练前 | 按 `CROSS_AGENT_REVIEW.md` §10.5 核对三角色校准资格，再以无结果设计包独立审查，未具备条件不放行。按 §0.8.2 逐项留痕。串行估算见 `chase_dual_rate_e1_e3_acceptance_20261220/check_archive.json`：BC 部分约 2.79–3.29 h，全流程约 12.30–16.35 h。用实际分项耗时、峰值内存和任务上限重估，估算不作授权。 |
+
+**D2 反例**：`switch_probe.txt`、`switch.json` 仅借用历史留出行数和类别数，人工构造正例开启概率 0.4、负例 0.1、开启目标完全拟合；训练与梯度回执为占位夹具。调用现有草案判据，交叉熵 0.316612 低于 0.573585，开启目标 MSE 为 0，草案通过。但 `fast_chase_agent.py:302–305` 以 logit ≥ 0 开启，10756 行预测开启为 0，专家开启标签有 2802 行。该例只证明损失不能推出确定性动作，不是模型结果，也不提供新的数值阈值。
+
+**交接指纹**：接手时旧基准 555 项一致，更新后仅计划页变化。开工与收尾从 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_repair_independent_20261221/protected_docs.sha256
+  echo "0940eacb1ebc1907d5ce8d2dc0de0fba271cb1682faefbb910865e7339fba44d  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-21T11:54:13+08:00 · 双频调度与周期评估兼容性：修复、隔离回归与只读核查
+
+- **开工核对**：保护清单 `dual_rate_bc_repair_independent_20261221/protected_docs.sha256`（固定 `0940eacb1ebc1907d5ce8d2dc0de0fba271cb1682faefbb910865e7339fba44d`）`OK`/`MANIFEST_INTAKE_OK`；HEAD `8c4c189…`、分支 `ckb-dev`、暂存 0、状态行 5209；WSL 无活动进程、Windows 无匹配计划任务；`repair_complete.patch` `49ca4483…d971`、`repair_incremental.patch` `12acf1e6…3f39`、旧 `candidate.patch` `4ce95e2e…1371` 哈希核对一致（`intake.json`、`intake_wsl.log`、`git_status_intake.txt`）。
+- **修前复现（旧七文件候选，含空格 `/tmp/dual_rate dispatch old 20261221`，真实非合成预检 233 项）**：`repro/run_old_baseline.sh` rc=0（22s）；`old_baseline_probe.out` 复现 fit:F 期间 R/F 阶段错配与同臂重复均放行、fit 停点直接评估到 `collector sentinel`、真实加载后 F/R×4 周期评估全部因配置误拒。
+- **修复与开发回归**：`dev_run.sh` 隔离树 `tests/test_dual_rate_e4.py` **47 passed in 97.83s**（rc=0，最终由隔离验收重跑）；`py_compile`/`bash scripts/check_all.sh` 通过；未改物理/动作/安全/奖励/配方/判据/预算。
+- **最终隔离验收（含空格 `/tmp/dual_rate dispatch acceptance 20261221/repo`，HEAD `1549bb18eb55780d8015ea456ab281c32b6495b0`，真实 Git/元数据/非合成预检，冻结路径 dirty=0）**：`repro/final_acceptance.sh` rc=0；`final_pytest.exit` rc=0（**47 passed in 80.43s**）、`final_supplemental.exit` rc=0（**3 passed in 4.07s**）、`final_oldentry.exit` rc=0（**32 passed in 10.17s**）、`final_dispatch_probe.exit` rc=0（20s，`final_dispatch_probe.receipt.json`：派发错配/旧 token/停点评估拒绝、F→R/两次恢复、8/8 周期评估达 collector 替身、10 评估点通过验证、`FINISHED`/`DRAFT_ONLY_NOT_APPROVED`、9 个负例 0 collector 调用、负例根非合成预检 233 项）。
+- **只读核查**：`D:\Anaconda\python.exe .../repro/readonly_analysis.py` rc=0 -> `readonly_analysis.json`；`inspect_d4_archive.py` rc=0 仅读取 D4 归档键/行数与 scope；无归档写入、无新项目工具。
+- **交付校验**：`repro/build_dispatch_patches.sh` rc=0 -> `dispatch_complete.patch` SHA `cf099510f3eda1aafbffa3c94cb6ddf6f383349ea899f32b54f78502ed1dfe09`、`dispatch_incremental.patch` SHA `da49fa48fc229c62e7a0c0af73c85f66c1bd8eae8b7d6cc88bc5ae6fd12f1854`；两路重建 9 文件哈希一致（`patch_build.txt`、`fixture.json`）。
+- **收尾**：`bash scripts/check_all.sh` rc=0（`check_all_final.log`，`[GATE OK]`）；保护清单 `repro/final_manifest.sh` rc=0（`final_manifest_check.log`，`MANIFEST_FINAL_OK`）；`repro/final_git_check_dispatch.py` 记录暂存 0、HEAD/分支未变、状态相对 intake 仅新增 `run_training.py` 与 `train_runner.py` 两行、无意外文件（`git_final_state.json`、`git_status_final.txt`、`git_diff_cached_final.txt`）；证据清单 `evidence_sha256.txt`；文档仅追加 RESULT 回执、PROCESS 恢复点、LOG 命令；停止。
+
+## 2026-12-21 · 双频执行候选独立验收
+
+**裁定：本轮两项执行修复通过离线功能验收。建议单独批准一次本地冻结。** 提交前还需整理三行 Python 行宽并验证等价。当前 HEAD 为 `8c4c189`，暂存区为空，主工作区 `.git_commit` 仍指向旧版本 `0b7b499`，不能作为实验部署。未提交、推送、注册任务、使用云或运行真实拟合、整程评估和训练。
+
+**证据索引**：`outputs/logs/review/dual_rate_dispatch_20261221_110512/` 交回清单 45/45 一致，清单 SHA-256 `e6ced706c3b3e7c8c946eabe6b65df4941981f9451b40b7e578d1d61083580c1`。独立证据 `outputs/logs/review/dual_rate_dispatch_independent_20261221/`，14 项 `evidence_sha256.txt` 的 SHA-256 `ccb7935b6395f5fbb736d70e4940c8e20a0c0febe0825d576441d04e178b8edc`，保护清单另存。
+
+- **候选重建**：`8c4c189` 加完整补丁与上轮七文件候选加增量在两个临时目录逐文件比对，九文件一致。完整补丁 `cf099510f3eda1aafbffa3c94cb6ddf6f383349ea899f32b54f78502ed1dfe09`。按 LF 对比主工作区，唯一差异为 `reward_pilot.py` 的五段原加权 BC 内容，见 `fixture.json`、`excluded.diff`。编译七个 Python 文件通过，原测试函数均保留，新增四项。含空格路径独立回归专项 47、补充 3、旧入口 32 全过，补充两项与旧入口重合，命令见 `regression.json`。手查完整补丁新增 Python 行：`dual_rate_e4.py:457,458,463` 长度 117、125、108，提交前只允许分行及必要括号，按 [RESULT](RESULT.md) 核对语法树和回归。
+- **进程边界**：`boundary_probe.txt` 在临时 Git 树中从真实预检开始，冻结 233 项，沿用候选采集器路径；仅在实际发起子进程时插入测试截断。协调器、四个工作进程和十个采集器共 15 个独立 PID。两臂 CLI→训练器各进入一次 BC 替身，读到 learned/rule 和 H1 牵引权；从各自合成权重真实加载，过更新前检查立即截断。由实际代理保存带模拟进度的周期权重，真实采集器入口完成派发验证即截断，测试替身补齐合成证据。BC 两点由协调器派发，ep5/10/15/20 八点分别由本臂工作进程派发，10/10 核验通过，两次恢复后无派发残留，最终仅 `DRAFT_ONLY_NOT_APPROVED`。此处夹具从开始就允许 full，不代表只批 fit 可以升级。
+- **反例**：`success/trace.ndjson` 记录 `fit:F` 期间 R 拟合、F 改采集、拟合停点未恢复直接评估均拒绝。两臂各五个反例（错误起点种子、重开 BC、缺加载回执、错集、跨臂）均在合法周期派发前拒绝，未消耗后续合法派发。全部进程在隔离库，环境步进、优化器更新和真实采集均被截断。
+
+### 权重复用与开关检查的最小范围
+
+**新标签交接仍须明确批准和实现。** `reuse_probe.txt` / `reuse.json` 用两个真实预检的临时标签和合成权重核查。原标签只批拟合，直接转评估被拒；新标签直接引用旧 checkpoint 被本臂路径检查拒绝。将 F 的 9 个、R 的 5 个产物分别复制到新标签相应臂，原文件无变化，重算双臂核验内容完全相同，但普通首启正确拒绝已有拟合产物。证明现有内容核验可复用，不能把内容核验当作跨标签执行授权。
+
+建议在首次拟合前单独审定最小交接：只接受已成功停在 fit 的完整来源；新授权绑定源和目标标签、同机同提交、冻结输入、两臂逐文件摘要、阶段和累计限额。新标签从空目录开始，先核验再逐字节复制，原证据只读，重算双臂结果；不复制批准、启动锚点和运行标志，不重写内嵌元数据。已用时间和总上限须可追溯，暂停计时口径由负责人事前确认。新标签最多执行另批 BC 整程，禁重新采集、拟合和更新。缺件、版本变化、预算不可核或重复导入均停止。后续 PPO 独立审批。方案未实施。
+
+**无需为确定性抬升诊断先改物理或扩展标签。** 当前无真实双频拟合产物，不能报告拟合后的开关率。未来可用 F 权重、按时间留出的 `obs/ti/b/gap_err_m` 逐行确定性推理，按中、尾列统计开关混淆矩阵。`gap_err_m` 取控制时点 float64，不能用 float32 观测相减替代。`coordination_adj` 的下界仅依赖列距误差，按冻结增益和限幅还原；开启时取协调下界与限幅请求相对最低速度偏移的较大值，关闭时保留协调下界。分别报开启、抬升和开启但未抬升次数。
+
+验证依据：用九文件候选所在隔离树的标签函数、协调函数及两臂归档运行时速度，复算 `chase_dual_rate_d4_d5_20261220/` 两组各 3000 步、每步两列。12000 个事件的协调下界和解码下界最大绝对差均为 0。未训练网络的中列开启 2226 次但抬升 2112 次，尾列开启 2159 次但抬升 1985 次；共 288 次开启未抬升。归档与候选整文件有历史差异，核对了相关函数及逐事件数值，未主张全树同版。初版复核因循环内重复解压超时，改为一次读取所需数组后复核通过。短窗仅证明还原可行和两个计数不能互代。拟合后在专家状态上旁算仍不证明闭环生效；实际出力和安全需另批整程核验。沿用上节 D1–D7 待批建议。
+
+**交接指纹**：上一基准 555 项一致，本轮仅计划页变化。开工与收尾从 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_dispatch_independent_20261221/protected_docs.sha256
+  echo "0e6d9d2fd7dad50eea0583e4e2546fe4d7a4b818cdd452b48a498dc027df7a87  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-21T12:52:47+08:00 · 双频执行修复本地冻结：核对、整理、隔离验证与一次本地提交
+
+- **范围与开工**：按 RESULT 顶部冻结单及负责人“已经批复”授权执行；固定保护清单 `dual_rate_dispatch_independent_20261221/protected_docs.sha256` pinned `0e6d9d2f…7a87` 555 项 `MANIFEST_INTAKE_OK`；HEAD `8c4c189…`、分支 `ckb-dev`、暂存 0、状态 5211；WSL 无活动进程、Windows 无匹配任务；`dispatch_complete.patch` `cf099510…1dfe09`、夹具/回归/边界/复用/排除段哈希核对一致（`repro/intake.sh`、`intake_wsl.log`）。
+- **候选重建与排除段**：`wsl bash repro/precheck_candidate.sh` rc=0；隔离树九文件与夹具一致；主工作区八文件按 LF 与夹具逐字节一致；`reward_pilot.py` 工作区与候选差异分隔段与独立 `excluded.diff` 相同（`precheck_build.txt`、`precheck_reconstruction.json`、`workspace_vs_candidate_reward_pilot.diff`、`excluded_diff_hunks_match=true`）。
+- **允许的整理与最终补丁**：`wsl bash repro/build_final_patch.sh` rc=0；仅 `validate_anchor_authorization` 原 457/458/463 行（117/125/108）分行，后无 >100 行（max 98），`ast.dump(include_attributes=False)` 相等，其余八文件不变；`final_freeze_complete.patch` SHA `65edef70…da9e0`；`line_width_only.diff`、`line_width_check.json`、`final_patch_build.txt`、`fixture.json`。
+- **最终树验证**：`wsl bash repro/final_validation.sh` rc=0：在 `/tmp/dispatch freeze final 20261221/repo`（HEAD `0052cbe9…26b8`，dirty_frozen=0）`git apply --whitespace=error` 后九文件哈希全符；`py_compile` 七文件 rc=0；专项 47 passed 77.08s、补充 3 passed 3.99s、旧入口 32 passed 9.88s；`boundary_probe.txt` rc=0 69s，`boundary_trace.ndjson`/`boundary_summary.json` 记录 3 边界、2 拟合替身、2 真实加载、10 个采集器入口、2 错配拒绝、10 个负例、1 停点拒绝、10 点核验/2 恢复（`final_pytest.log/.exit`、`final_supplemental.log/.exit`、`final_oldentry.log/.exit`、`boundary_probe.out/.err/.exit`、`final_tree_*.txt/json`）。
+- **暂存与一次提交**：`python stage_freeze.py` 仅暂存 9 文件（混合 `reward_pilot.py` 用干净候选 blob，保留工作区 WBC 排除段），索引 blob SHA 全等最终夹具，`git diff --cached --check` rc=0；提交前 `bash scripts/check_all.sh` rc=0（`pre_commit_check_all.log/.exit`）；执行 `git commit -m "fix(dual-rate): 绑定分阶段派发并修复恢复后的周期评估"`（未用 `--no-verify`），`commit.exit` rc=0，`commit.log` 显示 pre-commit 门禁 `[GATE OK]`，提交 `b0a04b66d64b0abb9cdfedd1fc251a968f200701`。提交后 `python repro/post_commit_check.py`：父 `8c4c189…`、单父、9 文件哈希全等夹具、暂存 0、状态 5211→5203 仅少 8 个目标行、`reward_pilot.py` 仍保留且排除段与独立 diff 一致（`post_commit_state.json`、`git_status_post_commit.txt`、`git_show_head_stat.txt`、`workspace_vs_head_reward_pilot.diff`）。
+- **收尾**：文档仅追加 RESULT 回执/PROCESS/LOG；`wsl bash repro/final_manifest.sh` rc=0 `MANIFEST_FINAL_OK`（`final_manifest_check.log`）；`bash scripts/check_all.sh` rc=0（`check_all_final.log/.exit`）；`python repro/final_git_state.py` 复核最终 HEAD/父/9 文件/暂存/状态（`final_git_state.json`）；证据清单 `evidence_sha256.txt`。未推送、未改写历史、未绕过 hook；无真实仿真/采集/拟合/评估/训练/任务注册/云操作。停止。
+
+## 2026-12-21 · 双频执行冻结独立复验
+
+**技术验收通过，冻结单关闭。** `ckb-dev` 本地 `b0a04b66d64b0abb9cdfedd1fc251a968f200701`，唯一父提交 `8c4c1898a6df1fe35f436f81e027dbb9849edf17`。执行方在 RESULT、LOG 转述负责人“已经批复”；当前验收上下文未见单独原始批复，不能据此扩大权限。`git ls-remote --heads origin refs/heads/ckb-dev` 读回 `34d5ec4c8517fc6d318a49bb770d4a46951b5433`，本地领先 63 个提交。无双频在跑窗口、匹配计划任务或正式双频输出标签。主工作区 `.git_commit` 仍为 `0b7b499…`，不得直接用于实验。
+
+- **交付**：`outputs/logs/review/dual_rate_dispatch_freeze_20261221_124459/` 清单 60/60 一致，清单 SHA-256 `4841eeba40ac014d42a44ad3cce30280e9c9d53b17e8ac7b3b7dedad95f96ca4`。`commit.log` 有正常 hook 及 `[GATE OK]`。将开工状态按 UTF-16 读回，与提交后及本轮 `git status --short` 比对，5211→5203，只少八个预期文件行。暂存为空；`reward_pilot.py` 相对提交的五个原加权 BC 差异段与前次 `excluded.diff` 一致。
+- **独立证据**：`outputs/logs/review/dual_rate_freeze_independent_20261221/`，12 项 `evidence_sha256.txt` 的 SHA-256 `c3ebd78bbdca93352cedf9f6040307d11216d8b876b8b65d589ffe9e653f6321`，保护指纹另存。从项目目录以 WSL `/home/chano/miniconda3/envs/traffic_rl/bin/python` 运行该目录 `verify.txt`、`compare.txt`，最终均 rc=0。前者初稿误将工作文件与自身比较，改用 Git blob 对比工作文件；后者初稿截取旧片段时漏了摘要函数，补齐后重跑。两次均为复核片段问题。
+- **提交树**：从父版本分别应用已验收补丁及最终补丁，文件范围与提交完全相符。八个文件逐字节相同；`dual_rate_e4.py` 只在两处时限判断分行加括号，整文件语法树一致，最长 98 字符。直接检出 `b0a04b6` 至含空格临时路径，核对五个外部输入、九个文件、七个 Python 编译、实际 HEAD 与元数据一致且冻结路径干净，见 `commit.json`。`regression.json` 三组分别 47、3、32 全过，补充组两项重合，不累加为独立用例数。
+- **进程核验**：`trace.ndjson` 中 15 个不同 PID，协调器派发两次 BC 采集器入口，两个更新替身各派发本臂四个周期入口，10/10 核验，恢复两次，阶段结束无派发残留。错臂/错阶段、停点直评和每臂五类负例合计 13 次拒绝。仅测试夹具从开始就模拟允许 full，终态 `DRAFT_ONLY_NOT_APPROVED`。使用合成权重，截断真实环境步进、拟合、评估及优化器更新。
+
+### 跨标签交接提案（待批）
+
+`compare.json`：对同一干净提交做两次独立预检，各 233 项，231 个共同输入逐字节相同；余下两份逐臂配置各自匹配本标签生成值，仅实验名、checkpoint/results/figures 三目录不同。F 9 件、R 5 件合成产物独立复制后双臂重验一致，源目录文件清单和内容未变。原标签提级、目标直读旧路径和目标预放产物后普通首启均拒绝。**建议先解决复用，再投入一次实际拟合**：先拟合后改执行代码会破坏同提交要求；重复拟合不能证明复用了同一组权重。
+
+建议仅在既有配对入口增加一种显式交接，开发与真实执行分批批准：
+
+1. 只接收同机同部署、同一干净提交、仅批 fit 且正常停在 fit 的完整源。只读核源授权、启动锚、停点、两臂与成对回执、运行环境和全量输入；有活动写入、矛盾标记、已评估、缺件或不一致就拒绝。目标从全新标签独立预检，逐臂仅允许上述四项随标签确定地变化。源、目标均须重算，禁止直接忽略整个目录配置。
+2. 独立授权绑定两标签、提交、输入、14 件摘要、源停点、时限及唯一目标阶段 `bc_eval`。目标在受控启动中复制并重验，不写源、不用链接、不改权重或内嵌元数据，不带入原批准、锚点及运行标志。仅在全部一致后发布目标回执，缺件、错臂、重复或半途失败不得回退采集/拟合；原普通首启和恢复限制保留。验收只用替身，要求两次合法 BC 评估入口、零拟合与更新、失败零派发、源摘要不变。
+3. **计时建议**：原标签启动到正式 fit 停点计入用时，同标签暂停照计。最后一次计时检查早于停点，不能单拿最后读数扣账。两次独立授权之间的人工审查间隔建议单列，须负责人明示同意后才可扣除。目标可用秒数不超过“另批目标限额”与“获批累计总额减来源已用”中的较小值；从新锚点起含复制、暂停与恢复。源超时、时间倒退、预算或间隔口径不明、额度用尽即拒绝。新标签不自动获得新一整份预算。方案未实施，PPO 后续另议。
+
+**拟合条件复核（D2 待批）**：沿用[原建议](#首次实验的决定顺序与建议均未批准)，一次固定配方，不做搜索。`b0a04b6` 实际检查见 `fast_chase_spec.py:445–490` 和 `dual_rate_e4.py:1728–1759`。开启目标 MSE 的代码比较值含 `max(方差, 1e-12) + 1e-15`，方差退化时不能据此声称优于常量预测。`fleet_spec.py:713–740` 的总表通过不等于留出草案通过；协调器每臂拟合后立即重验，F 失败时不能假定已经有 R。建议按中、尾列分开审查确定性开关和下界抬升，专家有抬升而该列无命中时停在诊断，缺支持样本标未验证。该旁算不证明闭环接管；整程前另定 D4，正式更新前仍需独立方法审查及 §0.8.2。执行轮只做 [RESULT](RESULT.md) 顶部离线核查。
+
+**交接指纹**：接手时上一基准 555 项一致；本轮仅计划页变化。开工与收尾从 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_freeze_independent_20261221/protected_docs.sha256
+  echo "ebcea5b2e364329af7df11a92164d4bd04e4540d302be717407a4e14c43e4041  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-21 · 首次 BC 工作顺序与交接指纹
+
+按负责人“there's no need to approval, just plan”，跨标签交接已列入 `PROJECT_PIPELINE.md` §0.1 拟合前准备，不单列审批事项。前文提案的技术约束供计划引用。当前交接范围为 [RESULT](RESULT.md) 顶部离线核查。本次只调整计划与交接说明，旧指纹 555 项中仅计划页变化。以下为最新核对命令：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_freeze_independent_20261221/protected_docs_bc_plan.sha256
+  echo "5d509a7f10332deb5ffb097a3248901f7d6423512b8a2f99cbab6072013c8288  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-21 · 首次 BC 的逐列动作与停点核查
+
+- **范围与基点**：离线完成 RESULT 顶部三项核查；HEAD `b0a04b66d64b0abb9cdfedd1fc251a968f200701`、分支 `ckb-dev` 未变，暂存区 0；保护文档清单 `outputs/logs/review/dual_rate_freeze_independent_20261221/protected_docs_bc_plan.sha256` 固定 `5d509a7f10332deb5ffb097a3248901f7d6423512b8a2f99cbab6072013c8288` 555 项收尾核对通过（`final_manifest_check.log`）；未做 Git 写操作、真实步进/采集/拟合/评估/训练、系统任务或云操作。
+- **证据目录**：`outputs/logs/review/dual_rate_bc_action_audit_20261221_150228/`（`item1_actions.json`、`item2_counts.json`、`item3_failures.json`、`item3_log_audit.json`、`holdout_input_manifest.json`、`required_inputs.json`、`repro/`、`recompute_verify_20261221/`、`recompute_verified_f_smoke/`、`commands.json`、`final_manifest_check.log`、`check_all_final.log`、`git_final_state.json`、`evidence_sha256.txt`）。
+- **命令与退出码**（均只读代码/归档；证据目录内脚本与输出不触达主源码）：
+  - `wsl.exe -e bash /mnt/d/Code/MultiAgent/traffic_rl_project/outputs/logs/review/dual_rate_bc_action_audit_20261221_150228/repro/intake.sh`：rc=0；`intake_wsl.log` 记录 `MANIFEST_INTAKE_OK` 及 9 个关键归档输入哈希。
+  - `wsl.exe -e bash .../repro/run_item12_dev.sh`：rc=0（`item12_run.exit`: elapsed_s=24）；输出 `item1_actions.json`、`item2_counts.json`、`holdout_input_manifest.json`。
+  - `wsl.exe -e bash .../repro/run_item3_dev.sh`：rc=0（`item3_run.exit`: elapsed_s=11）；输出 `item3_failures.json`、`item3_log_audit.json`。
+  - `wsl.exe -e bash .../repro/recompute_readonly.sh .../recompute_verify_20261221`：rc=0（`recompute_summary.json`: `item12_rc=0` 25s、`item3_rc=0` 6s；状态哈希、逐列计数、反例、日志审计字段与主证据逐项一致；27 项输入哈希核对见 `recompute_inputs_check.log`）。
+  - `wsl.exe -e bash .../repro/test_future_verified_f_recompute.sh`：rc=0；`recompute_verified_f_smoke/verified_f_readonly_recompute.json`（合成 verified pair 根只读复算路径冒烟，非真实拟合效果）。
+  - `bash scripts/check_all.sh`：rc=0（`check_all_final.log`/`check_all_final.exit` 为收尾运行记录）。
+- **关键读数**：合成 F 固定种子 20261221 后，正式 `load_for_evaluation` / `load(weights_only=False)` / `load(weights_only=True)` 状态一致（SHA-256 `4229c2cb…ec8a47c`），120 行逐列单行调用失配 0；人工样本四类与 D4 解码核对（rule/learned 各 6000 事件，公式逐位相等、最大差 0）通过。H0 留出边界 22016..27393（5378 步/10756 行，中/尾各 5378 行）与 E2 分表一致；合成 F 在 H0 留出全关，中/尾策略开启 0、专家开启 1143/1659、漏抬 1143/1659、双方交集 0、策略抬升分母 0 标 `unverified`；D4 历史 learned 留出 952 步/1904 行（中/尾各 952）另报：双方交集 248/496、漏抬 94/256、误抬 431/144、开启未抬升 22/51，闭合全部 true。失败三例分别触发于 `dual_rate_e4.py:1658`、`:1735`、`:1816`，均写 `FAILED`、保留现场且二次恢复被拒；中断恢复对照中 F 单臂标记合法复用、不重派 F。H0/H1 存档日志采集耗时 338s/337s 明示，拟合耗时仅可由完成行时间戳差得 4241.212s/4241.097s，无独立快臂拟合耗时或峰值内存字段；最低成本外部记录用 `/usr/bin/time -v`（当前 WSL 可用）包装各阶段子进程，或 `wait4`/`resource` 及 `/proc/<pid>/status VmHWM`。
+- **文档**：仅追加本页 `RESULT.md` 回执、`PROCESS.md` 恢复点与 `LOG.md` 本条；证据清单见同目录 `evidence_sha256.txt`。停止。
+
+## 2026-12-21 · 首次 BC 动作与停点独立复验
+
+**裁定**：合成权重重载、历史逐列动作核数、三类失败与中断对照通过。交付的 `recompute_verified_f_readonly.py` 明示以 H0 归档为样本，接受为历史参考；尚缺 F 自身留出集复算。已将此独立项与跨标签最小交接合并到 [RESULT](RESULT.md) 顶部工作单。无真实双频拟合结果，不能由合成夹具推断策略接管或学习增益。
+
+- **复验范围**：`ckb-dev` / `b0a04b66d64b0abb9cdfedd1fc251a968f200701`，暂存空，开工状态与冻结后逐行一致，未见在跑进程或匹配计划任务。`outputs/logs/review/dual_rate_bc_action_audit_20261221_150228/` 交付清单 49/49、复算输入 27/27 一致；清单 SHA-256 `f515b31ed5e85ac730b5a461fbf54715e41d7af89090e591a4c1b1e32337efcc`。独立证据 `outputs/logs/review/dual_rate_bc_action_independent_20261221/`，15 项清单 SHA-256 `d833eed6d2c9c9346dcef57f31d67b929355e16dbaae6493d9c15734dee9de69`，保护清单另存。
+- **复现**：WSL 项目目录下 `bash <交付目录>/repro/recompute_readonly.sh <独立目录>/replay` 和 `/home/chano/miniconda3/envs/traffic_rl/bin/python <独立目录>/check.txt` 最终均 rc=0，重跑用新目录。四份结果递归比较，27 个不同值仅涉及当次保存文件摘要、临时路径、计时或停止时间；动作、计数、重载张量摘要及失败分流一致。失败夹具中部分标签文件摘要也变化，不能声称所有文件跨次逐字节一致。初次独立对照额外指定单线程时张量摘要与交付不同，改用原复算环境后相符；没有做差异归因，下面两组读数直接使用同一物理文件。
+- **独立反例**：`check.txt` 在临时检出的实际提交树，用固定 `torch.manual_seed(20261221)` 与正式调度器的合成 worker 生成完整拟合停点，重新核验组标记。F 快网络摘要 `4229c2cb4dc3eef95fb66c6e24aba9e7f1297dab0f13165590827ed51ec8a47c`。从该 F 自带的标签和切分读取原始步 512 起的 1024 行，正式加载后逐行确定性开启中列 272、尾列 248。随后运行交付复算片段，读同一 checkpoint，在 H0 历史步 22016 起的 10756 行两列各开启 0 次，复现原表。前后源目录快照相同，见 `check.json` 的 `own`、`historical`。夹具用网络自身生成标签，不能把零错配当拟合质量。两组差异说明输入来源必须明确，未证明未来真实 F 与 H0 一定不同。
+- **解码与覆盖**：独立按两份 D4 元数据速度和控制时点误差复算 12000 事件，协调和解码下界逐值相等，严格抬升与增量超过 `1e-9` 的计数在这些事件一致。历史未训练随机快策略留出段，中/尾列开关混淆及抬升交集 248/496、漏抬 94/256、误抬 431/144 复核一致。H0 观测和标签三摘要与早先独立重建一致；10756 行中 586 行目标无效、其中 498 行专家仍开启，须单列回退状态，不静默删行。
+- **失败与计时**：`replay/item3_failures.json` 的两组 F 拒绝只派发 F；慢权重不一致派发 F、R 后拒绝。三次均无可用双臂停点，恢复拒绝且现场未变。中断对照仅重派 R。第一例模拟完成后单臂总表为假，在协调器拒绝；实际 `fleet_spec.py` 也可能在写判据后由 worker 先抛错，不能据此承诺所有失败都有权重文件。独立读 H0/H1 原日志，采集跨度 337.683/336.993 秒、慢拟合相关日志跨度 4241.212/4241.097 秒。外部计时只能覆盖所包进程；同一 fit 进程内的采集、慢拟合、快拟合不能靠一次 `/usr/bin/time -v` 精确拆分，最大常驻集也不是全进程树同时占用峰值。
+
+**交接指纹**：上一基准 555 项通过，更新后仅计划页变化。开工与收尾从 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_action_independent_20261221/protected_docs.sha256
+  echo "2ae0b70e17e2ef49ab0777aa5d5e5ccc23832d02e545024dd61e86c497bea60b  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-21 · 双臂 BC 权重交接与自身留出复算
+
+- **范围与交付**：基点 `b0a04b66d64b0abb9cdfedd1fc251a968f200701`、分支 `ckb-dev`；证据目录 `outputs/logs/review/dual_rate_bc_transfer_20261221_155418/`；候选补丁 `candidate.patch`（SHA-256 `7b1f0fc714fdd063b6fc00d848e40dfb374d7c59a0a5fca970658cc34fdbf169`，4 文件：`src/trainer/dual_rate_e4.py`/`scripts/local/dual_rate_pair.py`/`scripts/local/dual_rate_pair.ps1`/`tests/test_dual_rate_e4.py`），应用至 LF 后逐文件摘要见 `applied_tree_files.sha256`；未暂存/提交/推送；未做真实步进/采集/拟合/评估/训练/任务注册/云操作。
+- **机制**：在既有配对入口 `owner_approval.json` 增加显式 `handoff`（源标签/提交/两边输入摘要/源停点与锚点摘要/14 件产物摘要/累计总额/阶段间等待口径），目标只允许 `stop_after=bc_eval`；源须唯一 fit 停点、无后续痕迹与活动锁、完整单臂 marker 与双臂重算一致；目标在锁内独立逐字节复制 14 件并复核、生成自己的锚点/单臂 marker/pair marker/`handoff_verified.json`，不复制源批准/锚点/运行标志；导入失败保留现场并写 `FAILED`，无回执，不进入评估或回退采集/拟合；恢复不重导、不重派已核验点。计时按源锚点到 `stage_stop.json.stopped_at`、阶段间等待策略 `counted`/`excluded_authorized_review`，有效上限 `min(本阶段上限, 累计剩余)` 写入目标锚点并由 Python 与 PS1 检查。
+- **命令与退出码**：
+  - `wsl.exe -e bash .../repro/intake.sh`：rc=0，`MANIFEST_INTAKE_OK`（固定 `2ae0b70e…`）、HEAD `b0a04b6`、暂存 0、状态 5203、无活动进程。
+  - `wsl.exe -e bash .../repro/build_candidate_patch.sh`：rc=0，候选补丁 SHA `7b1f0fc7…bf169`。
+  - `wsl.exe -e bash .../repro/final_validation.sh main`：rc=0；`candidate.patch` 应用到含空格隔离树 commit `2386ac53…`、`dirty_frozen=0`；compile rc=0；专项 `58 passed in 97.54s`（rc=0）、补充 `3 passed in 4.06s`、旧入口 `32 passed in 9.55s`、`boundary_probe.txt` rc=0（63s，10 采集器入口/2 恢复/2 错配拒绝；`boundary_summary.json`）。
+  - `wsl.exe -e bash .../repro/final_validation.sh probe`：rc=0（58s）；真实 `prepare` 预检源/目标各 233 项，目标 F/R 各一次子进程采集器入口（collector guard ok，PIDs 不同），零 worker/零更新，14 件字节一致，源快照不变；反例（降级/预放/半复制/源篡改）拒绝原因见 `probe_summary.json`；`delivery.json` 汇总。
+  - `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .../repro/validate_ps1.ps1`：rc=0 `PS1_PARSE_OK`。
+  - `python .../repro/recompute_f_own_holdout.py <pair_root> <out_json>`：源/目标各 rc=0，输出 `own_holdout_source/target.json`（相同 checkpoint/state/labels/split/逐行输出/逐列计数；留出 1024 行、中列开启 238、尾列 284；H0 不参与且隔离树无 H0 规则轨迹）；覆盖/写入源内/缺件/篡改 split 反例 rc≠0 且无输出。
+- **未覆盖项**：无真实拟合产物/真实整程；F 自身留出仅合成夹具验证；未真实注册/启动 Windows 计划任务（PS1 仅语法解析，既有包装静态回归通过，Python 同 effective cap 检查）；磁盘满/OS 崩溃未演练；真实交接批准未生成。收尾指纹/门禁/暂存区/证据清单见同目录 `final_manifest_check.log`、`check_all_final.log`、`git_final_state.json`、`commands.json`、`evidence_sha256.txt`。停止。
+
+## 2026-12-21 · 双臂 BC 交接独立复验
+
+**裁定：正常交接与自身留出复算通过；来源完整性、计时、恢复和 Windows 查询退修。** [下一轮交接单](RESULT.md) 只处理以下反例，并行准备首次 fit 清单。现有合成证据不能判断实际初始化质量、闭环接管或学习收益。
+
+**范围与复现**：`ckb-dev` / `b0a04b66d64b0abb9cdfedd1fc251a968f200701`，暂存空，较冻结后状态只增加候选四文件。主目录 `.git_commit` 仍为 `0b7b499…`。`outputs/logs/review/dual_rate_bc_transfer_20261221_155418/` 下清单 47/47，清单 SHA-256 `f8d12e06d7504c615fd937d678cad9c56deaf3b78ccdf44943ebdec17a3df34c`。补丁 `7b1f0fc7…bf169` 在基点通过 `git apply --cached --check --whitespace=error`；隔离应用后四文件与交付摘要及主目录 LF 内容一致。独立证据目录 `outputs/logs/review/dual_rate_bc_transfer_independent_20261221/`（下称本目录），40 项 `evidence_sha256.txt` 的 SHA-256 `5e7f59f3d10c46d28466b598ba6dce3598ef5d061949b4ce1dea80fd2da2b96b`，保护清单另存。
+
+- **回归**：从仓库基点导出代码到含空格 WSL 临时 Git 树，沿用交付 `repro/final_validation.sh main` 的输入与命令，改用独立临时路径、只读候选和独立输出，核对应用后四文件。`regression/` 编译、专项 58、补充 3、旧入口 32、进程探针均 rc=0；补充有两项重合。冻结路径前后干净；15 个 PID、10 个采集器入口、两次恢复，常规替身终态 `DRAFT_ONLY_NOT_APPROVED`。
+- **正常交接**：WSL 项目目录以 `/home/chano/miniconda3/envs/traffic_rl/bin/python <本目录>/recheck.txt review` 运行，rc=0。该片段以交付探针为底，固定合成权重生成种子，另加 `extra.txt`，最终执行内容见 `review/probe.txt`。真实预检各 233 项，F→R 两个不同采集器子进程通过入口鉴权，计算由替身截断。目标零训练 worker，14 件字节相同且各自与源不是同一文件，源快照不变。降级、预放、半复制、篡改来源的对照符合预期。
+- **自身留出**：隔离环境无 H0 规则轨迹。固定 `torch.manual_seed(20261221)`，复现上轮快网络 `4229c2cb…8a47c`。独立重载并逐行复算原步 512–1023 的 1024 行，与交付片段在源和目标的开关、连续输出、请求速度及概率组合摘要相同（`a77ac7cf…8ddfe`）。中/尾列开启 272/248，混淆与抬升计数一致。交付原夹具 238/284 使用另一组权重。两组均为合成自标注，零错分不作性能证据。
+
+**阻断反例**（均在临时目录，不改历史证据）：
+
+1. `review/independent.json`：删除源 `gate.ok` 或 `elapsed_cumulative.json`、将源累计计时置为达限且 `exceeded=true`、把正式停点前移到启动时再绑定新摘要、单独放入 `F/results/train_history_fleet_seed2.json`，五种情况预检均放行。正常对照最后读数 2.043513 秒，正式停点 2.044154 秒。应以正式停点扣账，并以最后计时检验矛盾，不能要求两者相等。见候选 `dual_rate_e4.py:942–1086`。
+2. `review/independent.json` 另有三个异常恢复通过预检。再以 `recheck.txt dispatch` 运行协调器入口，rc=0 表示复现成功。见 `dispatch/dispatch.json`：源计时已达限却仍调用 F 评估替身；将源恢复原样后，正常恢复记到 120 秒，再传入启动后 10 秒，读数被覆盖为 10 秒并再次调用替身。将目标 R 权重换成源文件硬链接亦派发 F；恢复独立副本后放入 `STOPPED_AFTER_full`，该标记被删且派发 F。均在评估函数入口主动中断，没有运行数值评估。入口演示为连续注入；修复验收应逐例使用独立正常起点。见 `dual_rate_pair.py:144–158,1013–1018,1052–1074`、`dual_rate_e4.py:1372–1427,2079–2157`。
+3. Windows 项目目录 `D:\Anaconda\python.exe -X utf8 <本目录>/check_wrapper.txt` rc=0。`windows_check.json`：临时最小夹具，模拟启动后 300 秒正常写入阶段停点、7200 秒查询。只调用 `.ps1 -Mode check`，fit、bc_eval 和无停点的运行对照均 rc=4 并新增 STOP。查询分支仅排除 FINISHED/FAILED，事后查询也可能使来源被拒。只验证查询行为，没有注册任务或运行真实窗口。
+
+**保护指纹**：接手前 555 项通过；本轮更新后只变更计划页。执行前后在 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_transfer_independent_20261221/protected_docs.sha256
+  echo "b279cf77314cefc183f5261480415c7766112d8630612a992dac961ec6c2c142  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-21 · 双臂 BC 交接计时与恢复检查、首次仅拟合清单（完成）
+
+- **范围**：`ckb-dev` / `b0a04b6` / 暂存 0。新增证据目录 `outputs/logs/review/dual_rate_bc_recovery_20261221_224404/`；保护清单固定 `b279cf77314cefc183f5261480415c7766112d8630612a992dac961ec6c2c142` 核对见 `intake_wsl.log`、`final_manifest_check.log`。仅追加 RESULT/PROCESS/LOG；未做 Git 写操作、真实步进/采集/拟合/评估/训练、任务注册/启动或云操作。
+- **修前旧候选证据**：`wsl.exe -e bash .../repro/run_probe_iso.sh old <旧 candidate.patch> old .../old_failures.json` rc=0（70s）；结果 `old_failures.json` 记录五类来源完整性反例与目标回退/硬链接/冲突/孤立停点均到达评估替身（`PairInterrupted`、`evaluator_calls` 非空、`target_changed=true`，回退后 `elapsed_after=10.0`）；旧 Windows `repro/windows_check_probe.py old_dual_rate_pair.ps1 old_windows_check.json` rc=0，记录 fit/bc_eval 正常停点过上限 rc=4 + 新增 `STOP`，冲突/孤立/残缺/损坏停点 rc=0（冲突过上限 rc=4+`STOP`）。
+- **修复后命令与退出码**：`D:\Anaconda\python.exe .../repro/build_patches.py` rc=0 -> `candidate.patch` SHA-256 `56f20130c30e889d0612116e7ae30e78739d3fe4a2dddbfe8116b691a876cb0d`、`recovery_delta.patch` SHA-256 `bed141d14051f87f22982cbec8fcc18ffa4f0cb8ab89d496c954737dc8c060e9`，应用完整补丁到干净基点四文件逐字节一致；`wsl.exe -e bash .../repro/final_validation.sh` rc=0（HEAD `c180fb5a15dfeb4dcfe61633d5a8728708e283de`，`dirty_frozen=0`/`dirty_after_tests=0`，`compile_candidate.exit` rc=0，`final_pytest.exit` rc=0 75 passed 114.57s，`final_supplemental.exit` rc=0 3 passed 4.01s，`final_oldentry.exit` rc=0 32 passed 9.88s，`boundary_probe.exit` rc=0 63s；`boundary_summary.json` 10 个采集器入口、2 次恢复）；`wsl.exe -e bash .../repro/run_probe_iso.sh fixed .../candidate.patch fixed .../recovery_acceptance.json` rc=0（65s；源五类与目标四类全部拒绝、评估/worker 零调用、目标与源快照不变、回退计时保持 120s；合法交接 14 件独立、F/R 各一次采集器入口不同 PID、零 worker/FAILED）；`D:\Anaconda\python.exe -X utf8 .../repro/windows_check_probe.py scripts/local/dual_rate_pair.ps1 windows_check_fixed.json` rc=0（fit/bc_eval 正常停点过上限 rc=0 无 STOP、running_timeout rc=4+STOP、冲突/残缺/损坏 rc=5 且快照不变）；`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .../repro/validate_ps1.ps1` rc=0 `PS1_PARSE_OK`。`first_bc_fit_checklist.json` 记录首次仅拟合清单；未写入新阈值或启动授权。
+- **收尾**：保护清单（`dual_rate_bc_transfer_independent_20261221/protected_docs.sha256`，固定 `b279cf77…c142`）与门禁 `bash scripts/check_all.sh` 结果见 `final_manifest_check.log`、`check_all_final.log`/`check_all_final.exit`；HEAD/分支/暂存区/状态见 `git_final_state.json`（暂存 0，仅 4 文件修复差异），证据摘要见 `evidence_sha256.txt`、`commands.json`。停止。
+
+## 2026-12-21 · BC 恢复与拟合清单独立复验
+
+**裁定**：入场退修通过。运行中仍能倒扣累计时间，候选暂不冻结。首次拟合清单的速度表摘要有误，以本节勘误为准。[下一轮任务](RESULT.md) 只处理共用计时和清单核实。本轮使用模拟时钟与合成权重，没有真实拟合或整程结果。
+
+**证据和范围**：`ckb-dev` / `b0a04b66d64b0abb9cdfedd1fc251a968f200701`，暂存空；相对上次本地冻结状态仅增四个预期文件。`outputs/logs/review/dual_rate_bc_recovery_20261221_224404/` 的清单 48/48 通过，清单 SHA-256 `cd1f7fe297e1d187acf0f4f325ece71813d95bbf59bebf08b3ce69cba5be6165`。新候选 `56f20130…6cb0d` 与旧候选加 `recovery_delta.patch` 在隔离导出树逐文件相同，四个文本文件与工作区 LF 内容一致，新增行无超 100 字符。独立证据在 `outputs/logs/review/dual_rate_bc_recovery_independent_20261221/`，45 件 `evidence_sha256.txt` 的 SHA-256 `f60dc68bb63185d33b99ec06b6dddc5e363b190c5bf65453d18037d7f99c7f18`，保护清单另存。
+
+**通过项**：WSL 项目目录以 `/home/chano/miniconda3/envs/traffic_rl/bin/python <独立目录>/isolate.txt` 分别带 `regression`、`verify`、`fit` 参数串行执行，均 rc=0，表示复现完成。片段固定本轮补丁及证据目录，不可原位重跑；复用时在新目录适配候选、新夹具与断言。临时树 HEAD `c180fb5a…` 只标识测试夹具。
+
+- `regression/`：编译通过，专项 75、补充 3、旧入口 32 全过，补充中两项重合；15 个 PID、10 个采集器入口、2 次恢复，常规路径终态 `DRAFT_ONLY_NOT_APPROVED`。Windows 用 `D:\Anaconda\python.exe -X utf8 <交付目录>/repro/windows_check_probe.py scripts/local/dual_rate_pair.ps1 <独立目录>/windows.json`，rc=0。临时目录八例与交付逐项一致，正常停点查询不写 STOP，运行超时仍拦截。
+- `verify/result.json`：复用交付探针，源停点回拨反例改为退至启动时刻，消除对夹具耗时超过一秒的依赖。五例来源、四例恢复全部在派发前拒绝，文件快照不变；恢复请求从 120 秒退至 10 秒被拒，保留 120 秒。合法目标 14 件独立且逐字节一致，F、R 各一次合法采集器替身入口，零训练 worker。
+- `verify/clock.json` 的 `pause60`：候选原测试把 `+60` 改为 `+10`。独立测试使用同一模拟时钟覆盖协调器、评估入口及子进程授权。F 已核验、R 在评估函数入口中断，暂停 60 秒后只补 R；未重新复制，原 F 结果、权重、锚点和交接回执不变，最终累计 60 秒。见 `clock.txt` 和 `verify/executed.txt`。
+
+**同一个运行中计时缺口，两个实测后果**：
+
+1. `fit/fit.json`：同一源标签内 F 返回时累计 120 秒，R 进入时读回 120 秒。正常 R 返回时 180 秒，正式停点扣账约 180 秒。独立异常组在 R 返回时回拨至第 10 秒，生成了早于 F 核验时间的正式 fit 停点及成对回执。新标签仅做交接预检，按显式排除审查间隔的模拟口径，接受来源并仅扣 10 秒。此例全程没有调用恢复。
+2. `verify/clock.json` 的 `during_F_rollback`：目标合法恢复至 120 秒，F 评估替身返回前读回 120 秒，随即回拨至第 10 秒。R 仍通过子进程入口，写出成功评估停点，末次累计仅 10 秒。候选 `dual_rate_e4.py:2403–2435` 的写回用启动锚点直接重算、覆盖先前记录，后续入口只能看到较小值。`dual_rate_pair.py:708–710,1123–1126` 为对应阶段返回后的检查点。上述为受控回拨反例，不表示真实机器发生了回拨。
+
+**首次拟合清单勘误**：
+
+- `checklist_audit.json`、`verify/inputs.json`：本次预检 233 项逐件核对。原清单六个具名摘要中五个匹配干净树；`outputs/sim_validation/phys_validation/refspeed_baseline_20261125_191448/ref_speed_table.npz` 长 417622 字节，原文件 SHA-256 **`429b249d6fa688dccf1cca688c03e3d2b6c2af562c96241bb4a5ffd6ab909134`**，与前次冻结 `dual_rate_freeze_independent_20261221/commit.json` 和实际预检一致。在内存把三处 CRLF 字节对改为 LF 恰好得到清单的 `81307366…8269c`，不能拿该值验二进制。原件未改。脚本摘要应以实际部署字节为准；`.git_commit` 可不存在，若存在不得覆盖为旧版本。主工作区仍有旧戳。
+- `verify/F.yaml`、`R.yaml` 与调用链：seed2、CPU、每臂 1 集、31500 步上限、6000 轮；`fleet_spec.py:125,549–552` 默认学习率 0.005，F 快拟合复用轮数与学习率。`fast_chase_spec.py:457–468` 的开启目标比较为 `MSE < max(方差, 1e-12) + 1e-15`，与严格低于方差有区别。拟合阶段在每臂的 worker 内采集，不派发整程评估采集器。自身留出复算先验双臂及成对回执，正常 fit 源无需目标交接回执。仅有 F 时不可套用双臂通过流程。
+- 估算核对 E3 归档：BC 2.79–3.29 h，完整串行 12.30–16.35 h，均非实测或获批限额。按[决定顺序](#首次实验的决定顺序与建议均未批准)区分 D2、整程与更新前条件；§0.8.2 及独立方法审查的适用要求保留。冻结、真实窗口与所有后续阶段均未因本轮复验取得授权。
+
+**保护指纹**：接手前 555 项一致；更新后仅计划页变化。执行前后在 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_recovery_independent_20261221/protected_docs.sha256
+  echo "5dd9deba2832122bef4a4a531bafd276d3089357ea52683a23f94e6b68a81446  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 共用计时修复、统一时钟验证与首次仅拟合清单（交回证据）
+
+- **范围与交付**：`ckb-dev` / HEAD `b0a04b6` / 暂存 0；证据目录 `outputs/logs/review/dual_rate_bc_clock_20261222_000631/`；`candidate.patch`（相对 `b0a04b6` 四文件，SHA-256 `aa80313c201180e2d95accfcd8898ad80b2f8f40cd6550f257665e7651138d5c`，2747 行）、`clock_delta.patch`（相对本轮起点旧候选 `56f20130…cb0d`，SHA-256 `0a0af6f1dfbec93301ac5251682aa7f4381c80c23a2b6fd3575f3d8ca6fcc6a0`，仅 e4 与测试两文件）。应用至 LF 逐文件摘要 `applied_tree_files.sha256`：`dual_rate_e4.py` `2fdefad3…4e685`、`dual_rate_pair.py` `ff4bfbaa…e5301`、`dual_rate_pair.ps1` `a6eafbb6…4711`、`test_dual_rate_e4.py` `a5100097…f83`。未暂存/提交/推送；无真实步进/采集/拟合/评估/训练/任务注册/云操作。
+- **共用计时**：`e4.check_cumulative_timeout`（行 2402 起）写回前调用 `validate_elapsed_continuity`：首次合法建账（无 `elapsed_cumulative.json`）直接写入；已有记录先校验标签/锚点/上限/超限状态及单调水位，锚点后回退抛 `DualRateContractError` 且不改写原文件、不写 `STOP`、不写成功停点（`FAILED` 回执允许）；当前确实达到上限才写 `exceeded=true`+`STOP`+`DualRateTimeoutError`。`validate_launch_credentials` 对默认墙钟（`clock=None`）也调用连续性校验；`supervise_process` 在派生前与轮询中均做连续性校验，回退时终止并回收进程组、保留原水位。协调器 `guard_dispatch`/评估入口/采集器 guard 共用同一路径；原授权、两种等待口径与源扣账终点未变。
+- **统一时钟与反例**：测试新增 `_unified_clock`/`_ControlledTime` 及 autouse `_unify_execute_clock`（`e4.time`/`dp.time`/`dp.execute` 同一模拟钟；采集器替身 guard 子进程经 `UNIFIED_TEST_EPOCH` 使用同一 epoch），恢复旧测试 `+60s` 暂停并断言 elapsed=60；新增 5 项（共享写回/默认墙钟/达限、监督回退回收、fit 回退与正常 180、目标 F 后回退 R 前停止、已有交接恢复测试加采集器 guard）。`repro/clock_probe.py` 在旧/新候选隔离树（含空格、真实 prepare/合成权重、截断计算）运行：
+  - `old_clock_probe.exit` rc=0 elapsed_s=48，`old_clock_probe.json`：`fit.rollback_10` 旧候选成功停 fit、`elapsed_s=10.0`、`STOPPED_AFTER_fit=true`；`clock.during_F_rollback` 旧候选 `bc_eval`、`seen=[F@0,F@120,R@10]`、collectors `[F,R]`、elapsed `10.0`、成功停点。
+  - `fixed_clock_probe.exit` rc=0 elapsed_s=39，`fixed_clock_probe.json`：`fit.rollback_10` error `cumulative elapsed rollback rejected: recorded 120.000s > current 10.000s`、elapsed 保持 120.0、`FAILED=true`、`STOPPED_AFTER_fit=false`、`bc_pair_verified=false`、无 R/F 停点；`fit.normal_180` elapsed 180.0、停点 180s、源扣账 `179.99999976s`（浮点 ISO 微秒取整）；`clock.pause60` `seen=[F@0,R@0,R@60]`、collectors `[F,R]` 不同 PID、elapsed 60.0、停点 true、FAILED false、14 件/回执/锚点/F 评估未变、源不变；`clock.during_F_rollback` `seen=[F@0,F@120]`、collectors `[F]`、elapsed 120.0、`FAILED=true`、无 bc_eval 停点/无 R eval、F eval 存在、14 件/回执/锚点不变、源不变；逐时点读数见 `readings`/`before_rewind`，前后文件快照见 `snapshot_before_resume`/`snapshot_after_resume`。
+- **真实 prepare 清单实核**：`repro/run_checklist.sh` -> `checklist_prepare.exit` rc=0 elapsed_s=6；含空格干净树（`/tmp/dual rate bc clock checklist 20261222/repo`，HEAD `a5898ee8…610e`）仅 Git 基点+候选+速度表/meta 外部输入；真实 `dp.prepare(synthetic=False)` rc=0，产出仅 6 个预检文件，无 `owner_approval.json`/启动/停点。`checklist_inputs_audit.json` 逐项 233/233 磁盘原始字节匹配，分类 229 Git 运行输入+2 外部+2 生成配置；速度表原始 SHA-256 `429b249d6fa688dccf1cca688c03e3d2b6c2af562c96241bb4a5ffd6ab909134` 与上次冻结/独立 verify 一致，覆盖旧清单 LF 归一化误值 `81307366…`；meta `0b8742cf…e8be6`；版本 `prepared.runtime_version` 一致、无 `.git_commit` 旧戳；F/R 三目录与仅 supply 差异；实际配方/ D2 差异/分阶段待决/资源边界/回归夹具区分/自带 F 留出复算片段指针写入 `first_bc_fit_checklist.json`；`prepared_*.json/yaml` 保留。
+- **回归命令与退出码**（隔离含空格树，fixture commit `d0036d08…a234f`，`dirty_frozen=0`/`dirty_after_tests=0`；`final_tree_build.txt`、`applied_tree_files.sha256`）：
+  - `wsl.exe -e bash .../repro/final_validation.sh compile|pytest|small|boundary`（拆分运行，各次重建相同候选树）：`compile_candidate.exit` rc=0；`final_pytest.exit` rc=0 elapsed_s=123（`final_pytest.log`: **80 passed in 119.11s**）；`final_supplemental.exit` rc=0 elapsed_s=6（3 passed in 4.10s）；`final_oldentry.exit` rc=0 elapsed_s=11（32 passed in 9.80s）；`boundary_probe.exit` rc=0 elapsed_s=67，`boundary_summary.json` keys/counts 10 collector 点、2 次恢复、F/R loaded 与 fit 供给 learned/rule、10 点 verified。
+  - `wsl.exe -e bash .../repro/run_clock_probe_iso.sh old|fixed` 上述；`wsl.exe -e bash .../repro/run_recovery_probe_iso.sh fixed .../candidate.patch fixed .../recovery_acceptance.json` rc=0 elapsed_s=57（`fixed_recovery_probe.exit`）：九反例 `missing_source_gate`/`missing_source_elapsed`/`source_exceeded`/`stop_before_last_check_rebound`/`source_update_history_json`/`rewind_120_to_10`/`resume_hardlink_R`/`resume_conflicting_stop`/`resume_orphan_stop` 均为 `DualRateContractError`/`DualRateTimeoutError` 拒绝；`positive_handoff` stage=bc_eval、14 件独立字节等、源不变、worker 0、collector F/R 各一次 PID 1249/1262。
+  - `D:\Anaconda\python.exe -X utf8 .../repro/windows_check_probe.py scripts/local/dual_rate_pair.ps1 .../windows_check_fixed.json` rc=0（fit/bc_eval 正常停点过上限 rc=0 无 `STOP`；running_timeout rc=4+`STOP`；冲突/残缺/损坏 rc=5 快照不变）；`powershell ... validate_ps1.ps1` rc=0 `PS1_PARSE_OK`；`D:\Anaconda\python.exe .../repro/build_patches.py` rc=0 上述两补丁哈希；`D:\Anaconda\python.exe .../repro/final_git_state.py` rc=0 -> `git_final_state.json`（HEAD `b0a04b6`、分支 `ckb-dev`、暂存 0、四文件修改、`.git_commit` 旧 `0b7b499…`、manifest/gate rc0）。
+  - 环境现象：WSL `systemd-timesyncd` 初始同步期间两次 boundary 尝试（合并 `all` 与单 `boundary`）在监督轮询读到真实钟回退 `14.115s>13.849s`、`34.739s>33.976s` 并按新水位 fail-closed 拒绝；退避时钟稳定后 `boundary_probe.exit` rc=0（67s），未改容差。
+- **收尾**：`repro/final_checks.sh` rc=0（`final_manifest_check.log`: pinned manifest sha256 `5dd9deba…81446` OK、`MANIFEST_FINAL_OK`；`check_all_final.log`: `[GATE OK]`，`check_all_final.exit` `rc=0`）；证据清单 `evidence_sha256.txt`、`commands.json`、`git_final_state.json`。文档仅追加 RESULT 回执、PROCESS 恢复点与本 LOG 节；停止。
+
+## 2026-12-22 · 运行计时与部署输入独立验收
+
+**通过，结束执行工具开发。** 拟合和评估在运行中均能拒绝从已记录的 120 秒退到 10 秒。检查针对已落盘计时，沿用 1 毫秒容差；不据此保证两次记录之间的每次系统时钟波动都能发现。四文件可进入冻结环节。尚无真实双频 BC、整程或 PPO 结果。下一轮见 [RESULT](RESULT.md)，只核实验判读。
+
+**证据**：以下目录相对 `outputs/logs/review/`。交付 `dual_rate_bc_clock_20261222_000631/` 清单 71/71，SHA-256 `188ccfebd516db26fd27b818805d178bf62203a139eb143a127872a343553fda`。独立目录 `dual_rate_bc_clock_independent_20261222/` 清单 45/45，SHA-256 `42276b6206fde4f836d32b3262811fa706d360f033750c85be4db3d04427ccb0`，保护指纹另存。WSL 项目目录用 `/home/chano/miniconda3/envs/traffic_rl/bin/python` 依次执行独立目录的 `replay.txt regression`、`inputs.txt`、`replay.txt verify`、`replay.txt fit`，均 rc=0。片段复用上次独立隔离与反例脚本，目录已占用，复验另建目录。拟合、评估与更新计算均已截断。
+
+| 独立证据 | 结果 |
+|---|---|
+| `regression/` | 完整补丁与 `56f20130…6cb0d` 加本轮差异逐文件一致。编译、专项 80、补充 3、旧入口 32 全过，补充与旧入口重合两项。常规路径 15 个进程、10 次采集器入口、2 次恢复，终态仍为草案。PS1 与上轮相同，本轮交付的 Windows 八例输出与上次独立结果逐字节一致。 |
+| `fit/fit.json` | R 进入时已有 120 秒。退到 10 秒后保留 120 秒并报失败，无成对回执和成功停点。正常到 180 秒，交接预检按正式停点扣约 180 秒。 |
+| `verify/clock.json` | 目标恢复到 120 秒后 F 返回时回拨，前后计时内容相同，只有 F 进入采集器，未派发 R，无成功停点。正常暂停 60 秒后仅补 R，累计 60 秒；源、14 件副本、锚点、交接回执和原 F 结果不变。 |
+| `verify/result.json` | 五个来源和四个恢复反例均在派发前拒绝，快照不变。正常交接 14 件独立且字节相同，源不变，F/R 各一次采集器入口、零拟合进程，停在 `bc_eval`。 |
+| `inputs/supervision.json` | 两个独立真实子进程写出 PID 后分别触发受控回拨与恰好达限，均收到 SIGTERM，退出码 −15，PID 确认消失。回拨原文件逐字节不变且无 STOP；达限记录 180 秒、超时和 STOP。 |
+
+**冻结核对**：`intake.json`、`freeze_scope.json`。`ckb-dev`，基点 `b0a04b66d64b0abb9cdfedd1fc251a968f200701`，暂存空。对照上次冻结后的工作区仅新增四处预期修改。完整 `candidate.patch` SHA-256 `aa80313c201180e2d95accfcd8898ad80b2f8f40cd6550f257665e7651138d5c`，本轮增量 `clock_delta.patch` SHA-256 `0a0af6f1dfbec93301ac5251682aa7f4381c80c23a2b6fd3575f3d8ca6fcc6a0` 仅改共用计时和测试。候选新增行未超 100 字符。
+
+- 只含 `src/trainer/dual_rate_e4.py`、`scripts/local/dual_rate_pair.py`、同名 `.ps1` 和 `tests/test_dual_rate_e4.py`。逐层只读核对原 Git 树和四个文件的 Git 内容摘要，推算替换后整仓树为 **`f506b415038c6e6b8ba573a8cac404ae39d7c4fd`**。这是树号，不能作提交号。取得冻结权限后核对父提交、实际四文件差异和树号；不带入主工作区其余历史差异。未在主仓暂存、提交或推送。
+- **部署清单勘误**：`inputs/verified.json` 与 `inputs/reconciliation.json` 优先于交付清单中的分类。`git ls-tree` 确认 `ref_speed_meta.json` 已在基点，交付方因局部导出未带该目录才手工复制。独立导出直接取 Git 元数据，仅补 `outputs/sim_validation/phys_validation/refspeed_baseline_20261125_191448/ref_speed_table.npz`，原始 SHA-256 `429b249d6fa688dccf1cca688c03e3d2b6c2af562c96241bb4a5ffd6ab909134`。项目内无测试、文档、D4 或 H1 夹具，真实 `prepare` 只产出六件预检文件。**230 件 Git 输入 + 1 件外部二进制 + 2 件生成配置**逐件与磁盘字节匹配；去掉隔离根路径后同标签与交付 233/233 相同。两臂仅名称、三目录与供给方式不同。
+- 交付回执中预检树与回归树混用：交付预检 `a5898ee8…`、回归 `d0036d08…`，独立预检 `cff9052a…`、回归 `e8bcd9bf…`，均只标识夹具。实际用冻结提交的干净部署新建标签，重新核对生成配置和三目录；`.git_commit` 可缺省，存在须与实际 HEAD 一致。主工作区旧戳 `0b7b499…` 不可带入。核对 WSL 时间同步；执行方报告的两次早期回拨未在本轮独立回归中重现。
+
+**拟合条件仍待确定**：按[分阶段建议](#首次实验的决定顺序与建议均未批准)核对。建议固定 seed2、CPU、每臂一集上限 31500 步、学习率 0.005、6000 轮，一次 F→R。开启目标实际检查为 `MSE < max(方差, 1e-12) + 1e-15`，退化时不能宣称优于方差基准。F 草案判据失败会阻断当前流程；通过也只能继续核验。原留出复算片段需同版 `tests/test_dual_rate_e4.py` 和 pytest，先验双臂及成对回执，正常拟合源无需交接回执。保留中尾列开关混淆、实际抬升和开启未抬升，留出无端点标未验证。
+
+**运行边界**：BC 串行估算 2.79–3.29 小时，不是时限或实测。实际开窗前核对 §0.8.2、阶段授权与预算。记录各臂进程起止和可观测峰值内存；分段日志跨度不能代替独立快拟合时间，单进程峰值不代表全树同时峰值。交接需同机同提交新标签，按拟合正式停点扣账，明确等待是否计入；目标时限取阶段上限和累计余额较小者。同标签暂停照计。正式训练前仍缺独立方法审查；原 H1 `FAIL_MULTI` 保留。
+
+**保护指纹**：接手 555 项一致，更新后仅计划页变化。开工与收尾在 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_clock_independent_20261222/protected_docs.sha256
+  echo "55d80d9b3a8d2a2564be7795501808a91ac970afd714a7ebecaaea4393aa5252  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 首次 BC 动作证据与判读边界（交回证据）
+
+- **范围与交付**：`ckb-dev` / HEAD `b0a04b6` / 暂存 0；只读复核，未改源码/测试/配置/判据/阈值。证据目录 `outputs/logs/review/dual_rate_bc_interpretation_20261222_033218/`；`repro/` 一次性只读片段不建项目工具。`freeze_scope_check.json`：`freeze_scope.json` SHA-256 `c55811a9…df95`，四文件 LF 摘要与 `dual_rate_bc_clock_independent_20261222/freeze_scope.json` 全符（HEAD/分支匹配、暂存 0）；`windows_tasks_check.txt`=NO_MATCHING_DUAL_RATE_TASKS，WSL `final_manifest_check.log` 活动进程 NONE。
+- **命令与退出码**（WSL `/home/chano/miniconda3/envs/traffic_rl/bin/python`，cwd `traffic_rl_project/`，`OMP/MKL_NUM_THREADS=1`，`PYTHONDONTWRITEBYTECODE=1`；均只读归档/夹具，无真实步进/拟合/评估/训练）：
+  - `python outputs/logs/review/dual_rate_bc_interpretation_20261222_033218/repro/task1_fit_interpretation.py <ev>` -> `task1_run.exit` rc=0，`task1_run.out/.err`，`task1_fit_interpretation.json`。关键：accepted own holdout source/target 相等 true；switch 逻辑反例 judge/gate 均 pass、predicted_on=0；no-active holdout judge pass=true/gate=false（fail closed）；train-no-active edge gate pass=true（代码差异）；退化 var=0 MSE=2.27e-13 gate pass、3e-6 MSE=8.88e-12 fail；no-endpoint gate pass、untested；`column_metrics` policy_on=2/lift=1/on_no_lift=1、全闭合；失败现场取自 `item3_failures.json`（sha 在 JSON）。
+  - `python .../repro/task2_d4_event_links.py <ev>` -> `task2_run.exit` rc=0，`task2_d4_event_links.json`。12000 事件（2 arm×3000 raw×2 col）；两臂事件/元数据/step/config/summary 哈希与 summary 一致；decode max diff=0；rule lift 3155（lift_no_tractive 1533/765+768、no_lift_tractive 313/151+162、actions_modified 1363、lift_actions_modified 313、ab_veto 183 全 tail）; learned lift 4097（2721/1527+1194、150/63+87、b_on_no_lift 288/114+174、actions_modified 1092、lift_actions_modified 763、ab_veto 0）；各格分母闭合 true；最终请求/出力交叉、分歧行（每类前 40/25）及 provider 元数据/限制见 JSON；`event_semantics` 记录 raw step/dt/control 时点/单位（m/s、N、无量纲 ED/AB/LocoED、safety flags）。
+  - `python .../repro/task3_design_vs_judgment.py <ev>` -> `task3_run.exit` rc=0，`task3_design_vs_judgment.json`。设计/实现/多集判决器位置与差异，own BC 5% 边界 pass、pair-worse/missing-worse 拦截、nonpositive/missing/safety 输出、absolute gate 边界 exact pass/over fail/unapproved met=null、R peak=0 `ZeroDivisionError`、coverage empty n_both=0 & unequal_tail=1、classify no-gate `classification=null`、coverage unavailable 仍 `joint_positive_cue_draft`、floating 5% boundary path 敏感均已记录。
+  - `python .../repro/build_input_manifest.py` -> rc=0，`input_manifest.json`（40 文件 raw/LF sha256；含 design、accepted holdout、recompute snippet、failure item、D4 全归档、D4 probe、相关源码/测试与 H1 配置/权重）。
+  - `python .../repro/freeze_scope_check.py` -> rc=0，`freeze_scope_check.json`（all_match true）。
+  - `wsl.exe -e bash .../repro/final_checks.sh` -> `final_manifest_check.log`（pinned manifest 55d80d9b…5252 OK、`MANIFEST_FINAL_OK`、WSL active NONE）`check_all_final.log`/`check_all_final.exit`（rc=0，`[GATE OK]`）；`commands.json`、`git_final_state.json`、`evidence_sha256.txt` 见同目录。
+- **输入摘要**：`input_manifest.json` 逐文件 raw 与 LF sha；典型：design draft `a3680dbb…d413`，recompute snippet sha 见 `task1_fit_interpretation.json`，`dual_rate_e4.py` raw `20f42cd5…3ef`/LF `2fdefad3…4e685`（与 freeze_scope 一致），`judge_window_multiset.py` `b0046355…f1402`，D4 rule events `cb2b18a2…933f`、learned events `92871a29…10c8c`，H1 checkpoint `93cf31c2…91ee`。无法判断事项见各 JSON `limitations`/`evidence_boundary` 与 RESULT 回执；文档仅追加 RESULT/PROCESS/LOG，停止。
+
+## 2026-12-22 · 动作重放和判读边界独立验收
+
+**验收通过，以下述勘误为准。** D4 未训练快网络可逐事件重放。抬升与牵引并非一一对应；草案分类不能作为正式判决。协调器 `scripts/local/dual_rate_pair.py:1107,1126,1161` 在仅拟合和仅 BC 评估停点均早于更新后分类返回。四文件冻结范围不变。正式判读前须明确覆盖和边界口径，不能靠换阈值、四舍五入或选择性删点得到正结果。未启动新实验、评估或正式审查。
+
+**证据**：以下目录相对 `outputs/logs/review/`。`dual_rate_bc_interpretation_20261222_033218/` 交付 34/34，清单 SHA-256 `fa705f2a9c188c6575fd3d46521a894ad672895d3bd542a1e01d3d61f6f4bba3`，输入原始字节 40/40 匹配。`dual_rate_bc_interpretation_independent_20261222/` 独立清单 11/11，SHA-256 `4cd9399fb888e9d389da38202c0520101649465e916908b7e9491d53ad3a9a99`。`ckb-dev` / `b0a04b6`，四文件与上轮冻结清单一致，暂存空。
+
+**来源勘误**：`chase_dual_rate_d4_d5_20261220/` 中没有单独保存快网络权重，但有 H1 慢策略检查点和种子。`scripts/probes/chase_dual_rate_d4_probe.py:720,732,799` 顺序为加载慢策略、构造快网络、环境 reset。`mappo_agent.py:1140–1145` 完整加载恢复 Torch 随机状态，`fast_chase_agent.py:168–183` 快网络初始化使用当时全局状态，动作采样另用私有流。因此不能用裸种子初始化差异归因于 reset。
+
+- `archive.json`：本机 CPU，Torch 2.5.1+cu121，读取 `93cf31c2…91ee` 的 H1 检查点，加载后的 Torch 状态逐字节等于检查点保存值。按 D4 摘要算法，裸种子 `20261220` 得 `ad490d91…b5dd`，完整加载后得 `35010db1059258c8d19b5352877ddb6b5dce6cbdfde7e6e728befdf409dfa727`，与 D4 一致。依原始步及中尾列顺序逐行喂归档观测，私有种子 `20261220`，随机采样，6000 行的开关、速度请求、归一化目标、采样隐变量、对数概率全部逐字节相同。规则臂按控制时点明细重建 6000 行，开关与速度请求逐字节相同。无需环境重置或步进。该结论限这次回放，不能据此断言任意有限输出均来自网络。
+- `counts.json`：按臂和列独立复核共 224 个计数与比率，回查 260 条示例记录（类别间可重复）。每臂 3000 原始步、两跟随列，抬升指解码下界超过协调下界 1e-9 m/s，有牵引指任一车辆牵引力大于零。每行分母 3000 事件。
+
+| 供给与列 | 开启未抬升 | 抬升总数 | 抬升无牵引 | 未抬升有牵引 | 牵引请求未出力 / 牵引请求 |
+|---|---:|---:|---:|---:|---:|
+| 规则·中 | 0 | 1314 | 765 | 151 | 332 / 1032 |
+| 规则·尾 | 0 | 1841 | 768 | 162 | 287 / 1522 |
+| 未训练网络·中 | 114 | 2112 | 1527 | 63 | 286 / 934 |
+| 未训练网络·尾 | 174 | 1985 | 1194 | 87 | 232 / 1110 |
+
+**时点与安全信号**：前列更新后、本列更新前取得快观测和请求；本列步进后补记动作修正、实际出力，不能把整条记录都当作决策输入。`train_env.py:688–710,774–785` 中 `actions_modified` 比较安全投影前后的带符号指令；空气制动新源否决另记。规则尾列 183 次否决均没有该修正标记。两臂合计 1137 次环境牵引请求未出力均伴随该修正标记，未见无牵引请求却有牵引力。上述为同一步共现，不能归因于单个通道。单种子短窗仅供核对动作来源与链路，不判安全、学习或系统优劣。
+
+**拟合判读**：两份合成自身留出逐列与原件一致。独立内存例重现 2802 个开启标签、预测全关仍过损失草案；留出无开启时单项可过而综合拒绝；训练无开启但留出有开启的虚构结果可通过综合函数；方差为零时 MSE 2.27e-13 可过，8.88e-12 不过。代码通过不推出优于常数或实际接管。无留出端点仍是未验证。F 单臂失败保留现场，不套用要求双臂回执的复算。
+
+**正式判读前的实证缺口**（`judgment.json`、`pairs.json`，均为合成报告，阈值仅为测试输入）：
+
+1. **无共同覆盖仍能报联合正向草案。** 每点 60 步、两列各自有效 30 步。对照两臂有效时段一致；反例 F 仅后半有效、R 仅前半有效。十份单臂报告和标记经原核验器通过，五个时点的两对列车共同有效步全为零。覆盖结果顶层可读、逐对共同误差不可用，分类仍与对照同为 `joint_positive_cue_draft`。本例只变测试轨迹生成时的缺失位置，没有替换覆盖或分类函数。原交付全缺一臂的简例会被 `dual_rate_e4.py:3709` 拒绝，不能单独说明此事。
+2. **5% 边界**：直接计算 `(95−100)/100` 不满足严格超过 5%。从轨迹汇总得到 94.99999999999999 和 99.99999999999999，比例为 −0.05000000000000001。两个名义边界点因此被计入，使可区分点数从按名义值的 1 变为 3，得到联合正向草案。应保留原值和算式，事前决定判读口径。绝对门未定时另一例主分类为空、配对正向为假，不算正式过门。
+3. **安全拒绝不能按普通缺测处理。** R 峰值为 0 或 1501 kN 时，原核验 `dual_rate_e4.py:3770–3771` 先拒绝，单独重读分类时 `:3854–3858` 将异常转成缺测，结果是 `missing_measurement`。零分母异常仅在直接给绝对门辅助函数传入零峰值时复现。实际核对以原始结果和首次拒绝原因优先。完整十点配对另证：整体改善但末点单对 MAE 或缺失恶化时，F 对自身不通过，仍可能只胜 R。
+
+**复现**：项目目录下 WSL `/home/chano/miniconda3/envs/traffic_rl/bin/python -B` 加独立目录 `archive.txt`、`isolated.txt`、`isolated.txt pairs`，Windows `D:\Anaconda\python.exe -X utf8` 加 `counts.txt`。隔离树 `dd982d86…` 为临时夹具。首次主工作区试建合成夹具因旧版本戳被拒，首次调整已核验夹具被防覆写检查拒绝；终版各例独立生成。计数片段首版漏写否决字段别名已修正。首组单对恶化例同时缺 R 末点，单对结论以 `pairs.json` 完整十点复核为准。最终四份输出均齐，复验时须另存新目录。
+
+**下一步**：按 [RESULT](RESULT.md) 仅核实开窗缺项与历史审查资格。D1–D7 未获批；多种子证据用于稳定性，不能倒置成首次仅拟合的既有实测前提。独立方法审查与 §0.8.2 要求保留。接手保护指纹 555 项一致，更新后仅计划页变化。开工与收尾在 WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_interpretation_independent_20261222/protected_docs.sha256
+  echo "79aa4bf20f8abe2ebf425b707da064a48b7b633aff7a4b5f58d256d1ea2123c7  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 首次拟合开窗条件、独立方法审查资格与分阶段缺口（交回证据）
+
+- **范围与交付**：`ckb-dev` / HEAD `b0a04b6` / 暂存 0；只读，无源码/测试/配置/阈值改动，无批准/标签/工具创建，无仿真/拟合/评估/训练/任务/云，无暂存/提交/推送。证据目录 `outputs/logs/review/dual_rate_bc_readiness_20261222_040938/`：`input_manifest.json`（58项 raw/LF sha256）、`inventory_metrics.json`、`task1_stage_readiness.json`、`task2_reviewer_qualification.json`、`task3_first_fit_one_page.json`、`freeze_scope_check.json`、`intake_check.log`、`windows_tasks_check.json`、`repro/`、`commands.json`、`git_final_state.json`、`final_manifest_check.log`、`check_all_final.log`、`evidence_sha256.txt`。
+- **命令与退出码**：
+  - `collect_readonly_metrics`：`D:\Anaconda\python.exe -X utf8 .../repro/collect_readonly_metrics.py` rc=0 -> `inventory_metrics.out/.err`、`inventory_metrics.json`；统计 paper-report findings/severity/evidence，ABC registry时间/tokens/cost，stage1/2 verdicts，contract hashes。
+  - `D:\Anaconda\python.exe -X utf8 .../repro/build_input_manifest.py` rc=0 -> `input_manifest.json`（58 hashed, missing=[], `input_manifest.out/.err`）。
+  - `D:\Anaconda\python.exe -X utf8 .../repro/freeze_scope_check.py` rc=0 -> `freeze_scope_check.json`（四文件LF全符、HEAD/分支匹配、staged=0；`freeze_scope_check.out/.err`）。
+  - `wsl.exe -e bash .../repro/intake_check.sh` -> `intake_check.log/.exit` rc=0：固定 manifest `79aa4bf…23c7` OK、`MANIFEST_INTAKE_OK`、WSL active NONE、HEAD `b0a04b6`、`ckb-dev`、staged=0、四文件修改状态。
+  - `Get-ScheduledTask` 快照 -> `windows_tasks_check.json`：仅旧 billing_guard_w8mul_20261127、w8mul_closer_primary/backup，全部 Disabled；无 dual_rate/handoff/reward 新任务。
+  - `wsl.exe -e bash .../repro/final_checks.sh` -> `final_manifest_check.log`（pinned manifest `79aa4bf…23c7` OK、`MANIFEST_FINAL_OK`、WSL active NONE）、`check_all_final.log`/`check_all_final.exit` rc=0 `[GATE OK]`。
+- **关键行号证据**：`PROJECT_PIPELINE.md:24,34-35,57,251-263`；`RESULT.md:15-21`；`AGENTS.md:41`；`EXECUTION_RULES.md:189,260`；`CROSS_AGENT_REVIEW.md:85-108,165-176`；`MULTIAGENT_PROGRESS_2026-12.md:6-97`；`CLAIM_EVIDENCE.md:712-751,753-807,809-850,852-906,908-994,996-1007`；`dual_rate_e4.py:198-297,336-456,2717-2906,2909-2931,2965-3026,3079-3099,3917-3967,3996-4250`；`dual_rate_pair.py:1030-1161`；`fast_chase_spec.py:383-505`；`LOG.md:790-797,1659-1687`。无法判断/未覆盖：真实双频拟合/评估/更新未发生；C11–C13/ADR-108校准无执行记录；仅拟合适用§0.8.2/D7范围、D1–D7与预算待裁决；原报告缺失与ABC非校准集已在 `task2` 说明；停止。
+
+## 2026-12-22 · 首次拟合条件独立验收
+
+**通过的是缺项核查，尚不具备开跑条件。** `outputs/logs/review/dual_rate_bc_readiness_20261222_040938/` 交付 31/31 齐全，清单 SHA-256 `d3892f5d623c4ace566f2e4595017273ef6c62a8e89d2c35ed4f3d12436fd9f5`。58 个输入中 55 个当前字节相同，三份交替记录按追加前长度还原末尾换行后，原始及 LF 摘要均匹配。独立目录 `outputs/logs/review/dual_rate_bc_readiness_independent_20261222/`，清单 SHA-256 `f49f0333e66fa3c3f5e346092cf5c53923398d83200bed34227f653b7cfa8ca2`。仓库根用 `D:\Anaconda\python.exe -B -X utf8` 执行该目录 `recount.txt`，退出 0，接手时输出存 `recount.json`。这是改计划和交接单之前的快照，后续版本不能当原输入重验。
+
+**版本和阶段勘误**：
+
+- 分支 `ckb-dev`，HEAD `b0a04b6`，暂存空。较上次冻结状态仅多四个预期修改，LF 摘要逐项一致。主工作区还有旧戳和历史修改。用 `git show` 复核基点的 `src/trainer/reward_pilot.py` 和 `src/trainer/specs/fleet_spec.py`，两文件与工作区整文件均不同。基点配置 `formation_ed_ab_3train_1plus108_w7edab20.yaml:156–167` 为每臂 1 集、6000 轮、31500 步上限，基点 `fleet_spec.py:125,527` 默认学习率 0.005 并传给快拟合。建议 D2 沿用一次固定配方，草案损失通过仍须分列核实开关与解码抬升；有正例却全关先停，不重拟。以上是代码和建议，不是实跑或批准。
+- **更正 PROCESS 的“Stage3 更新门前才读取”。** 候选 `scripts/local/dual_rate_pair.ps1:140–145` 先查 `full` 判据文件存在；`dual_rate_pair.py:981,1044–1048` 锁前、锁后预检都调用 `dual_rate_e4.py:441–446`，`full` 已校验批准内容、绝对门四字段及取值。`:1130–1138`（调度脚本）在更新前再查，训练子入口 `dual_rate_e4.py:2266` 也复核。仅 `fit` 和 `bc_eval` 的启动不以 PPO 判据为前提；不能等完整运行看到 BC 结果才填判据。
+- **后续更新没有现成交接入口。** `dual_rate_e4.py:412–429,468,1176,1193` 和调度脚本 `:1083–1091` 限制源为仅拟合、目标为仅评估，原启动锚锁定范围。另批更新本身不能把这两个标签变成 `full`。整程通过且决定推进更新时，须先解决如何验证并复用同一对权重、原评估及累计用时。不得重拟、修改旧锚或提前给完整权限；此项不阻断拟合准备。
+- **整程与判读**：基点 `reward_pilot.py:527,558–569` 采集上限 45000 步，双频先查 `route_complete` 与安全，失败可先报 `Fixed-60 safety/completion stop`；候选 `dual_rate_e4.py:3742–3747,3770–3771` 另核 `completed` 是否符合 31500 步定义及安全证据。两种失败保留原始报告、轨迹和首次异常。建议在看闭环结果前锁比较方案，逐对检查共同有效步；无交集不作优势解释，5% 临界保留全精度及边界敏感性。正式口径仍待定。
+
+**启动规则与方法审查**：§0.8.2 和根契约要求训练/评估逐项留痕。建议仅拟合也先逐问核对；对不更新阶段的快评、塌缩保护、D7 适用性明确记录依据和裁决，不默认免除。D4 短窗每臂 3000 步，只验活性；旧路径关闭复现不能替代新机制冻结评估。G3 是否满足仍待确认。ADR-102 第六问曾对本地记不适用，但 ADR-117/119/120/121 有本地独立收尾任务和回读实证。当前 `dual_rate_pair.ps1:226–236` 注册的是运行任务，`dual_rate_pair.py:953–960` 写的是总控心跳；两者均不能证明本次独立收尾在位。接手时无相关 WSL 运行进程，Windows 只见旧禁用任务。未落实适用要求、实际提交、新标签权限和累计时限前不启动。
+
+**三角色复算**：r4/r5 各 39 条线索，严重度分别 3/18/18、2/20/17，不等于已知真发现。ABC 两阶段是相同四行，各 2 MATCH、2 UNTRACEABLE，后者占 50%；第二阶段 `coverage=4/4` 不能替代逐行判决。本次另按 `adjudicated_numbers.csv` 读回四项来源摘要及原始值均合，不追授历史角色命中。`CLAIM_EVIDENCE.md:1007` 对 A1–A5 为三确认、一部分确认、一误报，明确误报占 1/5。注册表两次核数与一次对抗的会话跨度合计分别 140.520、66.332 秒，输出分别 11757、5443 tokens，成本字段均 0，不能推出人工用时或预算达标。指定校准集的可见真值、召回和事前上限证据不足，结论是**未证实通过**，不能据此断言历史上从未运行。`.opencode/agents/` 仅有三个既有角色。正式训练前先过 §10.5，再建独立方法审查角色并审无结果设计。
+
+**交接**：基点 `reward_pilot.py:103–105` 双频配置选择连续 AB 请求和快供给，ADR-122 最小定义写离散 AB 请求。按 [RESULT](RESULT.md) 查实际动作语义和两种正式对照能否公平比较，另做校准可行性设计。未变更判据或批准范围。接手保护清单 555 项，更新后仅计划变化。开工和交回在 WSL 仓库根核验：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_bc_readiness_independent_20261222/protected_docs.sha256
+  echo "dd426c4273d6d67dfe506e0010bc4b2bdc186d945d31db2f8c2b8881a8167db8  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 双频方法与正式对照公平性核查（交回证据）
+
+- **范围与交付**：`ckb-dev` / HEAD `b0a04b6` / 暂存 0；只读，未改源码/测试/配置/判据/计划/既有归档，未建文档/编号/审批/标签，未跑多Agent/外部服务/实验/任务/云，无 git 写操作。证据目录 `outputs/logs/review/dual_rate_comparability_20261222_104544/`：`task1_standard_mappo_vs_dual.json`、`task2_mpc_interface.json`、`task3_calibration_prescoring.json`、`calibration_source_check.json`、`input_manifest.json`（69项 raw/LF sha256）、`freeze_scope_check.json`、`intake_check.log`、`windows_tasks_check.json`、`repro/`、`commands.json`、`git_final_state.json`、`final_manifest_check.log`、`check_all_final.log`、`evidence_sha256.txt`。
+- **命令与退出码**：
+  - `D:\Anaconda\python.exe -X utf8 .../repro/build_evidence.py` rc=0 -> `calibration_source_check.json`、`input_manifest.json`（69 hashed, missing=[]）、`build_evidence.out/.err`；C12 computed mean/sd/gain、C13 p0-p4、C11 metadata False/True、ADR108 run.log lines/hashes。
+  - `wsl.exe -e bash .../repro/intake_check.sh` rc=0 -> `intake_check.log/.exit`：pinned manifest `dd426c42…7db8` OK、`MANIFEST_INTAKE_OK`、WSL active NONE、HEAD `b0a04b6`、`ckb-dev`、staged=0。
+  - `D:\Anaconda\python.exe -X utf8 .../repro/freeze_scope_check.py` rc=0 -> `freeze_scope_check.json`（四文件LF全符、HEAD/分支匹配、staged=0）。
+  - `Get-ScheduledTask` 快照 -> `windows_tasks_check.json`：仅旧 billing_guard_w8mul_20261127、w8mul_closer_primary/backup，全部 Disabled；无新 dual_rate/handoff/reward 任务。
+  - `wsl.exe -e bash .../repro/final_checks.sh` -> `final_manifest_check.log`（pinned `dd426c42…7db8` OK、`MANIFEST_FINAL_OK`、WSL active NONE）、`check_all_final.log`/`.exit` rc=0 `[GATE OK]`。
+- **关键行号证据**：`DECISIONS.md:2930-2942,3030-3044`；`RESEARCH_POSITIONING.md:1,64-65,351-365`；`PROJECT_PIPELINE.md:22-24,32-35,57,63,145-154`；`RESULT.md:11-21`；`e1_proposed_config_F/R.yaml:7,63-66`；`reward_pilot.py:96-115,188-214`；`mappo_agent.py:23-52,144-265,325-355,398-412,493-534,556-571,604-641,749-840,930-959`；`fast_chase_agent.py:1-14,35-45,52-96,124-207,241-322,332-418,458-577,623-649`；`dual_rate.py:26-97,169-257,501-550`；`dual_rate_e4.py:653-659`；`train_env.py:430-457,640-789,815-825`；`train_fleet_env.py:1125-1148,1932-1976,2047-2052,2084-2143,2145-2606`；`multi_loco_controller.py:277-281,1082-1191,1344-1371,1555-1611`；`safety_layer.py:216-375`；`braking.py:314-335`；`evaluate_decompose.py:52-73,522-525,603-613,1039-1067`；`train_runner.py:366-380`；`CROSS_AGENT_REVIEW.md:165-176`；`CLAIM_EVIDENCE.md:773-807,852-906`；`common.py:38-49`；`verify_numbers.py:111-123`。无法判断/未覆盖：定义冲突待owner裁决；校准未运行/无有效盲分母；真实基线实现/评估/训练/云/任务均未发生；停止。
+
+## 2026-12-22 · 对照材料交接与双频分工
+
+按 owner 分工，正式对照由队友实现。验收方已将 `outputs/logs/review/dual_rate_comparability_20261222_104544/` 的两份接口分析逐字节复制到 `docs/reports/team/xmc/A1_A2_20261222/`，原件保留。队友从[任务单](../reports/team_A_experiments.md#交付清单)接收，DeepSeek 只接 [RESULT](RESULT.md) 顶部双频主线，不能修改队友包。当前是本地文件交接，尚未提交或推送。
+
+- 原清单 SHA-256 `1c5cf249baa003bf6200babba16274843db677e299a1f134878eb6e0e17fc152`，26 项校验一致。接手前 69 个输入中 66 项原始字节相符，三份交替记录按追加前长度还原末尾换行后相符。两份副本与原始哈希一致。输入清单记录的是工作区摘要：`reward_pilot.py`、`fleet_spec.py`、`train_fleet_env.py`、`multi_loco_controller.py` 均与 `git show b0a04b6:…` 的 LF 摘要不同。两表作为设计参考，非已冻结实现或真实运行证明。
+- 盲校准结论保留为“现有材料不能直接计分”。§10.5 排除角色不可见证据，不能把不可见项直接计为漏报。回执算例有误：若总数 5、排除 2，条件分母是 3，命中 2 即 2/3，与交付 JSON 一致；2/4、3/4 对应排除 1。此勘误不指定新阈值或授予资格。未跑校准、未建包或角色，费用和人工上限仍未定。
+- 接手时原指纹 555 项通过。变更仅计划、队友任务单及两份新增资料，新指纹 557 项。开工和收尾在 WSL 仓库根执行：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_comparability_independent_20261222/protected_docs.sha256
+  echo "e10cdc5563e8f7eeef2f6316d8eaee703eec8ac74580aabde8cce405970b8cd5  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 首次双频拟合资源记录与已评估权重进入更新（交回证据）
+
+- **范围与交付**：`ckb-dev` / HEAD `b0a04b6` / 暂存 0；只读，未改源码/测试/配置/判据/计划/队友文件/既有归档，未建项目工具/审批/标签/任务，未跑仿真/拟合/评估/训练/多Agent/外部服务/云，无 git 写操作。证据目录 `outputs/logs/review/dual_rate_fit_reuse_20261222_112701/`：`task1_fit_resource_timing.json`、`task2_weight_eval_reuse.json`、`archive_timing.json`、`input_manifest.json`、`freeze_scope_check.json`、`windows_tasks_check.json`、`commands.json`、`git_final_state.json`、`final_manifest_check.log`、`check_all_final.log`、`evidence_sha256.txt`、`repro/`。
+- **关键核对**：任务1 用 H0/H1 原始 `run.log` 行1/9/10/11/12/15 示范：采集 338/337s（timestamp差 337.683/336.993s）、慢拟合 4241.212/4241.097s、checkpoint 4241.612/4241.580s；两臂 `exit_code.txt`/`verification.json`=0，但 `supervisor_heartbeat.json` 仅 H0 exit_code、`heartbeat.elapsed_s` 7307.0/7928.6 是 14:21 续跑段而非首次锚点累计（run.log 首末 22658.281/23279.870s）；H0/H1 并发、slow-only、无 fast、无内存字段（`archive_timing.json`）。任务2 核对现有入口：fit 产物 14 件、handoff 仅 bc_eval 且不复制 eval、同 tag full 审批下 update 用 `bc_warmstart.pt --resume-weights-only` 不重拟/重用 marker，split fit-only→handoff bc_eval 后在 update 授权入口被拒且无新 tag 导入；bc_eval 无逐臂计时/内存凭证。
+- **命令与结果**：
+  - `D:\Anaconda\python.exe -X utf8 .../repro/build_evidence.py` rc=0 → `archive_timing.json`、`input_manifest.json`；显示 reward_pilot/train_runner/fleet_spec/parallel_rollout/run_training 工作区字节与 b0a04b6 Git 不同（已按 Git 行号）。
+  - `wsl.exe -e bash .../repro/intake_check.sh` 开工初检按 `e10cdc…0b8cd5` 固定清单通过（`MANIFEST_INTAKE_OK`）；收尾重跑因 11:37:41 外部修改 docs（PROJECT_PIPELINE/CLAIM_LEDGER/README 及 docs/reports 移动）出现 diff（保留 `intake_check.log`，exit=1）；未改受保护文件。
+  - `freeze_scope_check.py` rc=0 `all_match=true`；Windows scheduled task 快照仅 billing_guard_w8mul_20261127、w8mul_closer_primary/backup 全 Disabled；`wsl final_checks.sh`、`run_gate.sh` rc=0（`[GATE OK]`）；`final_git_state.py`、`build_evidence_hash.py`、`sha256sum -c evidence_sha256.txt` 见最终日志/标准输出。保护清单差异与真实无运行/内存缺项均保留，不重建清单；停止。
+
+## 2026-12-22 · 拟合资源与权重复用独立验收
+
+**分析通过，首次拟合仍待条件落实。** `outputs/logs/review/dual_rate_fit_reuse_20261222_112701/` 清单 SHA-256 `b19e084cf381d41770445c812be645f2aeb68bc7f43bf81fb3ec8624e5a62ded`，33/33 文件一致；26 项工作区输入按接手时点核验（RESULT 取追加前字节），7 份 Git 原件在两基点逐字节一致。独立目录 `outputs/logs/review/dual_rate_fit_reuse_independent_20261222/`，六项清单 SHA-256 `8c5df395b4155d1f31f2c6fa6a7c59d11bcf99cf857ef7e26e56b516f5681863`。仓库根 Windows `D:\Anaconda\python.exe -B -X utf8` 执行 `check.txt`，WSL `/home/chano/miniconda3/envs/traffic_rl/bin/python -B` 执行 `load.txt`，均退出 0。`freeze_scope.json` 是更新计划与交接单之前的快照，`load.json` 是隔离源码上的 CPU 合成检查点加载。
+
+**指纹差异已核清。** 交付 `git_final_state.json` 记录的是 `b0a04b6`。验收时 `ckb-dev` 已在其直接子提交 `5ebde7a6bf5685836c953c1b618bea1cab2318ec`。报告目录、计划和索引变动在接手时与新提交一致：旧路径 22 个，18 个同字节迁移，4 个同名迁移并修改，另增占位文件。两份 xmc 资料原位未变。差异见 `documents.json`。交付 `intake_check.exit` 为 1，`final_checks.sh` 对 diff 使用 `|| true`，退出 0 不证明一致；现存日志不能证明更早初检通过或判断写入人。下轮初检与终检分开保留。
+
+**冻结依据**：新提交还涉及守卫、审查脚本与测试。复核四文件基点 blob 和候选 LF 摘要，重算旧树与 `f506b415…` 一致。`5ebde7a` 只替换四文件的新预计树是 `bbfdac6d11d2e735753f8aed32ffb60ee90ca8d0`，不是提交号。对照上轮干净预检，候选中的 230 项受版本控制输入和外部速度表原始字节均符；未重生成两份标签配置。四文件仍未提交，主工作区旧戳仍为 `0b7b499…`。按权限冻结后须独立部署，以实际提交和新标签重新预检。接手时无活跃双频进程、实验标签或本次计划任务。
+
+**计时与采样**：从 H0/H1 `results/run.log` 时间戳重算采集 337.683/336.993 秒、慢拟合 4241.212/4241.097 秒、拟合起至落盘 4241.612/4241.580 秒。日志首末跨度 22658.281/23279.870 秒，末段心跳仅 7307.0/7928.6 秒；两次恢复、双臂退出码和 BC 文件哈希与原件相符。历史并发单频数据仅示范计时。候选 `scripts/local/dual_rate_pair.py:1049–1056` 每次取得锁后更新 `run.lock`，`started` 仅首启写入；续跑不能单凭 `started` 找当前总控。`worker_exit_code.txt` 可被下一阶段改写，按臂和进程段留证。`fleet_spec.py:490,513–543` 可区分慢拟合完成及快拟合判读完成的日志边界，后段含判读与准备，不是纯快拟合耗时。退出前最后一次 VmHWM 和同轮 RSS/PSS 合计均须注明采样局限。
+
+**仅加载权重的边界**：用全新和已有状态的两种目标对象分别测试 F/R。F 每例 42 个、R 每例 26 个策略和价值网络张量与源逐项相等。`training_step` 归零，但目标的归一化均值、优化器学习率、全局 Torch 及 F 私有 Torch 随机状态保留。已有状态例仍保留均值 8.5 和学习率 0.0008（测试哨兵值）。`dual_rate.py:479–494` 剥离的是源检查点状态；`mappo_agent.py:1116–1120` 与 `fast_chase_agent.py:782–786` 不清空目标旧状态。首次更新须创建新对象，核对实际优化器、归一化和随机状态。
+
+**分流**：维持仅拟合、后续独立交接整程的计划。已有完整权限的同标签路径不适用于本次。整程及接管证据成立后再评估更新如何复用原权重与评估凭证。拟合前沿用 D2 一次固定配方建议、§0.8.2 逐项依据和独立收尾要求。下轮只用普通进程演练观测，交回即停。无真实双频资源与学习效果读数。
+
+**保护指纹**：558 项，开工与交回分别在 WSL 仓库根执行并保留两次独立记录：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_fit_reuse_independent_20261222/protected_docs.sha256
+  echo "ba76136ff052d37087980c3bd34ffe1de20ba5dd025513f5945c4471d460ea7c  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 首次拟合前资源采样短演练（交回证据）
+
+- **范围与交付**：`ckb-dev` / HEAD `5ebde7a` / 暂存 0；初检保护清单 `ba76136…0ea7c` 内容比对通过（`intake_check.log` exit=0、`freeze_scope_check.json` all_match=true）；只读项目，仅在 WSL `/tmp/dual_rate_sampling_drill_*` 用普通 Python 父子进程做合成演练，无真实实验/项目入口/任务/云/git 写。证据目录 `outputs/logs/review/dual_rate_fit_sampling_20261222_123633/`：`drill_report.json`、`drill_summary.json`、`raw/`（最终 55 文件）、`raw_attempt1/`、`repro/`、初检 `intake_check.log/.exit`、`commands.json`、`git_final_state.json`、终检日志与 `evidence_sha256.txt`。
+- **命令与结果**：WSL `python3 .../repro/drill.py run --root-base /tmp/dual_rate_sampling_drill_20261222_123633_final3` rc=0（`drill.out/.err/.exit`），总合成 13.894 s；`cp` raw 到证据；Windows `D:\Anaconda\python.exe -X utf8 .../repro/analyze_drill.py` rc=0（`drill_summary.json`，all_pass=true）。指标：0.5 s 目标、实际 0.50024–0.50062 s；F/R VmHWM 与自记峰值均相等（24448/32640 kB）；同轮树 RSS/PSS 峰值 46720/36134 kB（45.625/35.287 MiB），历史峰值和 57088 kB 分列不加；短进程 0.209 s 漏采标 null/UNKNOWN；恢复 `started` 旧 PID 717，lock 新 PID 719/starttime 138500，pause 2.001 s/5 空样本，seg1/2 exit 0；失败例非零(coord 3/worker 7)与缺退出记录均 NOT_SUCCESS。首轮 0.3 s 间隔曾采到短进程，`raw_attempt1/` 保留对照；累计合成 <2 min。
+- **终检**：`repro/final_checks.sh`/`run_gate.sh`/`final_git_state.py`/`build_evidence_hash.py` 结果见 `final_manifest_check.log`、`check_all_final.log/.exit`、`git_final_state.json`、`evidence_sha256.txt`。未运行真实双频、未建长期工具；真实窗口替换路径/采样误差/边界见 `drill_report.json`；停止。
+
+## 2026-12-22 · 资源采样复算与首次拟合停点
+
+**短演练通过，原观察命令不能直接用于实验。** `outputs/logs/review/dual_rate_fit_sampling_20261222_123633/` 清单 SHA-256 `c397ec99ee4697f6216f545f2b647a54d3e8dd0bf075122ce2e33247553c3a0c`，148/148 一致、无漏项，初终检摘要和内容比对均为 0。两次留存演练合计 28.003 秒。独立目录 `outputs/logs/review/dual_rate_fit_sampling_independent_20261222/` 五项清单 SHA-256 `792df2dfeb9d9c2bf40b80606b549c3ee9f060a2c4d45e2541295c3ff0d184d3`。该目录下 Windows `D:\Anaconda\python.exe -B -X utf8 recount.txt`、WSL `python3 -B isolate.txt` 均返回 0，标准输出分别存为同名 JSON。
+
+- **复算**：按两组各 55 个原始文件、共 76 轮采样核对身份、时间和内存。最终正常例 F/R 分别采到 4/5 次，VmHWM 为 24448/32640 KiB，与自记值一致。同轮进程 RSS/PSS 合计的最大值为 46720/36134 KiB。首轮恢复例 R 采到 7 次仍比自记峰值少 128 KiB，采到进程不保证采到最终峰值。最终短进程 0.209 秒完全漏采，保留未知；真实运行没有合成事件清单，不能声称能发现所有漏采。非零退出与缺退出记录均拒绝判成功。
+- **恢复勘误**：最终例旧总控 717、新总控 719，起点唯一。外层记录的上一段返回至下一段调用相隔 1.100682 秒；两侧最近活跃样本相隔 2.001185 秒。12 轮中 5 轮为空，其中只有 3 轮在两段之间。不能据样本间隔扣减累计用时。
+- **只读采样**：原 `repro/drill.py:170,232` 会建根目录并在其中写 `observer_meta.json`，即使其余输出改为绝对路径也一样。独立片段只复用读取函数。用临时替身核对首启、恢复、错误标签及目录内输出拒绝，样本目录内容和修改时间不变。获准后采样形式为 `python3 -B isolate.txt <已存在的标签根> <全新外部目录> <间隔秒> <最多采样轮数>`，按长跑规则从独立任务执行，提前结束只用外部 `end_observation`。仅计算观测到的进程，字段不全的合计记空。需另核两臂退出记录、成对核验、正式停点和独立收尾。
+
+**冻结前发现启动冲突**：`scripts/local/dual_rate_pair.ps1:235,290,308` 均直接调 `dual_rate_pair.vbs:25`，它同步等待并回传退出码，`tests/test_dual_rate_e4.py:1779–1785,2745` 明确要求这一行为。执行规则「长跑」第 5–7 条要求外层任务立即返回，WSL 会话持续到进程结束。同步内层可保留；仅将等待改为异步会丢失真实退出码。按 [RESULT](RESULT.md) 仅在临时副本验证最小改法；不把替身测试当真实任务注册。`5ebde7a`、原四文件及暂存核查通过；候选一旦改变须重新验收和计算冻结依据。
+
+**首次拟合建议，未批准**：沿用[既有 D2](#首次实验的决定顺序与建议均未批准)：CPU、seed2，F→R 各一集、上限 31500 步，学习率 0.005、6000 轮、只拟合一次。历史估算 2.79–3.29 小时，建议仅拟合累计上限 4 小时，较估计上沿留约 43 分钟；暂停照计，超时停，不自动延长或重拟。此值来自既有估算和建议余量，不取自短演练。F 单臂核验失败即停，不假定 R 已产出。双臂通过后先核慢样本和权重、随机流隔离，再按 F 自身时间留出分中尾列报告开关混淆、解码抬升与开启未抬升。专家有抬升却无命中则停查，缺样本标未验证，方差退化不宣称优于常量。只到 `fit`，不由损失推断闭环接管。
+
+§0.8.2 仍未通过：D2 依据、对标与从头拟合属性须留痕，快评与塌缩保护对仅拟合的适用性尚待明确；本次独立收尾任务未注册，无心跳回执。G3 所需新机制探针或冻结评估不能由普通进程演练替代。独立方法审查的仅拟合适用性未裁决，正式训练仍须先过校准与独立审查。未提交、未建真实标签或启动实验。
+
+**保护指纹**：558 项，较上轮仅计划变更。在 WSL 仓库根初检和终检分开保存原始输出及退出码：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_fit_sampling_independent_20261222/protected_docs.sha256
+  echo "a085a42028a2dd77de328fb4954dda8199fcf6266f99bc73c4191f8ca9785b4b  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 首次拟合 Windows 启动与退出回执最小修正（交回证据）
+
+- **范围与版本**：`ckb-dev` / HEAD `5ebde7a` / 暂存 0；初检保护清单 `a085a420…5b4b`（558 项）内容比对通过（`intake_check.log` exit=0）、四文件与 `freeze_scope.json` LF 全符（`freeze_scope_check.json all_match=true`）；主工作区代码/测试/计划/队友/旧证据只读，所有代码修改仅在含空格路径的 Windows 临时副本完成；未注册/启动真实计划任务或实验，无 git 写操作。证据目录 `outputs/logs/review/dual_rate_fit_launch_20261222_132310/`：`candidate_launch_fix.patch`（SHA `f8073f1a…f63a`）、`before_after_summary.json`、`patch_apply_check.txt`、`raw_stub/stub_acceptance.json` 与 `raw_stub/artifacts/`、`temp_targeted_pytest.log/.exit`、`windows_tasks_check.json`、`ps1_parse_check.txt`、`repro/`、`commands.json`、`git_final_state.json`、`evidence_sha256.txt`。
+- **命令与结果**：`repro/make_patch.sh` rc=0 生成补丁并对候选临时副本应用后哈希逐项一致；`repro/run_targeted_tests.sh 'prepare_design_isolation or wrappers_resume_mode or wrapper_relative or ps1_'` rc=0 → `6 passed, 77 deselected in 52.61s`（保留原 VBS 同步退出码断言，新增 Windows 替身 stub 测试）；`repro/run_stub_acceptance.sh` rc=0、`all_pass=true`、动作矩阵 12 项以四停点×register/start/resume 全保留、外层动作进程 0.555 s 先返回且内层 stub 存活、正常 rc=0、非零 rc=7 回执/verify 保留 7、缺失/旧 stop/mode 不匹配/重复触发/重复 attempt 均返回 5 且旧回执未变；`ps1_parse_check.txt` `PS1_PARSE_OK`；Windows 任务仅旧 Disabled。替身测试不能证明真实任务存活或独立收尾已就绪；终检 `final_checks.sh`/`run_gate.sh`/`final_git_state.py`/`build_evidence_hash.py` 的日志/退出在证据目录单独保存。停止。
+
+## 2026-12-22 · 启动补丁独立复验与返修
+
+**暂不合入或冻结。** 接手 `ckb-dev` / `5ebde7a`，原四文件 LF 摘要、空暂存及原 558 项保护清单核验通过。`outputs/logs/review/dual_rate_fit_launch_20261222_132310/` 交付清单 SHA-256 `003be47c954a30a4aaeebd2336111e932b5c7cc5f3a57ac846bae7336cdd948a`，160/160 匹配，无漏项。补丁 `f8073f1a97810f456070101b44982216d98b0b483a1737e2aa45b4513efef63a` 归一为 LF 后在独立副本应用，两文件 LF 摘要均匹配。复核 12 个任务动作的模式、标签、停点和尝试 ID，正常与非零例的内层回执、替身结束文件和核验码分别为 0、7。交付的 6 项测试通过，重复用例只覆盖已有 `started` 或已有最终回执。
+
+**独立反例**：`outputs/logs/review/dual_rate_fit_launch_independent_20261222/` 五项清单 SHA-256 `117379632d29334a8b7980c791f6ef8fb9e0397e4cd776d666d8d40b1e64f805`。仓库根用 Windows `D:\Anaconda\python.exe -B -X utf8` 运行该目录 `replay.txt` 得 `replay.json`，WSL `/home/chano/miniconda3/envs/traffic_rl/bin/python -B` 运行 `handoff.txt` 得 `handoff.log`。脚本退出 0 表示成功复现以下反例。均在临时目录，不运行真实任务、拟合或整程。
+
+1. **交接必被拒绝**。补丁第 64 行在内层启动前先建标签内 `launch_receipts/`。Windows 替身存活时已观察到该空目录。`dual_rate_pair.py:999–1000` 调 `dual_rate_e4.py:1477–1506`，只允许 F/R 子目录。隔离合成夹具跑实际 `_preflight_execute`，同一目标依次为干净时通过、仅增空目录即拒绝、将其移到标签之外重新通过，源和目标文件哈希不变。含正常假采集器交接和原白名单回归共 5 项通过。初次拟合能启动也不足以放行这版，因为后续必须用同提交交接。
+2. **在途重复请求抢先写回执**。同一 ID 的首个替身已启动且尚未结束时，第二次也进入内层。第二个返回 5 并先落盘；第一个实际返回 0，写回执时因同名文件已存在而抛出 `IOException`，包装进程退出 1，最终核验读到 5。完成后再重放才会被拒。此例证明包装层记录可能失真，未证明两个真实训练进程能越过 Python 排他锁。
+3. **派发与核验缺口**。临时目录仅有 `inputs.json`、`gate.ok` 等夹具，无批准和恢复锚点，直接调用新增 `launch` 的 `resume` 分支仍进入替身。仅保留六个身份及退出码字段的残缺回执也被 `verify` 判为成功。Python 协调器另有阶段授权和恢复检查，本次未验证真实实验绕过。修正范围见 [RESULT](RESULT.md) 顶部，保留同步内层及长跑外层，不放宽交接白名单。
+
+**保护指纹**：558 项，较上轮仅计划变更。开工及交回在 WSL 仓库根分别保存输出与退出码：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_fit_launch_independent_20261222/protected_docs.sha256
+  echo "54649e5feae67f7bcde75ae34f912507079615c3fcb1927558a3c583893f9314  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-22 · 启动回执返修交付（交接隔离、原子占用、派发绑定）
+
+- **范围与版本**：`ckb-dev` / HEAD `5ebde7a6bf5685836c953c1b618bea1cab2318ec` / 暂存 0。初检保护清单 `54649e5feae67f7bcde75ae34f912507079615c3fcb1927558a3c583893f9314`（558 项）内容比对 diff_rc=0、`freeze_scope_check.json` all_match=true、四文件为冻结候选、无活动双频 WSL 进程；Windows 任务仅有既有 Disabled/非双频任务。所有代码修改仅在含空格临时副本 `/mnt/c/Users/chano/AppData/Local/Temp/dual rate fit launch repair work 20261222_162705/repo` 的 `scripts/local/dual_rate_pair.ps1`、`tests/test_dual_rate_e4.py`；主工作区四文件、计划、编号、旧证据与队友目录只读，未改 `dual_rate_pair.vbs`、`hidden_task.vbs`、训练入口，未注册/启动真实任务或真实实验，未创建审批/标签，未调用云/外部服务，未暂存、提交或推送。
+- **返修实现**：状态根迁到标签与两臂之外 `outputs/checkpoints/formation_10kt_1plus108/.dual_rate_launch_state/<deployment_key>/<tag>/`（deployment key 为解析后部署路径 SHA-256 前 16 位），按尝试隔离 `dispatches/<attempt>.json`、`attempts/<attempt>/claim.json`、`attempts/<attempt>/.receipt.<pid>.tmp`、`attempts/<attempt>/receipt.json`，标签级 `active.lock`；占用用 `FileMode.CreateNew` 原子创建，同尝试重复派发与同标签不同尝试重叠均拒绝（后者报告持有者 attempt/pid 并回滚本尝试未派发 claim），首个退出码 0/非零原样写入回执并保留，完成后重放仍拒绝。`start/resume` 在原有版本/阶段/时间/重复/恢复检查后写派发授权（schema、部署、标签、模式、停点、attempt、批准 commit/stage/cap、owner_approval SHA-256、dispatched_at/expires_at 15 分钟），`register` 仅注册不写授权；`launch` 在启动同步 `dual_rate_pair.vbs` 前校验授权存在未过期且与当前 HEAD/metadata/干净运行时路径/批准一致，恢复模式校验 `started`/`launched`/`launch_anchor.json`（tag/commit/stage/cap/部署/两臂/时间/effective cap 且未超时，拒绝时不写 STOP），首启校验无 started/launched/anchor/FINISHED/FAILED，无授权/无批准/缺锚点/过期/模式停点版本不符均不启动替身。`verify` 校验完整精确字段集、身份与部署、批准/授权摘要对应、类型、时间顺序、`inner_error`/`inner_pid` 与成功码冲突；正常返回 0、非零原样返回，并输出 `EXPERIMENT_COMPLETE=false` 与 `completion_scope=launch_receipt_only_not_experiment_completion`，不把外层成功或单份回执当实验完成。
+- **命令与结果**：`repro/build_temp_tree.sh` 从 `5ebde7a` Git 基点叠加四文件并应用上一轮补丁复现（rc=0，两文件摘要回到 `a41b65…`/`214051…`）；`repro/run_targeted_tests.sh` rc=0 → `14 passed, 76 deselected in 390.52s`（原 wrapper 同步退出码/VBS 回归、原交接假采集器与白名单/意外文件拒绝回归、12 个新增 Windows 替身用例，含 4 停点矩阵、首启与恢复、并发、负例与畸形回执）；`repro/run_stub_acceptance.sh` rc=0、`raw_stub/stub_acceptance.json` `all_pass=true`：12 动作矩阵保留四停点且 register 无授权，实际状态文件均在标签/两臂外并含部署 key/tag/attempt；normal 外层进程 0.359s 先返回、stub 存活期间 claim/lock/grant 在外且 receipt 未写，rc0/verify0；nonzero 外层 0.369s 返回 0、回执与 verify 保留 7；并发 rc0 与 rc7 均验证同尝试第二次 5、同标签不同 attempt 5（持有者 attempt/pid）、首个回执/verify 保留 0/7、完成重放 5 且回执未变；中断后 claim/lock 留存且无 receipt，verify 5 `incomplete launch`、同尝试重试 5、不同尝试 5 `overlapping active launch`、不自动重派；授权负例 register-only/撤销批准/缺锚点/过期授权/墙钟过期/错误 stop/mode/version 全部 5 且 stub 未启动、墙钟过期未写 STOP；verify 畸形 partial/wrong identity/wrong script/extra field/两种时间倒置/成功码冲突 8 例全 5；合成 `fit -> bc_eval` 同布局交接预检启动前/运行中/结束后均通过，目标目录不改，假采集器仅 `('F',0,'bc_warmstart.pt')`/`('R',0,'bc_warmstart.pt')` 各一次，源树哈希不变、零 collect/fit 重拟、无 FINISHED。`ps1_parse_check.txt` `PS1_PARSE_OK`。
+- **补丁与终检**：`repro/make_patch.py` 生成 `candidate_launch_repair.patch`（统一 LF、无尾部空行，SHA-256 `6852f8ecfa8c4aff4b5ef3be07aa83364b81b4c049709bc7afc6e889891d30b2`，82822 字节），两文件改后 LF 摘要 `43d2eba2e02943969a26691ba07c257c8948854e5e0497301345d8e0556cf887`、`fbc709ed6442f4af89d37ab067018b0958b68804028cb307e9ee97e3e698624b`；最小干净候选与完整 Git 基点+四文件干净副本均 `git apply --check --whitespace=error` rc=0、应用后四文件摘要与补丁/冻结候选逐项一致。终检保护清单 `54649e5…9314` 内容比对 `MANIFEST_FINAL_OK`、暂存 0、HEAD/分支不变、主工作区四文件仍为原冻结候选（`ps1 a6eafb…`、`tests a510009…`、`py ff4bfb…`、`e4 2fdefa…` LF 摘要）、`bash scripts/check_all.sh` `[GATE OK]`；初终检与原始证据、退出码、命令清单、脚本 SHA、证据哈希均在 `outputs/logs/review/dual_rate_fit_launch_repair_20261222_162705/`（`intake_check.log/.exit`、`final_manifest_check.log`、`check_all_final.log/.exit`、`before_after_summary.json`、`commands.json`、`git_final_state.json`、`evidence_sha256.txt`）。
+- **限制**：Windows ScheduledTasks cmdlet 为替身、`dual_rate_pair.vbs` 为临时 stub，不能证明真实计划任务存活、真实 WSL 会话持久化或独立收尾已就绪；未注册/启动真实任务、未运行真实实验或训练入口；仅重跑相关 14 项，未完成无关全量测试；未提交。返修交回即停。
+
+## 2026-12-22 · 启动返修复核与跨系统恢复反例
+
+**交接、并发与回执返修通过，恢复路径尚未通过，暂停冻结。** `outputs/logs/review/dual_rate_fit_launch_repair_20261222_162705/` 交付清单 SHA-256 `add8a045dd0b53bff789d14fe6795d8a81757351ceb838b798fb19f319e25e10`，479/479 项相符、无漏项。`ckb-dev` 仍为 `5ebde7a`，原四文件 LF、初终检、空暂存及原 558 项指纹通过。补丁 `6852f8ecfa8c4aff4b5ef3be07aa83364b81b4c049709bc7afc6e889891d30b2` 在独立四文件副本通过 `git apply --check --whitespace=error`，应用后两文件摘要相符。未改主工作区候选。
+
+- 复核 12 个动作、8 个派发负例和 8 个畸形回执。并发记录中重复及重叠请求均拒绝，首个退出码 0、7 和核验码一致。中断有占用无回执时拒绝成功。复核合成交接源、目标与清单，F 的 9 件和 R 的 5 件逐项同字节，假采集器两臂各一次、停在 `bc_eval`。`repro/run_stub_acceptance.py:609–644` 的工作函数一经调用就报错，汇总布尔字段表示未派发重拟，不能作为真实评估读数。
+- 交付的定向测试为 14 通过、76 未选、390.52 秒。`commands.json` 记录直接调用 WSL 脚本，未见独立计划任务回执。该时长已超过五分钟，下一轮按已知耗时分组串行，不能照搬整组终端命令。
+- 独立目录 `outputs/logs/review/dual_rate_fit_launch_repair_independent_20261222/`，三项清单 SHA-256 `f13c06b8905642e04792f57270e98d030958f0d449ad47b7a94482d84897b115`。仓库根 `D:\Anaconda\python.exe -B -X utf8 traffic_rl_project/outputs/logs/review/dual_rate_fit_launch_repair_independent_20261222/check.txt` 退出 0，输出 `check.json`。在交付的临时 Git 夹具副本中，用 WSL 执行原候选版本采集和锚点生成、核验函数，用 Windows 替身截获任务动作，再执行补丁内层。未运行实际项目入口或注册任务。
+
+**反例**：`dual_rate_e4.py:115–125` 取 WSL 规范路径，`dual_rate_pair.py:401` 原样写入，Python 恢复按 `dual_rate_e4.py:501` 严格核对。补丁第 256–260 行直接与 Windows 字符串比较，测试第 961 行却填 Windows 路径。独立夹具同一含空格目录经 `wslpath -w` 往返且 `samefile` 为真，三例外层均为 0：WSL 原始记录内层返回 5（`deployment_root_mismatch`），同目录 Windows 格式对照返回 0，错误路径返回 5。原始例未启动替身，三例核验前后锚点字节未变。仅修比较方式，不改原始记录或 Python 校验。
+
+**下一步**：[RESULT](RESULT.md) 顶部为唯一执行单。验收方以同目录通过、真实异目录拒绝、原授权与时钟不变为收口条件，之后按最终四文件重算冻结依据。拟合配方、停点和预算沿用[仅拟合建议](#2026-12-22--资源采样复算与首次拟合停点)。12 月 25 日核 G1–G3、D2 与仅拟合审查适用性；目前无本轮独立收尾任务或心跳，短窗活性不能直接充当 G3。拟合、整程、PPO 分阶段处理，12 月 31 日是检查日期。
+
+**保护指纹**：558 项，较上轮仅计划变更。初终检在 WSL 仓库根各执行一次，分别留原始输出和退出码：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_fit_launch_repair_independent_20261222/protected_docs.sha256
+  echo "2d90db6ae4c05f4c29fc51ffa203012d8167c790adf8a6195ca31a706f793024  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 恢复路径跨系统修复交付（WSL 原始锚点验证；冻结候选）
+
+- **范围与版本**：`ckb-dev` / HEAD `5ebde7a6bf5685836c953c1b618bea1cab2318ec` / 暂存 0。初检保护清单 `2d90db6ae4c05f4c29fc51ffa203012d8167c790adf8a6195ca31a706f793024`（558 项）内容比对 `MANIFEST_INTAKE_OK`、`freeze_scope_check.json` all_match=true、主工作区四文件为冻结候选（`ps1 a6eafb…`、`tests a510009…`、`py ff4bfb…`、`e4 2fdefa…` LF 摘要）、无活动双频 WSL 进程；Windows 任务仅有既有非双频/Disabled 任务。所有代码修改只在全新含空格临时副本 `/mnt/c/Users/chano/AppData/Local/Temp/dual rate resume path work 20261222_192013/repo` 的 `scripts/local/dual_rate_pair.ps1`、`tests/test_dual_rate_e4.py`；主工作区源码/测试/计划/编号/旧证据/队友目录只读，未改锚点格式、Python 授权/时钟/交接检查、VBS/hidden_task/训练入口；未注册/启动真实任务或实验、未建审批/标签、未调用云/外部服务、未暂存/提交/推送。
+- **最小修复**：只在 `Assert-RecoveryAnchor` 的 `deployment_root` 比较调用 `Test-DeploymentRootMatch`。Windows 原生路径走 `Get-WindowsCanonicalDirectory`（必须是盘符/UNC 绝对路径、`Test-Path -PathType Container` 存在、`Resolve-Path` 规范化、忽略大小写）；WSL/POSIX 路径走 `Get-WslCanonicalDirectory`（用默认 `wsl.exe -e wslpath -u <project>`，与 `dual_rate_pair.vbs` 实际启动的默认发行版一致）与 `Get-WslExistingCanonicalDirectory`（`wsl.exe -e realpath -e -- <path>` 要求目录真实存在并解析规范路径），两者精确比较；wsl.exe 的 stderr 提示在局部 `ErrorActionPreference=Continue` 下被抑制而不误报，退出码/输出过滤保证失败、空输出、非绝对路径、缺失目录、同名异目录一律返回 `deployment_root_mismatch`；锚点只读，拒绝不修改锚点/不写 STOP。Windows 原生路径对照保留。
+- **先红后绿**：修复前以 WSL 候选 Python 函数 `e4.collect_runtime_version` / `dp._ensure_launch_anchor` / `e4.validate_anchor_authorization` 在含空格临时夹具生成原始 WSL 锚点，再用 Windows 任务替身 `resume -> launch -> verify` 运行新用例：`pytest_red_wsl_anchor.log`、exit 1、37 秒，失败为 `launch` 返回 5 `REJECTED: invalid/expired recovery anchor: deployment_root_mismatch`（锚点 `deployment_root` 为 `/mnt/c/...`，补丁前与 Windows `$project` 字符串直比）。修复后同一用例及 Windows 原生对照等全部通过。
+- **分组串行测试**：按功能拆为 9 个独立短组，同机串行，记录选择/退出码/时长于 `test_groups.json`：group1 `prepare_design_isolation`+原 wrapper 两回归+12 动作矩阵（4 passed，41s，exit0）；group2 首启外层立即返回/回执、非零/缺回执/旧回执/重复触发、Windows 原生恢复（3 passed，70s，exit0）；group3a 原交接假采集器每臂一次与白名单/意外文件拒绝（2 passed，127s，exit0）；group3b ps1 交接隔离+合成交接（1 passed，190s，exit0）；group4 并发 rc0/7 同尝试占位/重叠/重放（2 passed，54s，exit0）；group5 中断无回执只报未完成+8 个畸形回执拒绝（2 passed，56s，exit0）；group6 仅注册/无批准/缺锚点/过期/错误模式停点版本负例（1 passed，40s，exit0）；group7 WSL fit 恢复正例+Windows 对照+同名异目录/缺失/过期派发/过期启动负例（1 passed，51s，exit0）；group8 WSL 跨标签 `bc_eval` 恢复正例+有效时限过期负例（1 passed，98s，exit0）。每组均 <5 分钟；未在 IDE 终端启动长跑，未建任务。
+- **原始记录**：`repro/build_temp_tree.sh` 从 `5ebde7a` Git 基点叠加四文件并应用上一轮 `candidate_launch_repair.patch` 复现（rc=0，摘要 `43d2eb…`/`fbc709…`）；`repro/run_resume_path_acceptance.sh` rc=0、`raw_resume_path/resume_path_acceptance.json` `all_pass=true`：8 例原始输出/动作/回执/锚点样本/哈希在 `raw_resume_path/`。正例 WSL 原始锚点 `deployment_root=/mnt/d/.../raw_resume_path/project with spaces`，`resume` dispatch 0、`launch` 0、`verify` 0、marker 启动一次；Windows 原生对照 0/0/0；同名真实异目录、缺失路径 `launch` 5 `deployment_root_mismatch`、stub 未启动、无回执；过期锚点 dispatch 4 不派发；过期启动 `launch` 5 `wall_cap_expired`、不写 STOP；所有 8 例锚点前后字节 SHA 一致。跨标签 `bc_eval` 正例 `resume` dispatch 0、`launch` 0、`verify` 0，锚点保留 source_elapsed 3600s、inter_stage_wait 600s、cumulative_total 5400s、target_stage_cap 7200s、effective_wall_cap 1200s；有效时限过期用例（1300s>1200s 但 <7200s）在 resume dispatch 返回 4 并停，证明有效时限被保留使用。`ps1_parse_check.txt` `PS1_PARSE_OK`。
+- **冻结候选补丁**：`repro/make_patch.py` 生成 `candidate_resume_path_fix.patch`（统一 LF、无尾部空行，SHA-256 `08d7b97375361db3b9f4cf27bc47906eaeac0c013d6804c3654bcebaae133cd2`，100496 字节），相对原四文件候选包含全部启动器修复与回归测试；改后两文件 LF 摘要 `3d18ad9858d2cea517f526a9177a1df9ae7ba475e5151d6d78d9363cf9b0898b`、`2fe5f726dba36493e38cbe2fc0dc8eaaad171949ec28bf0514fc3d1f5d098eaf`；最小干净候选与完整 Git 基点+四文件干净副本均 `git apply --check --whitespace=error` rc=0、应用后四文件摘要与修复/未改文件逐项匹配（`patch_apply_check.txt`、`patch_apply_full_check.txt`）。
+- **终检与限制**：保护清单 `2d90db6…3024` 内容比对 `MANIFEST_FINAL_OK`、暂存 0、HEAD/分支不变、主工作区四文件仍为原冻结候选、`bash scripts/check_all.sh` `[GATE OK]`；初终检日志/退出码、`before_after_summary.json`、`test_groups.json`、`commands.json`、`git_final_state.json`、`evidence_sha256.txt` 均在 `outputs/logs/review/dual_rate_resume_path_20261222_192013/`。Windows 任务 cmdlet 与 VBS 为替身，不能证明真实任务存活/真实 WSL 会话持久/独立收尾已就绪；未运行真实实验或训练入口，未跑无关全量测试；未提交。冻结候选交回即停。
+
+## 2026-12-22 · 恢复通过与四文件冻结候选
+
+**启动器开发结束，候选验收通过。尚未提交或部署。** 以下目录相对 `outputs/logs/review/`。核对 `dual_rate_resume_path_20261222_192013/` 清单 `11a46f89f350c047db4be8edc5b6551d67145e17f0ebb7586e4ac1baf03ab9e3`：371/371 文件相符，无漏项。修正前新用例按预期复现 `deployment_root_mismatch`；修正后 9 组共 17 项通过，逐组核日志和退出码。计时文件与 pytest 自报时长有差异，二者各组均低于五分钟，不用来估算拟合时间。
+
+**独立复验**：`dual_rate_resume_path_independent_20261222/`，8 项清单 SHA-256 `1a03e404d68fd87bc18e8db4fc3b9997d8f70c89f03791d3da3db7104eac8a38`。仓库根用 Windows `D:\Anaconda\python.exe -B -X utf8` 分别运行该目录的 `accept.txt` 和 `freeze.txt`，WSL 用 `traffic_rl` 环境的 `python -B` 运行 `recheck.txt`，三者均退出 0。
+
+- 复核交付的 8 例原始锚点与收据，跨标签例累计 5400 秒扣除源阶段 3600 秒及计入等待 600 秒，目标有效时限 1200 秒，超时拒绝。另用上轮失败夹具执行 WSL 候选函数生成启动记录，Windows 任务与 VBS 用替身。同一含空格目录的 WSL 原件与 Windows 对照均派发、启动、核验返回 0；真实存在的同名异目录及缺失目录内层返回 5，替身均未启动。四例锚点字节不变。未验证真实计划任务跨会话存活。
+- **冻结只用独立目录的完整 `candidate.patch`**，SHA-256 `2aeab7bb1e17393d8057ebf491e4c5f5c4a55062aa11a4ab1fbd0769a475be1b`。从干净 `5ebde7a6bf5685836c953c1b618bea1cab2318ec` 应用一次，勿叠旧补丁。核 `freeze_scope.json` 四文件，预计树 `4c2cd2d3610b519101b40187869732ad6632f2e5`，这是树对象编号，不是提交号。WSL 从基点导出相关代码，仅应用完整补丁，严格空白检查、四文件摘要和外部速度表通过，独立复跑准备、包装与交接回归 7 通过、85 未选。与交付测试有重叠。
+- 对照上次准备记录重核 230 个静态 Git 输入，其中仅启动 PS1 摘要更新；外部速度表相符。两个新标签配置待实际部署生成。现工作区四文件仍为旧候选，`.git_commit` 为 `0b7b499…`；不可直接用作实验部署。获准冻结后须以真实提交在独立干净部署重做 `prepare`，核对提交来源、三目录及全部 233 项输入。
+
+**仅拟合条件核对（未放行）**：验收方负责整理下列证据，涉及判据与阶段边界由 owner 确认。沿用[首次拟合建议](#2026-12-22--资源采样复算与首次拟合停点)，以 `fit` 为唯一停点。DeepSeek 本轮结束。
+
+| 检查 | 现有依据与缺项 |
+|---|---|
+| G1 第 1–3 问、G2 | 计划两臂各从头拟合一次。须在看结果前确认 D2 的依据、机制对标、轮数、预算及退化处理并留痕。历史用时仅作估算。 |
+| G1 第 4–5 问与方法审查 | 仅拟合阶段没有 PPO 更新。确定性快评、塌缩保护及独立审查的适用性尚需明确；留出诊断不能替代闭环评估。正式训练仍须独立方法审查。 |
+| G1 第 6 问 | 未发现本轮独立收尾任务及心跳回执。启动回执只反映内层退出，不承担收尾职责。 |
+| G3 | `chase_dual_rate_d4_d5_20261220/d4_command.txt`、`d4_summary.json` 为规则与未训练快网络各 3000 步、零更新，两臂合计墙钟约 116 秒。仅证实短窗活性，不能据此认定达到 §0.8.2 的 12 分钟探针或冻结评估要求。 |
+
+**保护指纹**：558 项，较上轮仅计划变动。WSL 仓库根核对：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_resume_path_independent_20261222/protected_docs.sha256
+  echo "ea9c15e2b88a54a217cc5507e7220a1edb6d118ea9ef8ba96bdd101dabb10f90  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+## 2026-12-22 · 离线长单交接与集中验收
+
+按 owner 要求，把后续离线工作合为[一份连续执行单](RESULT.md#验收方--deepseek--首次双频-bc-的离线证据与候选验证长单)，以事项名接续。DeepSeek 不按日交回，不等逐项验收；会话中断看 `PROCESS.md` 最后一个同批断点，核实已完成部分后继续。原有真实运行、冻结、提交及研究裁决权限沿用。这里的 5–7 个工作日是容量估计，不要求进程连续运行或等满日期。
+
+**接手基准**：`ckb-dev` / `5ebde7a6bf5685836c953c1b618bea1cab2318ec`，暂存空。完整候选与主工作区旧候选有意不同，前者核 `dual_rate_resume_path_independent_20261222/freeze_scope.json`，后者核 `dual_rate_fit_reuse_independent_20261222/freeze_scope.json` 的四文件 LF 摘要。下列命令在 WSL 仓库根执行，初终检各存输出和退出码。新清单 558 项，与上一版相比仅更新计划；条目变动留实际差异，不改基准。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_offline_assignment_20261222/protected_docs.sha256
+  echo "c768b8892f27a4a5a288237c3c95422ea91705e047ebfba39ff55b1275094d2b  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+```bash
+(
+  set -eo pipefail
+  cd traffic_rl_project/outputs/logs/review/dual_rate_resume_path_independent_20261222
+  echo '1a03e404d68fd87bc18e8db4fc3b9997d8f70c89f03791d3da3db7104eac8a38  evidence_sha256.txt' | sha256sum -c -
+  sha256sum -c evidence_sha256.txt
+)
+```
+
+**下次验收方一次收齐**：由总回执定位 `index.json`，先对执行单逐项查漏、核全部清单与原输入，再独立从原件复算整程和逐对差值、留出分母与碰撞、事件段合计、手算递推及边界反例。优先核查所有会阻止拟合的发现，同时验完与它无依赖的部分。对每项给通过、限用、退回或缺证据及理由；只把可复现且影响下一阶段的未决问题集中交回一次。真实拟合、整程、更新前的问题分阶段处置；不得把离线证据当运行授权。
+
+## 2026-12-22 · 首次拟合优先与在途批次指纹变更
+
+调整时已见 `dual_rate_offline_batch_20261222_210913` 在做历史归档清点。沿用同批目录与原初检。按 owner 指示删除项目通用入口中的模型专属权限，清理相关引用；计划改为仅拟合优先，其他离线项不阻断首次拟合。当前短作业结束后先按 RESULT 顶部给出 `fit_blockers.json`，不另开一批。原交接的候选核验命令仍有效。
+
+本次由验收方核对新旧 558 项，路径集合相同，仅 `AGENTS.md`、`traffic_rl_project/docs/README.md`、`traffic_rl_project/docs/rules/README.md`、`traffic_rl_project/docs/PROJECT_PIPELINE.md` 四处变化。旧清单及已生成记录原样保留。续接与终检从 WSL 仓库根核下列新版；此前初检仍按原基准解释，其他差异单列，不自行更新清单。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_offline_assignment_20261222/protected_docs_fit_priority.sha256
+  echo "a804d465cdcc29cb4af0ef0cdfb512b94329906390369d010212d2303f708f3a  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-22 · 首次拟合优先与在途批次指纹变更（接手与 fit_blockers 留痕）
+
+- 环境：WSL conda `traffic_rl` Python 3.10；批次 `outputs/logs/review/dual_rate_offline_batch_20261222_210913/`；本批初始基准为旧保护清单 pinned `c768b8892f27a4a5a288237c3c95422ea91705e047ebfba39ff55b1275094d2b`（初检 `outputs/initial_checks.json`，558 项匹配、clean export from `5ebde7a` + `candidate.patch` `2aeab7bb…` apply check/apply rc=0、四文件 LF 与树 `4c2cd2d3610b519101b40187869732ad6632f2e5` 匹配、速度表 `429b249d…` 匹配）。按最新 LOG 核新保护清单 `protected_docs_fit_priority.sha256` pinned `a804d465cdcc29cb4af0ef0cdfb512b94329906390369d010212d2303f708f3a`，`outputs/fit_priority_manifest_check.log` `MANIFEST_FIT_PRIORITY_OK`、diff_rc=0、HEAD `5ebde7a`、暂存 0；旧清单/旧输出保留，不改基准。
+- 命令与结果：`wsl.exe -e bash .../repro/fit_priority_intake.sh` rc=0（新 558 项匹配）；`wsl.exe -e bash .../repro/00_setup_and_intake.py` rc=0（初检/clean export/inputs.sha256）；历史清点 `repro/10a_inventory_and_duplicates.py` rc=0、110.34s（11+10 位置，5 对重复轨迹，`outputs/historical_inventory.json`；skip eligibility 字段名 bug 已定位并修正待复跑）；`repro/05_fit_blockers.py` rc=0，`fit_blockers.json` 7 项阻断/待裁决、`ready_to_launch_real_fit=false`。
+- 说明：按 RESULT 顶部优先级，先在当前短作业后完成仅拟合阻断分析并留 `fit_blockers.json`；其余离线项继续同批执行，不另开批、不重复跑已有证据。
+
+
+## 2026-12-22 · 离线长单批次逐组复核完成（仅追加记录）
+
+- 环境：`D:\Code\MultiAgent` / `ckb-dev` / HEAD `5ebde7a6bf5685836c953c1b618bea1cab2318ec` / 暂存 0；WSL2 `traffic_rl` Python `3.10.20`、numpy `2.2.5`、torch `2.5.1+cu121`；同机串行；所有组仅在 `outputs/logs/review/dual_rate_offline_batch_20261222_210913/` 写离线机器产物，未运行真实 prepare/环境步/拟合/评估/更新/扩种/云/外部服务/任务/提交。
+- 命令与原始日志（原命令模板：`wsl.exe -e bash -lc '/home/chano/miniconda3/envs/traffic_rl/bin/python -B -X utf8 <repro脚本> > <输出> 2> <错误>; echo $? > <退出码>'`；每组实际源脚本与原始 stdout/stderr/exit 均在批次 `repro/`、`outputs/`）：
+  - `10a_inventory_and_duplicates.py` -> `outputs/10a.out/.err/.exit`，exit 0，71.66s；21 位置、5 重复组、16 独立轨迹。
+  - `10b_metrics_coverage_views.py` -> `outputs/10b.out/.err/.exit`，exit 0，453.44s；21 指标表、17 对比/34 pair cell、direction_flip 4、overall_better_single_pair_worse 3、zero_common 0；`missing_increase` 键名实为 B_valid>A_valid（见独立复算 caveat）。
+  - `20_expert_data.py` -> `outputs/20_expert.out/.err/.exit`，exit 0，19.47s；54788 行、哈希与 E2 接受一致、标签失配 0、碰撞 0、留出触顶 0。
+  - `30_events_segments.py` -> `outputs/30_events.out/.err/.exit`，exit 0，2.07s；D4 3000 步/臂，全段闭合 true。
+  - `31_synthetic_clock_and_fast.py` -> `outputs/31_synth.out/.err/.exit`，exit 0，6.02s；6 项 GAE 差 0、端点/RNG/权重不变，熵积分差记录。
+  - `40_failure_injection.py` -> `outputs/40_fault.out/.err/.exit`，exit 0，61.7s；9 个合成故障场景全数通过/保留/拒绝路径核对。
+  - `45_coverage_audit.py` -> `outputs/45_cov.out/.err/.exit`，exit 0；98 个测试函数的静态覆盖矩阵。
+  - `50_counterexamples.py` -> `outputs/50_counter.out/.err/.exit`，exit 0，43.8s；零共同覆盖/方向反转/长尾/分母零/ULP 5%/单对恶化/安全+缺测/迟到未完程/D3–D6 选项。
+  - `60_window_evidence_audit.py` -> `outputs/60_window.out/.err/.exit`，exit 0，3.12s；G1–G3、54 本地原文无直接支持、D4 源哈希 2 同 7 异、无 G3 记录、三列缺口。
+  - `70_independent_recompute.py` -> `outputs/70_recompute.out/.err/.exit`，exit 0，9.02s；原 H0 规则轨迹独立复算零差、事件闭合/专家/反例/窗口复核通过。
+  - `verify_artifacts.py --group all` -> `outputs/verify_artifacts_all.json/.err/.exit`，exit 0，`overall_pass=true`。
+- 冲突/边界：所有 synthetic/fault/counterexample 是临时合成夹具，不代表真实训练或性能；D4 是旧源哈希短窗，不是 G3 冻结候选评估；历史 `missing_increase` 命名有误已在独立复算保留原表并记录；`ready_to_launch_real_fit=false`，不自行豁免 §0.8.2 或创建批准。待最终打包/门禁/保护指纹/暂存检查后追加一次总回执。
+
+
+## 2026-12-23 · 离线长单交回与终检（仅追加记录）
+
+- 批次 `outputs/logs/review/dual_rate_offline_batch_20261222_210913/`；9 组完成，`index.json` 统一索引；`inputs.sha256` 633 项、`outputs/candidate_tree_files.sha256` 601 项、`evidence_sha256.txt` 83 文件 SHA-256 `d6025b0513c3b1bbea40bdbd73f7dc890aaee6300a8bd1047541d4982c02fee4`（原 `inputs.sha256` 保留为 `inputs_initial.sha256`）；临时候选导出已被系统清理，候选树清单由初始清单重建。
+- 终检命令与原始日志（批次 `outputs/`）：`bash scripts/check_all.sh` -> `[GATE OK]`，`check_all_final.log/.exit`；保护清单 pinned `a804d465…f3a` 558 项 -> `protected_manifest_final.log/.exit`；`git diff --cached --name-only` 空 + HEAD `5ebde7a` + `ckb-dev` -> `staged_final.txt/.exit`；`sha256sum -c inputs.sha256` -> `inputs_final_check.log/.exit`；`sha256sum -c evidence_sha256.txt` -> 全 OK；`repro/verify_artifacts.py --group all` -> `overall_pass=true`（history/expert/events/synthetic/fault/counterexamples/window/recompute/coverage）。
+- 阻塞：B1–B7（G3 新机制探针/冻结评估、D2 固定配方与快 BC 判据、仅拟合快评适用性、ADR-070 塌缩保护适用性、独立方法审查、closer 注册读回、干净部署/真实 prepare/owner fit-only 批准）仍待裁决；D3–D6 选项见 `outputs/comparison_counterexamples.json`。未启动真实实验/云/任务/提交，交回即停。
+
+
+## 2026-12-23T00:48:12+08:00 · 真实提交/真实 prepare/本地 fit 启动（运行中）
+
+- `git apply --cached` 冻结补丁候选树 `4c2cd2d3610b519101b40187869732ad6632f2e5`，commit `9d295c907e4a97a53b600d9397370497e79cefff`，`D:\Git\cmd\git.exe push origin ckb-dev` rc=0（`b0a04b6..9d295c9`）。
+- 干净 worktree `D:\Code\MultiAgent_dual_rate_run`；外部速度表复制；`dual_rate_pair.py prepare dual_rate_e_pair_s2_20261223_004405` rc=0（233 inputs，real/synthetic=False）；证据 `outputs/logs/review/dual_rate_real_run_20261223_004405/`。
+- `owner_approval.json` fit-only 4h cap 写入部署根；`validate_stage_authorization(...,'fit')` 通过；Windows 任务注册 rc=0；`start -StopAfter fit -LaunchApproved` rc=0，attempt `20261223_004715_390_run_28976_86039241`；F collection 进行中。云未开机、closer 未注册；不宣称完成。
+
+
+## 2026-12-23T02:49:49+08:00 · 真实本地 fit 失败取证与清理
+
+- 失败事实：tag `dual_rate_e_pair_s2_20261223_004405`（提交 `9d295c907e4a97a53b600d9397370497e79cefff`，部署根 `D:\Code\MultiAgent_dual_rate_run	raffic_rl_project`），attempt `20261223_004715_390_run_28976_86039241`。`F/console.log` Traceback：`run_training.py:94/98` → `train_runner.py:209 synchronize_bc` → `reward_pilot.py:391 verify_dual_rate_bc_arm` → `dual_rate_e4.py:2803` `RuntimeError: dual-rate F fast BC draft holdout gate failed`；`F/worker_exit_code.txt=1`；根 `FAILED` mtime `2026-12-23T02:45:05.632+08:00`，内容 `CalledProcessError(1, [... run_training.py ... F/experiment.yaml])`；receipt `inner_returncode=1`、`inner_error=null`、`receipt_written_at=2026-12-22T18:45:07.3645464+00:00`；距 anchor 7052.552 s。`F` 采集 00:54:56 完成（426 s，27394 步，82182 样本），慢 warm start 02:10:46.700 完成，fast fit 02:45:01.748 完成，checkpoint 保存 02:45:01.810。
+- Gate 原值：`fast_chase_bc_gate={draft_only:true, approved:false, pass:false}`；checks 唯一 false=`holdout_active_x_mse_below_label_variance`（holdout active_x_mse 0.03782765194773674 vs x_label_var_active 0.014333344935149199；active_count 2802）。train 侧 active_x_mse 0.03416998311877251 < x_label_var_active 0.036913900937594654（draft_pass true）；holdout switch_bce 0.09697200357913971 < base_rate_entropy 0.573585266131686（true）。split：schema contiguous_time_blocks_v1、54 blocks × 512 steps、split_block 43；train 22,016 步/44,032 行（active 15,222、top_endpoint 374），holdout 5,378 步/10,756 行（active 2,802、top_endpoint 0），`endpoint_generalization=untested`。产物 `F/bc_warmstart.pt` 1,126,786 B SHA-256 `0e51c29626429f368a30b03dffa2c06ce48c714b7ef43e93c61f842d7efa6054`；无 `F/eval`、无 `F/results/train_history_*`，无 `arm_collect_done/arm_bc_verified/bc_pair_verified/stage_stop/STOPPED_AFTER_fit/FINISHED`；R 仅 `experiment.yaml`；`run.lock=751` 残留但无进程，`.dual_rate_launch_state/.../active.lock` 已清。
+- 证据：`D:\Code\MultiAgent	raffic_rl_project\outputs\logs
+eview\dual_rate_real_run_20261223_004405\` 写入 `failure_forensics.json`（19 个产物/日志哈希、receipt、gate 原值、时间线、resume=false）、`watcher_server.log`、`cleanup_tasks.txt`。watcher automation `aut_29eae1145001YbHxLJOuyIbZGl` 在 02:45:37 第 22 次轮询触发（status=done、lastOutcome=fired、lastOutput=Prompted 本会话）。
+- 清理：02:47:51 PowerShell 停止并注销 `MultiAgent_dual_rate_fit_watch_server`（BEFORE Running→不存在）与 `MultiAgent_dual_rate_e_pair_s2_20261223_004405`（BEFORE Ready→不存在）；相关 python/wsl/wscript 进程 0；18765 端口连接失败；旧任务 `billing_guard_w8mul_20261127`、`w8mul_closer_primary/backup` 仍 Disabled。云未开机、无费用；未改源码/配置/判据、未新提交或推送。
+- 门禁：`bash scripts/check_all.sh` 原始输出/退出码保存到 `outputs/logs/review/dual_rate_real_run_20261223_004405/check_all_final.log`、`check_all_final.exit`（结果以该两文件为准）。
+
+## 2026-12-23 · 首次拟合失败独立复算
+
+`dual_rate_e_pair_s2_20261223_004405`，实际部署 `9d295c9`，树 `4c2cd2d`，源代码、脚本和配置 Git 状态干净。F 元数据提交一致；`FAILED` 在位，R 只有配置。核验器 `dual_rate_e4.py:2796–2803` 要求门标草案且通过；批准文件 `criteria_approved=false`。保留拒绝及首次失败证据，D2 正式适用性另行裁决。
+
+WSL 在 `/mnt/d/Code/MultiAgent_dual_rate_run/traffic_rl_project` 运行 `/home/chano/miniconda3/envs/traffic_rl/bin/python -B /mnt/d/Code/MultiAgent/traffic_rl_project/outputs/logs/review/dual_rate_fit_failure_independent_20261223/replay.txt`，退出 0；同目录 `replay.json` 含原件摘要、分层和灵敏度。单线程只读加载 F 快策略，四个输入前后摘要一致。未启动仿真或更新。首轮重放与补充灵敏度后的留出表相同。
+
+留出 10756 行。中列命中/专家开启 1053/1143，误开 5；尾列 1548/1659，误开 20。按协调下界解码，本批开启均有抬升。专家开启行 MSE 0.03782765，固定预测训练开启均值为 0.02452174，留出自身方差 0.01433334。平均偏差平方占 MSE 63.69%。双方开启的 2601 行，请求平均低 5.58 km/h。只在专家状态上回放，不代表实际出力或闭环接管。
+
+留出开启行标签与前列速度加 0.8 m/s 相符，无端点。固定开关开启和其他七字段，前列速度 ±0.1 m/s 中心差分，速度请求响应斜率中位 −0.00247，专家为 1。该输入扰动不代表真实轨迹，不能单独归因于位置尺度。下一步见 RESULT 顶部。
+
+新保护清单 `traffic_rl_project/outputs/logs/review/dual_rate_fit_failure_independent_20261223/protected_docs.sha256`，SHA-256 `37c7eaf750b8bd48523cc8cc77432e4a7f018ec59c1bd83292d2cc8cd0f5ad93`。沿用上一版 WSL 仓库根 558 项核对命令，替换清单路径及摘要，仅计划变化。
+
+
+## 2026-12-23T10:16:49+08:00 · 首次拟合失败后的速度响应诊断（只读）
+
+- 环境：WSL2 `traffic_rl` Python 3.10.20，numpy 2.2.5 / torch 2.5.1+cu121 CPU，`OMP_NUM_THREADS=MKL_NUM_THREADS=1`，`torch.set_num_threads(1)`；cwd `/mnt/d/Code/MultiAgent_dual_rate_run/traffic_rl_project`。
+- 命令：`wsl.exe -e bash /mnt/d/Code/MultiAgent/traffic_rl_project/outputs/logs/review/dual_rate_speed_diagnosis_20261223_100208/repro/run_all.sh`（顺序执行 01–04，均 rc=0；耗时/时间/exit/log 路径见 `commands.json`、`commands.tsv`）；随后 `repro/05_finalize.py` 写 `commands.json`、`index.json`、`protected_manifest_check.log/.exit`、`evidence_sha256.txt`。
+- 输入：部署 HEAD `9d295c907e4a97a53b600d9397370497e79cefff`（树 `4c2cd2d3610b519101b40187869732ad6632f2e5`），冻结路径 dirty=0，F 原件 SHA-256 匹配（`bc_warmstart.pt 0e51c296…`、`bc_fast_labels.npz b03e2b2f…`、`bc_fast_split.json 24df8c0a…`、`bc_warmstart_judge.json 57ec86e9…`）；`protected_docs.sha256` SHA-256 `37c7eaf7…ad93` 558 项核验 rc=0；`input_hashes.json` 记全部原件/源码哈希。
+- 输出：`expression_shift_diagnosis.json`（约 88 KB，四问结论 + 全部关键表）、`minimal_fix_proposal.json`、`subset_metrics.json/.csv`、`block_metrics.csv`、`block_summary.json`、`counterexamples.json`、`observational_speed_tracking.json`、`lead_speed_bins.csv`、`position_bin_speed_slopes.csv`、`distribution_shift.json`、`feature_shift.csv`、`joint_coverage.json`、`joint_position_speed_coverage.csv`、`first_layer_decomposition.json`、`feature_scale_first_layer.csv`、`activation_stats.csv`、`layer_speed_sensitivity.csv`、`gradient_by_feature.csv`、`local_sensitivity.json`、`partial_dependence.json/.csv`、`network_activation_scale.json`、`verify_summary.json`、`index.json`、`evidence_sha256.txt`。独立复算与既有 `replay.json` 最大绝对差 1.03e-6；标签 x 公式与 b 判定重算零失配；89 项校验 PASS。
+- 边界：只读原 F 权重/标签/切分；未启动环境/评估/训练/云/计划任务，未改源码/配置/判据，未提交/推送；最小修复仅提案未实施。收尾门禁原始日志/退出码见 `check_all_final.log`、`check_all_final.exit`。
+
+## 2026-12-23 · 速度响应诊断独立验收
+
+**核心读数通过，以下列勘误为准。** `outputs/logs/review/dual_rate_speed_diagnosis_20261223_100208/` 清单 `a367ea904188964e7885416f35b2e86cb5a9e2a6ca8ce66ab1934f78c2561ffb`，54/54 一致，无漏项；15 个运行文件、7 个部署源码和 3 个既有复算文件摘要相符。部署 `9d295c9`，树 `4c2cd2d`，冻结路径干净。交付方 89 项自检包含 28 项文件存在性检查。
+
+**独立路径**：在 WSL `/mnt/d/Code/MultiAgent_dual_rate_run/traffic_rl_project` 执行 `env OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 OMP_NUM_THREADS=1 /home/chano/miniconda3/envs/traffic_rl/bin/python -B /mnt/d/Code/MultiAgent/traffic_rl_project/outputs/logs/review/dual_rate_speed_independent_20261223/check.txt`，退出 0，输出同目录 `check.json`。读取原 F 权重，用 NumPy 双精度逐层前向、解析求导及协方差矩阵重算，未运行环境或更新。独立清单 SHA-256 `c3f7beb85da3002d4161aec075de2d26c40b05642bc1f802f70d0b273e1b6cfa`。新 `protected_docs.sha256` 摘要 `1e03511f9892abc306367cd47791943eb2ef354a06e391edd1aba108375e6b30`，558 项仅计划变化。
+
+- 核过 54788 行顺序、开关、裁剪与归一化，12 个分组计数和 MSE、54 块开启数和误差平方和、已列位置分层斜率。训练/留出开启行速度请求对前列速度的局部导数中位数 −0.004136/−0.002470。训练 MSE 0.034170，对训练均值常量 0.036914；留出 0.037828，对同一常量 0.024522。训练段已弱，留出变化不能解释全部表现。首层线性输出按协方差分摊，位置占 99.56%/96.01%；只看该列自身方差比为 99.57%/96.33%。层前后导数范数的量纲和基准不同，不能据其绝对缩小倍数认定 LayerNorm 或位置是唯一根因。
+- **更正**：`x` 是裁剪后减速域下限再除以速域宽度。`data_label_audit.json` 中未带 `_check` 的 0.8 是自减构造；与观测真实比对最大残差小于 1e−6 m/s。按时间的留出前五块占误差平方和 97.89%，按误差平方和排序前五块占 98.43%。`block_rank` 直接按带符号 `bias_x` 降序，不能引用其 `top5_by_abs_bias`；按绝对值重算训练为 4、20、38、5、14，留出为 44、43、49、45、48。块 44 独占留出误差平方和 53.14%。
+- **覆盖限制**：2 km × 1 m/s 原网格有 1/2802 条留出开启样本落在训练占格；两轴平移半格变为 0，4 km × 2 m/s 原网格为 940。不得把 1 行当成连续空间中实际重叠量。
+- **建议限度**：只将训练段统计的快策略输入标准化列为待验证方案，保持开关、标签、时间切分、解码及原门不变。提案中的 0.05、0.5% 等没有成为判据。旧留出已用于观察和提出修复，后续同切分仅能说明同一数据上的受控差异。保留原失败，未授权重训。
+
+## 2026-12-23 · 快策略输入标准化候选交接
+
+先前只完成诊断验收，未发实现单。现以主工作区 `D:\Code\MultiAgent\traffic_rl_project\docs\logs\RESULT.md` 顶部「快策略八字段输入标准化：实现与隔离验证」为准；独立部署的同名文档仍是旧版。`ckb-dev` 基点 `9d295c907e4a97a53b600d9397370497e79cefff`，树 `4c2cd2d3610b519101b40187869732ad6632f2e5`，暂存空。仅隔离实现和验证；候选、正式采用、真实重训分开处理。原归档位于 `D:\Code\MultiAgent_dual_rate_run\traffic_rl_project\outputs\checkpoints\formation_10kt_1plus108\dual_rate_e_pair_s2_20261223_004405\F`，只读。原件摘要见 `outputs/logs/review/dual_rate_fit_failure_independent_20261223/replay.json`。
+
+新旧 558 项保护清单仅计划页变化，WSL 主工作区仓库根初终检：
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_standardization_assignment_20261223/protected_docs.sha256
+  echo "93f6343b517c28466a8c99fdf724fad4441fb1f591502121547e53815b422994  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-23 · 快策略八字段输入标准化候选实现与隔离验证（只读真实 F 复算）
+
+> 下方为交付方原始回执。独立复验和接续授权见本节末尾。
+
+- 执行：仅从 `9d295c907e4a97a53b600d9397370497e79cefff`（树 `4c2cd2d3610b519101b40187869732ad6632f2e5`）导出临时副本实现并验证；主工作区源码/D:\Code\MultiAgent_dual_rate_run/原 `FAILED`/历史证据未改；无真实环境步进/采集/拟合/评估/PPO/云/任务注册/提交/推送。证据目录 `outputs/logs/review/dual_rate_input_standardization_20261223_125942/`，`candidate.patch` SHA-256 `abd0fa22e310d20e93f7a56216224eb6bac90deabeeca79bacdfd326f4daac83`（LF，119,669 B，11 文件），`before_after_summary.json` 无意外改动。
+- 实现与验证摘要：训练段全部原始行 float64 统计/floor/常量列/边界/摘要绑定不可训练缓冲；首层前单次归一化、价值网原始；未绑定 fail-closed；BC/动作/概率/保存/仅权重/完整恢复/评估/并行与跨进程权重分发统一校验；E4 独立从原始训练切分重算并比对 checkpoint/judge/fast judge/collect，缺失/错配/篡改原子拒绝；旧 F 无 metadata 被拒；默认关闭/R/非 F 历史路径与 RNG 回归通过；未改配方/阈值/切分/D2/物理/专家公式。13 短组均 rc=0（188 passed/1 skipped，最长 167.1 s）；真实 F 只读 labels/split：labels `b03e2b2f...`、split `24df8c0a...`、44,032 训练/10,756 留出、两列与 off 行纳入、39 检查 PASS、摘要 `e56945b7...`、留出不泄漏/训练变化/全量不同。第二干净克隆 apply check/apply rc=0，11/11 哈希相符，`check_all.sh` 与新增 10 测试 rc=0。日志/命令/退出码/清单见同目录；主工作区保护清单与暂存/HEAD 终检见 `protected_manifest_final.log/.exit`、`check_all_final.log/.exit`、`git_state_final.json`、`evidence_sha256.txt`。
+
+## 2026-12-23 · 标准化返修与本地真实拟合授权
+
+独立复验 `outputs/logs/review/dual_rate_standardization_independent_20261223/check.txt`、`check.json`：交付清单 96/96、补丁 11 文件、真实训练段统计、合成首层输入及新对象加载通过。已绑定另一套有效统计时，worker 拒绝且原值保留，直接绑定、完整恢复、仅权重、评估加载均接受并覆盖。候选需返修，未在本次复验中开训。
+
+Owner 在询问是否批准 DS 返修、冻结本地提交、独立部署、任务注册、12 分钟探针及新标签 CPU seed2 F→R 从头采集和拟合（原 D2 硬停、拟合累计最多 4 h、失败即停，不含推送、云或 PPO）时答复：“全部批准，想干啥就干啥，任务时间按照实际运行的时间来算，而不是估算时间。本次任务至少要24小时，并且给ds一定的决策空间，你已经没有多少额度了！”据此发 [T1–T9](RESULT.md)，整单有效工时与单次拟合上限分别记录。新批准按实际提交与标签落地，旧失败标签不复用。授权不替代 §0.8.2 验证。
+
+保护清单沿用“快策略输入标准化候选交接”命令，替换目录为 `dual_rate_standardization_independent_20261223`，`protected_docs.sha256` 摘要 `af0442d8552adec54e6c17f43830fca12e41c981f893f3c68d6c2661a34cd290`，558 项仅计划页变化。主工作区基点 `9d295c9`，暂存空。
+
+## 2026-12-23 · 双频任务扩至 48 小时
+
+Owner 要求“再来一倍的量”。[当前单](RESULT.md) 从 T1–T9 扩至 T1–T18，累计有效实做至少 172800 秒，已有有效区间只计一次。真实拟合优先，原实验次数、单次止损、阶段和权限不变。新增控制事件、回报、梯度及安全反例核验均离线进行。
+
+主工作区初终检沿用“快策略输入标准化候选交接”命令，清单改为 `traffic_rl_project/outputs/logs/review/dual_rate_assignment_48h_20261223/protected_docs.sha256`，摘要 `5c36436c67efd50ad5b4f9c38426248868dbb67d4b7838fdf88e9efec4789e8d`。与上版 558 项相比仅 `PROJECT_PIPELINE.md` 变化；在途任务切换基准时先核此差异。
+
+## 2026-12-23T20:00:01+08:00 · 标准化返修、G3 探针、fit-only 双臂与 T5–T18 离线核验（完成交付，如实报时）
+
+- 环境：WSL2 Ubuntu 24.04 / traffic_rl Python 3.10.20 / torch 2.5.1+cu121 / numpy 2.2.5；主仓库 `ckb-dev` HEAD `9d295c907e4a97a53b600d9397370497e79cefff` tree `4c2cd2d3610b519101b40187869732ad6632f2e5` 暂存 0；隔离分支 `feat/dual-rate-std-t1` commit `0f3e25a5a4262b51f73c088e5b0f256eb8651814` tree `84aa71ce59e06071d2a1193ea600cc403f099c15`；干净部署 `D:\Code\MultiAgent_dual_rate_std_run`（HEAD/tree 同隔离提交、dirty tracked 0、外部速度表 `ref_speed_table.npz 429b249d...`/`ref_speed_meta.json 0b8742cf...` 与主工作区一致）。
+- 命令/耗时/退出（原始 stdout/stderr/exit 在证据目录；脚本均在 `outputs/logs/review/dual_rate_standardized_fit_20261223_143122/`）：T1 5 组测试 35.8/15.6/20.5/9.4/19.1 s 全 rc=0，独立探针 rc=0 all_pass=true，隔离提交生成；T2 G3 探针 schtasks 独立任务墙钟 725 s exit=0（记录 elapsed 720.006 s，8 项 required checks 全 true，probe_only/not_for_acceptance）、`build_t2_evidence.py` rc=0；T3 `run_prepare.sh` rc=0 23 s（inputs=233）、`create_approval.py` rc=0、`setup_closeout_and_launch.ps1` 注册收尾/训练任务并回读、`dual_rate_pair.ps1 -Mode start -StopAfter fit -LaunchApproved` launch attempt `20261223_154300_329_run_33428_e5f6358e` 回执 inner_returncode=0、worker exit F/R 均 0、`stage_stop.json` 19:30:55.800824、`STOPPED_AFTER_fit` 19:30:56、elapsed 13656.367 s < 14400 s；T4 清理任务注销回执 19:35:08。
+- 离线核验（均只读原件/临时合成，不步进环境、不更新优化器）：T5 19.2 s rc0（数据/切分/标签/慢数据 arrays 完全同、统计重算 digest `e56945b7...` 相同；新 F 相对旧 F：holdout active_x_mse 0.03782765→0.00164406 < label_var 0.01433334，switch_bce 0.096972→0.017790，v_req MSE 3.5756→0.1554，bias -1.509→+0.126，slope 0.0315→1.0108；开关与速度单独分解分别为 -0.01785/-0.03618；D4 固定状态解码下界抬升均值 4.849→4.045，switch mismatch 47；首差 row 0 step 0 middle v_req 17.1445→15.9454）；T6 24.5 s rc0（生产加载器 vs 独立数组前向全 54,788 行 b/z/x/v_req/entropy 逐位一致、log_prob 最大差 4.77e-7，checkpoint 哈希前后不变；D4 固定状态离线请求 new vs recorded 改变 5470/6000，规则臂自洽 6000/6000；90 条历史整程慢端轨迹 0 条可完整重建 8 字段控制时点观测，未错时点补缺）；T7 115.8 s rc0 + enrich（11 臂 880 文件、3 版本组、奖励项闭合全真、route_end 880/880；H1 跟随 ED std ~0.145 vs 其余 ~0.05，A1 11 集低于 0.40 负向比例但无一臂归零）；T8 58.8 s rc0（462 权重文件原始唯一 462、张量状态仅 175 唯一/172 重复组；60 评估与 30 消融位置三件套全齐；仅 H1 协议匹配完成 42 位置固定输入相邻集复算：动作 L2 漂移均值 0.00304、确定性符号翻转率均值 0.164、价值变化均值 0.177）；T9 99.1 s rc0（新归档 F/R/group 核验 true、validate fit true / bc_eval 与 full false；同臂加载 F/R 成功且文件哈希不变；合成副本换统计/错切分/串臂/超时/旧 FAILED 权重全部拒绝，旧归档未变；D1 新对象 optimizer 空、ValueNorm 0/1/0、私有 RNG 隔离、概率重算差 4.7e-12；D3–D6 仍 PENDING）；T10 1.7 s rc0（中/尾 recall 0.759/0.713，FP 1229/846，FN 317/528，FN 最长连续 6 步，碎片段 568/596 vs 专家 132/169）；T11 10.7 s rc0（规则固定状态重构 6000/6000、记录策略复算逐位 6000/6000，恒等式残差 max 1.8e-15，中/尾总 delta 均值 -0.149/-1.822 m/s）；T12 old 19.4 s / new 18.7 s rc0（新 F v_req 对 lead/self/relative speed 中位响应 +1.908/-1.215/+3.101 m/s per m/s，旧 F ~3e-4 量级；多重步长解析/差分均值误差 ~1e-3，离散字段无合法配对不声称）；T13 old 6 s / new 11 s rc0（新 F q05-q95 速度展宽均值 4.866 m/s，p_switch_on 中位 5.7e-12，确定性-标签 switch 一致率 0.9987，期望 vs 确定速度差均值 -0.118 m/s；隔离抽样交叉核验 global RNG 未动）；T14 4.6 s rc0（300 慢决策/6000 快事件闭合，10 项故障注入含截断尾/终止无重置/跨 worker 边界/错拍/交换/重复/漏事件/动作窗内改变全部定位）；T15 1.5 s rc0（fast γ=0.9998999549714793、λ=0.9990009450780426；手算/显式求和残差 0～4.4e-16，ValueNorm 反变换 3.6e-15，慢 GAE 非截断显式残差 2.4e-11，双列共享奖励重复计数因子 2.0）；T16 old 2 s / new 16 s rc0（功能图与生产前向逐位一致，新 F 总策略梯度范数 8.26，FD 方向相对误差 0.8%，两列优势抵消梯度 1e-6、mask 行损失差 4e-7，权重/优化器/RNG 全部未变）；T17 140.6 s rc0（30 条消融整程轨迹/15 对，8 对反例，含局部窗口峰值/间隔与全程排序相反、早停排序改变、零填充改排序；全程最大峰值/最小间隔保留且与 result.json 峰值/间隔一致）；T18 11.4 s rc0（独立重建关键表与原件一致，std digest equal true；回答：初始化在 fit 完整且 D2 草案通过条件下可用于下一阶段候选但需新授权，实际闭环执行改变无证据，仅离线 BC holdout 学习增益证据；唯一优先动作=只提交证据等待 owner 另行授权，不得自升级）。
+- 收尾门禁：`bash scripts/check_all.sh` `[GATE OK]` rc=0（`check_all_final.log/.exit`）；558 项保护清单 `sha256sum -c` rc=0 无失败（`protected_manifest_final.log/.exit`）；暂存 0、HEAD/分支未变；所有探针/训练/收尾任务均已注销，WSL 无相关进程（`tasks_and_processes_final.json`）；有效实做累计 19911 s，距要求 172800 s 尚缺 152889 s，如实报告未标 48h 完成；不启动 bc_eval/PPO/扩种/云/推送。
+
+## 2026-12-23T20:53:27+08:00 · owner 原则批准后：向 Astra 提交待裁决问题交接
+
+owner 表示“owner 全部批准”。因当前标签锚点/批准仍为 fit-only，现有 handoff 仅支持 `bc_eval`，D1–D7、G1–G3、方法审查及长跑时限仍有待明确项，未改写任何审批/判据文件、未启动 `bc_eval`/PPO/扩种/云/推送。已将全部阻塞、可选路径、推荐值与请 Astra 逐项回复的最小格式追加至 `docs/logs/RESULT.md` 末尾“DeepSeek → Astra · 转入强化学习前的授权、口径与衔接问题交接（2026-12-23T20:53:27+08:00）”。当前标签仍停在 `STOPPED_AFTER_fit`，等 Astra 回复后再落盘正式审批/判据并执行。
+
+- 2026-12-23T20:58:14+08:00：在 `docs/logs/RESULT.md` 末尾追加“DeepSeek → Astra · 回复后的执行闭环与可完成性说明”，明确回复采用规则、路径 A/B/C 的输入/执行顺序/产物/完成判据、共同开窗与收尾清单；`bash scripts/check_all.sh` 复验通过。未改审批/判据文件，未启动任务。
+
+## 2026-12-23 · 接续单（ADR-134 / RESULT 顶部 A1–A5）C 评估与 B 实现
+
+- 21:17 起新证据根 `outputs/logs/review/dual_rate_followup_20261223_211700/`：冻结执行单 SHA `6d58a14a...`、ADR-134 `20a1848a...`、CLAIM_EVIDENCE `a8915459...`、保护清单 `1884ff92...` 558/558 通过，源 fit 归档/双臂组/14 件核验通过。
+- 首轮 C 标签 `dual_rate_e_pair_s2_20261223_212100` prepare rc0（19s，inputs233）、临时镜像 16 正反例全符合、审批 SHA `40b1c893...`、closeout 设置/心跳 rc0、launch rc0；F 整程评估完成且独立 D4 合法，但外部监视脚本在报告落盘竞态误写 STOP（21:50:14.792）导致总控 `FAILED`（21:50:43.839），R 未启动；旧标签保留不重开，耗时 967.898 s 计入总账。修复监视脚本并补 pending/自身STOP/重复触发处理；`C/attempt1_failed/` 保存现场。
+- C 尝试 2 标签 `dual_rate_e_pair_s2_20261223_220000` prepare rc0（18s，inputs233）、16 正反例全符合、真实审批 SHA `15ffefce...`（bc_eval/stage2h/total24h/excluded_authorized_review）、closeout attempt2 设置/心跳 rc0、训练任务日志 `C_run2/`，22:02:22 启动 attempt `20261223_220226_454_run_39836_83d39223`。B 隔离工作树 `D:\Code\MultiAgent_dual_rate_followup_b`（分支 `feat/dual-rate-followup-b`，基点 `0f3e25a5`）已建，正在实现并测试跨部署 fit+C→full 衔接。
+
+- 校准预注册执行冻结（启动前）：对象=2026-12-05 历史云预算拟议方案五项与中性证据表；`paper` 包 `paper_budget-calibration-20261223_2026-12-23T14:16:57Z` manifest SHA `bfd9f687...`，`claims` 阶段 1 包 `claims_budget-calibration-20261223_2026-12-23T14:17:12Z` manifest SHA `941e9e33...`；角色/模型：`archive-verifier` 两阶段、`paper-reviewer` 一次、`claim-adversary` 一次，均用既有 `opencode-go/qwen3.8-flash` 免增费额度；上限 claims ≤4 会话、paper ≤3 会话（本次 claims 3 + paper 1），合计 ≤120000 tokens、墙钟 ≤120 分钟、人工裁决 ≤60 分钟、增量费用 0；包检查均 `[OK]`，`verify_numbers.py` coverage 6/6 mismatches 0；校准通过后才建独立只读 `methodologist`。
+
+- 校准结果（三角色，2026-12-23T22:25+08:00）：三份报告均通过 JSON 契约校验（`calibration/reports/`），archive-verifier stage1 6/6 AUDIT_ONLY、stage2 6/6 MATCH（UNTRACEABLE 0/6）、paper-reviewer 9 findings、claim-adversary 10 findings；五项历史预算真发现合并去重覆盖 5/5（25.2M 上限当实测、330 核时依赖未测假设、6h 漏 BC 采集/拟合下界、4–5h 墙钟无云端同测且与 6h 矛盾、120 元漏盘费/依赖未测墙钟与低配），误报 0 条（0% ≤20%），增量费用 0；预注册上限内（claims 3/4，paper 1/3）。校准通过。建立独立只读 `methodologist` 角色配置与命令（`.opencode/agents/methodologist.md`、`.opencode/commands/methodologist.md`），方法包 `claims_dual-rate-followup-design_2026-12-23T14:25:37Z` manifest SHA `253e6f52...`，design.yaml SHA `15065673...`，checker `[OK]`；启动前冻结：角色 methodologist、模型 `opencode-go/qwen3.8-flash`、1 次会话、无结果/旧结论/历史裁决，预算含在校准总上限 120000 tokens / 120 分钟 / 0 元内。
+
+## 2026-12-23 · 双臂拟合后的接续基准
+
+Owner 原文：“ds已完成，但是遇到了阻塞。你需要解决这些阻塞（在文档里方法或方向即可），owner全部批准，并且需要给ds留出自主决策空间，避免出现的临时阻塞耽误工作进度。预期为ds可以根据文档完成T1-T18所有工作”。验收方在 ADR-134 和 [RESULT 顶部](RESULT.md) 作出本轮具体选择，A1–A5 均已回复。源标签的 fit-only 授权未变。下一入口是 C，执行前按实际部署与新标签生成阶段审批。校准预注册已写在 `docs/submission/paper_iccar2027/CLAIM_EVIDENCE.md` 末节，角色与审查尚未执行。
+
+交接核验：`outputs/logs/review/dual_rate_standardized_fit_20261223_143122/evidence_sha256.txt` 摘要 `e5a7d20588c70441371784a73c5f686e1786ef989d63e2e933ca9e0c2c78c77f`，254/254 一致。源部署 `0f3e25a5a4262b51f73c088e5b0f256eb8651814` 树 `84aa71ce59e06071d2a1193ea600cc403f099c15`，已跟踪文件干净；原件有双臂核验标记、`stage_stop.json` 和 `STOPPED_AFTER_fit`，F 原 D2 十项为真，仍为草案。此处只核交接与关键原件，未独立重跑全部 T 项。T10 旧 D4 跨臂时轴不能代替新 F 同状态误差；双频评估对 `completed` 的一致性检查不能保证其值为真。具体补验见 A2、A5。
+
+`RESULT.md` 正式回复 SHA-256 `6d58a14aaba8f0129ed043a8ee96726efaa43384e26229e37f75bff720ac09e0`，取 UTF-8、换行统一 LF 后从首个 `## Astra ` 到首个 `<details>` 之前，保留尾部空行。保护清单与 48 h 版相比仍为 558 项，仅计划、决策、审查预注册三项变化。主工作区仓库根 WSL 初终检如下；隔离分支的变更另列，不以旧部署文档替代。
+
+```bash
+(
+  set -eo pipefail
+  manifest=traffic_rl_project/outputs/logs/review/dual_rate_followup_assignment_20261223/protected_docs.sha256
+  echo "1884ff925c7a9071181f29ff918a956f1b204e4311c7c62db6f47c2ee0d8c342  $manifest" | sha256sum -c -
+  find AGENTS.md traffic_rl_project/README.md traffic_rl_project/docs -type f \
+    ! -path '*/__pycache__/*' ! -path 'traffic_rl_project/docs/logs/RESULT.md' \
+    ! -path 'traffic_rl_project/docs/logs/PROCESS.md' ! -path 'traffic_rl_project/docs/logs/LOG.md' \
+    -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum | diff -u "$manifest" -
+)
+```
+
+
+## 2026-12-23T23:33+08:00 — C 收口、B 提交与部署、G3 探针、方法学审查、full 审批镜像通过
+
+- C 尝试 2 完成 `STOPPED_AFTER_bc_eval`（F/R 均 D4 ok；独立 `independent_verification.json` overall_ok true）；训练/收尾任务已注销、无进程；C 尝试 1 FAILED 保留（耗时 967.898 s）。
+- 方法学审查：v5 结论 GO（条件 F-01 于开窗前关闭，无 CRITICAL，20 项规格缺口关闭）；设计 v6 SHA `788c1bc0b3130d70c15b9ce127423e0805788843366715d4cc18d6b2a52bad20`，修订记录 SHA `7f4669dfcc27dbd2d61632db9e6721dceb0cf3132f47ac4ed9e5e2304d7bdf3c`，已写入 full 审批/criteria 与 `full/pre_registration_amendment_v6.json`。
+- B 完整测试退出码 0（`B_full_e4_tests_v2.exit=0`，97 项收集含 1 skipped，日志 160 B 点阵）；隔离部署 `D:\Code\MultiAgent_dual_rate_followup_run` HEAD `ca3e1d9`/tree `9d3cad0`，冻结路径干净；G3 探针 32.112 s 全过（首试 9.79 s 失败留档）。
+- full 目标 `dual_rate_e_pair_s2_20261223_231000` prepare rc=0（14.729 s，inputs=234），真实 approval SHA `0d681bf3...`、criteria SHA `44ea6fa1...`；镜像测试 `full/approval_tests.json` all_expected=true；链路 24 h 已耗 16342.855 s、剩余 70057.145 s、effective cap 按 cumulative；下一步注册 full 收尾任务后启动。
+
+
+## 2026-12-23T23:57+08:00 — full 尝试 1/2
+
+- 尝试 1 tag `dual_rate_e_pair_s2_20261223_231000` FAILED：`chain target pre-import state is not clean: elapsed_cumulative.json, launch_anchor.json, launched, started, supervisor_heartbeat.json`；未进入训练；现场归档 `full/attempt1_failed_scene/` 与 `full/attempt1_closeout_state/`。
+- 修复 commit `f167c8186783de09b78256914b42f6d107ef3062`（tree `e5a38f1afefc0ccad167f3f019795c594790f306`）改动 `dual_rate_chain.py`/`dual_rate_pair.py`/`test_dual_rate_chain_handoff.py`；chain tests 4/4 passed；部署更新并 clean。
+- 尝试 2 tag `dual_rate_e_pair_s2_20261223_234500` prepare rc0 22.683 s inputs234；criteria SHA `3dc0292c...`、approval SHA `22dba03b...`；approval_tests_attempt2 all_expected true；real validation pass；closeout task `MultiAgent_dual_rate_followup_full_closeout2` settings all_pass + heartbeat rc0; launch 23:52:54 (attempt 20261223_235026_612_run_33452_1530164c); chain_verified mode=adopted_verified at 23:54:56; BC between-arms D4 ok; 23:56:28 update:F started with --resume bc_warmstart.pt --resume-weights-only; closeout heartbeat rc0, violations 0.
+
+
+## 2026-12-24T07:58+08:00 — T23 终态、T24 复核/确定性/裁决/清理
+
+- T23 `dual_rate_e_pair_s2_20261223_234500` 07:29:37 `FINISHED`；两臂各 20 集，10 个评估点文件齐全且全部 D4/动作审计通过；收尾 `closeout_result.json` violations_count=0。
+- T24 独立复核 `full/T24_independent_verification.json` overall_ok=true（10/10 点 verify+D4，审计 ok；`update_receipts_present/chain_verified_present` true）。重复评估 `full/duplicate_eval_F_ep05/`：轨迹 SHA `736692750d...`、审计 SHA `4b5e331b56...` 与原点相同，结果主体/标量一致（仅 args/metadata 绝对路径差），bitwise_identical=true；任务注销确认无残留。
+- 裁决脚本 `full/adjudicate_full.py` 修复两处错误键检查（`f'{a}/{p}' in arm_metrics[a]` → `p in arm_metrics[a]`），保留旧输出 `full/final_adjudication_buggy_v0.json`；重跑 `final_adjudication.json` SHA-256 `7e5da61128e77aaf94715a3e948a1a6cfe3eb0e55def649c358e823087298e0d`，classification=`COVERAGE_CONFLICT`、terminal=`FINISHED`、missing=[]、safety/completion/audit 无失败；W_F/W_R false（中位 4.35%/1.20%<5%，末两点逐对/缺失不劣条件不成立），C_rel false（0 个可区分点），GateAbs false（1/4 通过，需 3/4），coverage_conflict true（四点方向全部不一致，前缀覆盖 0.99898–0.99996 ≥0.98）。
+- 清理回执 `full/T24_cleanup_receipt.json`：三个计划任务（训练、收尾、重复评估）均已不存在，WSL 无相关进程；失败与重复评估现场保留。
+- 训练日志超 1500 kN 峰值（学习型臂 ep7/11/15 ≈1543/1771/1537，规则臂 ep3/6/15/17/19 ≈1529/1547/1573/1556/1517）已作为不利观察写回 RESULT/PROCESS/LOG；评估点峰值全部 ≤1500 kN（最大 1485.18 kN）。
+
+
+## 2026-12-24T09:30+08:00 — T25 离线收尾（只读原件，新增 T25 证据包）
+
+- 证据根 `outputs/logs/review/dual_rate_followup_20261223_211700/T25/`；脚本与原始 stdout/stderr/exit 同目录；解释器 WSL conda `traffic_rl` Python 3.10，线程 1；全部脚本 exit 0。未重训/调参/扩种/云/新任务/改判据。
+- 聚合分解：官方实现 `0.1s` 每步 `abs(sum(valid err)/max(count,1))` 对全步求均值，设计文字为逐对绝对误差逐步均值且 zero-valid 不记 0；官方复算 10/10 差 ≤1.85e-13。官方→共同覆盖逐对绝对均值 +1.33～+2.06 m；components: zero-valid +0.18～+0.32 / 吸收符号顺序 +1.54～+1.72 / 步对权重 −0.33～−0.81 / 尾段 ≤0.02 / 掩码交集 +0.06～+0.54，闭包残差 0。符号：官方实现/设计步均值绝对 +−++，共同聚合 −−++，逐对四点均混合；coverage_conflict true 不变。
+- 精确比例：F 中位改善 4.3474%<5%、R 1.2020%<5%；F−R 官方 Δ +0.867/−1.586/+0.305/+1.377%，0/4 可区分、中位 +0.586%；D6 1/4（ep05）；19384 敏感性：F 0/4，R 2/4（ep10/20），含 19384 的 F 三项 0/4。D4 10/10，峰值最高 1485.18 kN、gap_min 最低 110.17 m。
+- 训练越线：8/40 臂-集 >1500 kN（F 3/20：ep7 1542.93 line41、ep11 1771.37 line58、ep15 1537.08 line72；R 5/20：ep3 1529.01 line25、ep6 1547.23 line37、ep15 1573.44 line72、ep17 1556.44 line79、ep19 1516.85 line86）；`T25_training_overshoot_log.json` 有原始行/时间/JSON 全精度。
+- T1–T18：T6 新 F 273,966 行前向 b 0 失配，x 4.77e-7、v_req 5.72e-6、z 2.04e-6、log_prob 9.30e-6；T10 新 F 同状态召回 99.31–99.78%；T11 残差 ≤8.9e-16；T12 FD logit ~0.0022/x ~0.0008；T13 暴露均值 0.341–0.368/模糊 0.46–1.69%；T14 10/10；T15 reward 闭包 1.42e-14/5.82e-11；T7 160 决策文件、T8 84 权重唯一 SHA 并与评估映射。
+- 缺口：生产加载器 full 重建、T13 全窗随机积分、T8 新权重固定输入行为、全窗逐更新梯度未做/未归档；历史慢端八字段不可重建；holdout 已观察/端点 untested；设计 v_min 11.111 vs 文字 11.11111111111111 与列距定义差异保留未改判据。保留 T24 `COVERAGE_CONFLICT`；本轮未重开、重训、调参或扩种；下一步由负责人明确。
+- 门禁：`check_all.sh` rc=0、保护清单原始 diff exit=1（除排除三份日志外仅 `docs/PROJECT_PIPELINE.md` 变，owner §0.1 更新；其余一致）；产物哈希与命令回执见 T25 目录。
+
+
+## 2026-12-24T13:03+08:00 · T26 续训实现、启动与首次更新证据
+
+- 隔离部署与提交：`git -C D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project` 在 `feat/dual-rate-extension` 生成提交 `2332b93aa800d2706f84e544a7a2a3b9a1b4d6be`（相对源部署 `f167c8186783de09b78256914b42f6d107ef3062`，仅改 `src/trainer/dual_rate_extension.py`、`dual_rate_e4.py`、`reward_pilot.py`、`scripts/local/dual_rate_pair.py`、`tests/test_dual_rate_extension.py`；冻结路径工作区干净）。验证命令：`wsl -d Ubuntu-24.04 -- bash -lc 'cd /mnt/d/Code/MultiAgent_dual_rate_followup_run/traffic_rl_project && /home/chano/miniconda3/envs/traffic_rl/bin/python -B -m pytest ...'`；最终代码定向回归：扩展单测 4 passed、extension/chain/关键 e4 11 passed、6 passed（前序针对 e4 关键项）、3 passed（handoff 恢复项）；`python -B -m py_compile src/trainer/dual_rate_extension.py src/trainer/dual_rate_e4.py src/trainer/reward_pilot.py scripts/local/dual_rate_pair.py` rc=0。此前旧后台全量 e4 运行基于编辑中版本且已终止废弃，不作为最终代码结果。
+- 准备/预检/审批：证据目录 `/mnt/d/Code/MultiAgent/traffic_rl_project/outputs/logs/review/dual_rate_extension_20261224_123000/`：
+  - `prepare/`：`dual_rate_pair.py prepare dual_rate_e_pair_s2_20261224_123900 --extension-from dual_rate_e_pair_s2_20261223_234500`，`prepare.exit=0`，生成 sibling 三目录、extension.json、复制 BC/历史/ep20 完整状态；manifest SHA 见 `extension.json`。
+  - `T26_preflight_resume_check.py --tag ...` -> `preflight_check.out`（`all_checks_pass=true`）、`preflight_check.exit=0`。
+  - `T26_write_g1_evidence.py` rc=0 -> `T26_g1_g2_evidence.json`；`T26_build_approval.py --tag ... --wall-cap-hours 48.0 --write-real` -> `build_approval.out`（真实 approval 验证 + 7 项镜像正反例 all_expected）、`build_approval.exit=0`。
+  - 独立方法审查：methodologist packet `methodologist_extension_packet.json` 审查返回 `GO_WITH_CONDITIONS`，原结果与条件关闭见 `T26_methodologist_review.json`、`T26_launch_record.json`、`T26_authorization_record.json`。
+- 收尾任务与启动：`T26_register_closeout_task.ps1` 注册 `MultiAgent_dual_rate_extension_closeout`；首次注册参数误带 `bc,fixed_ep05,...,fixed_ep20`，在 12:44 启动后立即由首次心跳发现，未产生任何 ep25+ 评估或训练输出；停止旧 watcher 并保留 `attempt1/closeout_state_wrong_points` 与 `attempt1/closeout_state_wrong_points_v2`，修正注册参数为 `--points bc,fixed_ep25,fixed_ep30,fixed_ep35,fixed_ep40` 后重新启动，`attempt1/closeout_state/registration_readback_v2.json` 回读 `state=Running`、triggers=1、settings（RestartCount=3、RestartInterval=PT1M、IgnoreNew、StartWhenAvailable、battery 两项 False、ExecutionTimeLimit=PT72H）与心跳 `heartbeat_rc=0`、`points=[bc,fixed_ep25,fixed_ep30,fixed_ep35,fixed_ep40]` 相符；`heartbeat.json` 持续更新。日志：`setup_launch.out/.err`、`fix_closeout.out/.err`。
+  - `T26_setup_and_launch.ps1 -Tag dual_rate_e_pair_s2_20261224_123900 -DeploymentProject D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project`，输出 `CLOSEOUT_TASK_REGISTERED=...`、`LAUNCH_ATTEMPT=20261224_124408_410_run_41832_ae3415a7`，`setup_launch.out` 显示训练/收尾任务启动回执；根 `launch_anchor.json`/`started`/`launched` 与 `F/console.log` `=== stage update (2026-12-24T12:46:27)`；`run.log` 显示从 ep20 恢复、目标 40、本轮 20。
+- 首次真实更新核验：运行 `wsl -d Ubuntu-24.04 -- bash -lc 'cd /mnt/d/Code/MultiAgent/traffic_rl_project && /home/chano/miniconda3/envs/traffic_rl/bin/python -B -X utf8 outputs/logs/review/dual_rate_extension_20261224_123000/T26_report_first_update.py --tag dual_rate_e_pair_s2_20261224_123900 --arm F --episode 21 --write > .../first_update_check.out 2> .../first_update_check.err'`，`first_update_check.exit=0`、`first_update_landed=true`；`T26_first_update_receipt.json` SHA-256 `960224f5df4dbc958cad90f5de482f452a4ff6387466a46c63ece473ed2a30c5`；checkpoint SHA-256 `34787697f5748b16a8061f01529676afbd654f1a27c06ffeeac814b75cb7916f`；`run.log` 第 17 行与训练历史第 21 行已记录；收尾心跳无违例。
+- 当前进程：F `run_training.py --resume .../dual_rate_e_pair_s2_20261224_123900/F/mappo_fleet_ep20_dec_ad2_cp_seed2.pt` 与总控 `dual_rate_pair.py run ... --stop-after full` 运行中；R 尚未启动；无新种子/云/调参/扩种；后续运行证据与终态回执待追加。
+- 门禁：`bash scripts/check_all.sh` rc=0（`check_all_first_update.log` / `check_all_first_update.exit`）；本次仅追加 RESULT/PROCESS/LOG，未改冻结源码或受保护文档。
+
+
+## 2026-12-24T17:40+08:00 · T26 失败修复与尝试 2 证据
+
+- 尝试 1 失败证据：根 `D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project\outputs\checkpoints\formation_10kt_1plus108\dual_rate_e_pair_s2_20261224_123900\FAILED`（17:14:27）、`R\console.log` Traceback、`attempt1\closeout_state\closeout_result.json`（terminal=FAILED, violations_count=4, stop_written_by_watcher=false）；F 已完成并验证 `eval_verified.F.fixed_ep25/30/35/40.json`。
+- 代码修复与验证：
+  - `git -C D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project` 在 `feat/dual-rate-extension` 提交 `b9fde40b40da543f1087d072e0dc6a2a99004289`，改 `src/trainer/dual_rate_extension.py`、`tests/test_dual_rate_extension.py`；冻结输入/工作区 clean。
+  - `wsl ... python -B -m pytest -q -o addopts="" tests/test_dual_rate_extension.py` → 5 passed；`python -B -m py_compile ...` rc=0。
+  - `attempt2/T26_attempt1_validate_fix_check.py`（只读尝试 1 现场）：`runtime_validate_after_F_complete=OK`，`full_hash_rejects_grown_history=OK`。
+- 尝试 2 准备/预检/审批（证据根 `outputs/logs/review/dual_rate_extension_20261224_123000/attempt2/`）：
+  - `dual_rate_pair.py prepare dual_rate_e_pair_s2_20261224_173200 --extension-from dual_rate_e_pair_s2_20261223_234500` → `prepare/prepare.out`、`prepare.exit=0`、153.3 s、inputs=236、manifest `7a93d2c8...`。
+  - `T26_attempt2_preflight.py --tag ...` → `preflight.out` `all_checks_pass=true`、`preflight.exit=0`（源终态/commit、两臂 ep20 权重与评估匹配、best 排除、完整恢复包、ADR-070、源不变）。
+  - `T26_attempt2_build_approval.py --tag ... --wall-cap-hours 48.0 --write-real` → `build_approval.out`、`build_approval.exit=0`、commit `b9fde40...`、criteria `5998a02d...`、approval `96de4df7...`、7 项镜像 all_expected。
+  - `T26_attempt2_setup_and_launch.ps1` → `setup_launch.out`、`setup_launch.exit=0`；收尾任务 `MultiAgent_dual_rate_extension_closeout` 回读 settings all_pass、心跳 rc=0；训练任务 `MultiAgent_dual_rate_e_pair_s2_20261224_173200` 注册回读无触发/IgnoreNew，启动 attempt `20261224_173632_816_run_32012_fbbf2e44`；锚点 17:37:33；F `update:F` 17:39:09 启动 PID 845（总控 PID 620），resume 源 `.../dual_rate_e_pair_s2_20261224_173200/F/mappo_fleet_ep20_dec_ad2_cp_seed2.pt`、`已训 20 ep`、目标 40。
+- 监控：automation `aut_2a6802783001mTjk52ygI8A7Q3` 更新为 `dual_rate_extension_20261224_173200_30min`（每 30 min Asia/Shanghai，已恢复 active，nextDue 17:52:26，24h 后到期，终态自暂停）。
+
+
+## 2026-12-25T00:45+08:00 · T26 尝试 2 失败只读核验与 Astra 交接
+
+- 终态只读核验：`.../dual_rate_e_pair_s2_20261224_173200/FAILED` 内容为 `DualRateContractError('R update: timing evidence missing/corrupt/rolled back during child (cumulative elapsed rollback rejected: recorded 24037.613s > current 24037.228s); terminated process group rc=-15')`；`FINISHED/STOP/INTERRUPTED` 不存在；WSL pgrep 无 `dual_rate_pair.py run ...173200`、`run_training.py ...173200`、`paired_reward_collector.py`；任务 `MultiAgent_dual_rate_e_pair_s2_20261224_173200` 与 `MultiAgent_dual_rate_extension_closeout` 均为 Ready。
+- 进度核验：F `eval_verified.F.fixed_ep25/30/35/40.json` 齐全、`F/results/heartbeat.json` phase=finished、history 41 行；R `eval_verified.R.fixed_ep25.json`（22:58:53）、`fixed_ep30.json`（23:41:57）存在，`fixed_ep35` 无目录/报告，`R/results/train_history_dec_ad2_cp_seed2.csv` 36 行、`R/mappo_fleet_ep35_dec_ad2_cp_seed2.pt` 00:18:07 保存（SHA-256 见 `T26_attempt2_failure_handoff.json`）；closeout `closeout_result.json` terminal=FAILED、recorded_at=2026-12-25T00:18:12+08:00、violations_count=2、stop_written_by_watcher=false、between_arms_ok fixed_ep25/30=true、fixed_ep35/40=false。
+- 根因只读核验：`elapsed_cumulative.json` 记录 `elapsed_s=24037.61302137375`、`now_epoch=1798129090.6508417`；错误中的 current=24037.228；`R/console.log` traceback：`run_training.py:570 evaluate_checkpoint` → `reward_pilot.py:550 supervise_process` → `dual_rate_e4.py:2600 supervise_process` → `dual_rate_e4.py:978 validate_elapsed_continuity`；代码路径证实 `supervise_process` 先 `_anchor_and_elapsed(root, clock)` 采样 now，再 `validate_elapsed_continuity` 读账本，与训练进程 `guard_dispatch` 写账本存在竞态；不是实际时钟回退。
+- 交接文件：`attempt2/T26_write_handoff_for_astra.py` 生成 `attempt2/T26_attempt2_failure_handoff.json`（含 checkpoint SHA-256、失败原文、closeout 摘要、修复建议与待裁决路径），并追加 RESULT/PROCESS/LOG；`deployment HEAD` 仍 `b9fde40` 且工作区干净，未改代码/未重启训练/未清理现场。
+- automation 查询与暂停：通过 `tools.automation.list` 找到 `dual_rate_extension_20261224_173200_30min`（`aut_2a6802783001mTjk52ygI8A7Q3`，active，runCount=22），调用 `tools.automation.pause` 置 paused；页末写“监控任务已暂停”。
+- 门禁：`bash scripts/check_all.sh` 在追加后执行并保存 `attempt2/check_all_handoff_astra.log/.exit`；未改受保护文档或冻结代码。
+
+
+## 2026-12-25T01:55+08:00 · T26 计时修复与 attempt3 导入/启动证据
+
+- 计时修复：`git -C ... dual_rate_followup_run\traffic_rl_project` 提交 `034c608ffb1035c7fd26c12efec7d52aba09ed9f`；相对 `b9fde40` diff 仅 3 文件（`timing_fix_vs_b9fde40.{patch,stat.txt,files.txt}`，patch SHA-256 `508809cc...`）；数值路径 `git diff --name-only b9fde40 HEAD -- src/algorithms src/environments src/train_dynamics src/controllers configs src/trainer/reward_pilot.py src/trainer/dual_rate.py src/trainer/dual_rate_extension.py` 为空。测试 `wsl ... python -B -m pytest -q -o addopts="" tests/test_dual_rate_e4.py tests/test_dual_rate_extension.py tests/test_dual_rate_chain_handoff.py`（经 `MultiAgent_T26_attempt3_dual_rate_tests` 独立计划任务，完成后注销）→ `attempt3/validation/dual_rate_tests.log`：`102 passed, 1 skipped in 1630.59s`、`dual_rate_tests.exit=0`。回归覆盖：双进程并发高频读写/采样无假回退（新增）、真实回退拒绝、STOP/超时、既有 e4/extension/chain 全过；锁探测 `/mnt/d` flock 阻塞生效；未新增根产物文件。
+- 预检/导入：`attempt3/prepare/`（prepare rc=0，130.3s，manifest `1004c24e3a3d...`）；`T26_attempt3_import_progress.py`（rc=0，353s）→ `attempt3/import.out`、`T26_attempt3_import_manifest.json`（SHA `8ca4f7ab...`，75 文件/2,291,101,714 B，snapshot `1c23eb13...` 前后一致）；`T26_attempt3_preflight.py` 首次 `preflight_initial_failed.out`（仅 import_snapshot_files_match 口径 bug），修正后 `attempt3/preflight.out` `all_checks_pass=true`（120.5s），`T26_attempt3_pre_launch_resume_check.json`（SHA `b214aa4d...`），成功复验导入 6 点。
+- 审批/收尾/启动：`T26_attempt3_build_approval.py --write-real` → `attempt3/build_approval.out`（commit `034c608...`，criteria SHA `9037d5cd...`，approval SHA `72c2d90d...`，7 项镜像 all_expected=true）；`T26_attempt3_setup_and_launch.ps1` → `attempt3/setup_launch.out`（rc=0；closer `MultiAgent_dual_rate_extension_closeout_attempt3` 回读 settings all_pass、心跳 rc=0、violations=0；训练任务 `MultiAgent_dual_rate_e_pair_s2_20261225_014000` 无触发/IgnoreNew；launch attempt `20261225_015201_454_run_14452_b0ffa7d1`；锚点 01:52:57；update:F 验证阶段 01:54:22，总控 PID 612）。`attempt3/T26_attempt3_launch_record.json` 汇总；automation 更新为 `dual_rate_extension_20261225_014000_30min`（active，nextDue 02:22:26，24h 过期）。
+
+
+### 2026-12-25T02:15+08:00 · T26 attempt3 首个 R 新更新证据
+
+- 检查命令（只读）：WSL `pgrep -af 'run_training.py.*dual_rate_e_pair_s2_20261225_014000'`（PID 1025）、`pgrep -af 'paired_reward_collector.py'` 无 collector；读取 `R/results/run.log` 末尾、`R/results/heartbeat.json`（episode 37 rollout 02:13:36）、`R/results/train_history_dec_ad2_cp_seed2.csv`（37 行）、`R/mappo_fleet_ep36_dec_ad2_cp_seed2.pt`（02:13:34，2,728,370 B）。生成 `attempt3/T26_attempt3_first_R_update_receipt.json` 并追加 RESULT/PROCESS/LOG；`bash scripts/check_all.sh` 复验。
+
+## 2026-12-25T08:21+08:00 · T26 attempt3 终态核验、清理与文档收尾证据
+
+- 终态读取（只读）：`.../dual_rate_e_pair_s2_20261225_014000/FINISHED` 内容 `two dual-rate arms completed; draft judgments only`；`FAILED`/`STOP`/`INTERRUPTED` 不存在；`elapsed_cumulative.json` 为 `elapsed_s=3544.804416656494`、`cap_s=172800.0`、`exceeded=false`、锚点 `1798134777.2377913`；`attempt3/closeout_state/closeout_result.json` 为 `terminal=FINISHED`、`recorded_at=2026-12-25T02:55:06+08:00`、`violations_count=0`、`stop_written_by_watcher=false`、`exit_checked=true`、`d4_between_arms_ok=true`、`d4_exit_ok=true`、`between_arms_ok` 五点全 true；watcher elapsed `3803.102 s`。
+- 独立核验：共享验证器 `verify_dual_rate_eval` 对 F/R 的 `bc` 与 `fixed_ep25/30/35/40` 共 10 点 `require_marker=True` 全通过；Python 复算 10 个 `eval_verified.*.json` 的 files 哈希、4 个 `arm_{bc,update}_verified` 标记哈希全部匹配（bad=[]）；`dual_rate_extension._check_complete_state` 对 F ep20/ep40、R ep20/ep35–40 全 OK，optimizer/value_norm/RNG 键齐全，F ep40 `fast_chase`/`fast_step=40`，R 无 `fast_chase`；`bc_warmstart.pt` 两臂 metadata 契约通过；R `console.log` 记录 `done_ep=35`、目标 40、本轮 5 ep、`weights_only=False`，R 历史 40 行、R ep40 checkpoint 存在；导入清单 `T26_attempt3_import_manifest.json` `all_checks_pass=true`、源快照前后一致、75 文件/2,291,101,714 B、排除旧终态与旧标记；attempt3 新标记/BC 评估重验通过。
+- 复算与裁定：按 `criteria.json`（APPROVED 原阈值）复算：D4 10/10；D3 F/R fail；D6 fail（3/4 可区分且全正，+0.345%/+6.335%/+14.448%/+19.353%，中位 +10.391%）；绝对门仅 ep35/ep40 通过（2/4<3，ep25/ep30 rel_peak +2.27%/+6.48%）；新四点 ep25/ep30 `delta_official` 与 `delta_common`/pair delta 符号不一致 ⇒ `coverage_conflict=true`。draft 标签 `no_positive_cue` 仅草稿，draft JSON `DRAFT_ONLY_NOT_APPROVED`；`criteria.json` 为 APPROVED，独立复算结论一致。生成 `attempt3/T26_attempt3_final_adjudication.json`（SHA-256 `adfd42e9eaa4ab963f1cac51134237b0166b684007b65fc0fdd4cf93fdd25e8b`）。
+- 指标证据：四新点官方 gap/peak 与相对 ep20、逐对缺失/共同覆盖/CCGE 方向、逐列峰值、训练峰值越线（新窗 F ep22=1712.7/ep33=1632.5/ep36=1532.9/ep37=1699.2/ep38=1506.7，R ep26=1788.1/ep40=1537.2；旧 ep1–20 分列）、旧 T25 `COVERAGE_CONFLICT` 分列，均写入 `T26_attempt3_final_adjudication.json` 和 RESULT 页末。
+- 清理与复核：`attempt3/T26_attempt3_cleanup_receipt.json`（`recorded_at=2026-12-25T08:11:54+08:00`）记录 5 个任务（`MultiAgent_dual_rate_extension_closeout`、`MultiAgent_dual_rate_extension_closeout_attempt3`、`MultiAgent_dual_rate_e_pair_s2_20261224_123900`、`MultiAgent_dual_rate_e_pair_s2_20261224_173200`、`MultiAgent_dual_rate_e_pair_s2_20261225_014000`）由 Ready→absent，`remaining_matching_tasks=0`；WSL `pgrep -af 'dual_rate_pair.py|run_training.py|T26_closeout_watcher.py|paired_reward_collector.py'` rc=1 无命中；Windows 进程 0；automation `aut_2a6802783001mTjk52ygI8A7Q3` paused（runCount=25，lastRunAt 03:22:26）；`FINISHED` 保留，FAILED/STOP/INTERRUPTED 不存在；产物未删。08:21 复核 `Get-ScheduledTask ... MultiAgent_dual_rate` 0 命中、WSL pgrep rc=1。
+- 文档/门禁：已追加 RESULT/PROCESS/LOG 终态回执，更新 `PROJECT_PIPELINE.md` §0.1 为完成态指针、在 `logs/progress/PROGRESS_2026-12.md` 记 §4.39 终态摘要；随后运行 `bash scripts/check_all.sh` 并将日志/退出码保存到 `attempt3/check_all_terminal.log/.exit`。未提交或重置任何既有工作区改动、未新增运行或云资源。
+
+
+## 2026-12-25T18:25+08:00 · T26 后续观测补丁、噪声复算与熵键解耦命令/证据
+
+- 证据目录 `outputs/logs/review/t26_followup_obs_20261225/`（主工作区 `D:\Code\MultiAgent\traffic_rl_project`）；代码入口部署 `D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project`。
+- 分支/提交：`git -C D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project checkout -b feat/dual-rate-observability`；改后 `python -B -m py_compile src/trainer/registry.py src/algorithms/fast_chase_agent.py src/environments/train_fleet_env.py src/trainer/dual_rate.py src/trainer/parallel_rollout.py src/trainer/logger.py src/trainer/train_runner.py tests/test_dual_rate_observability.py` 通过；提交 `2c47ee67528ffbee1362b971da5e8d42256b161e`（8 文件，+1153/−14）。
+- 短回归（WSL conda `traffic_rl` 解释器、`-B`）：`python -B -m pytest -q -o addopts='' tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py tests/test_logging_metrics.py` → `44 passed in 52.82s`；`tests/test_dual_rate_observability.py` → `8 passed in 43.31s`；`tests/test_dual_rate_chain_handoff.py tests/test_resume.py` → `18 passed in 11.09s`；`tests/test_dual_rate_e4.py -k 'train_entry_guards or runtime_loaded_periodic' tests/test_dual_rate_chain_handoff.py` → `2 passed, 96 deselected in 103.80s`。另 `tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py tests/test_dual_rate_rework2.py tests/test_dual_rate_rework3.py tests/test_dual_rate_extension.py tests/test_logging_metrics.py tests/test_mappo_train.py` → `89 passed, 1 failed`，唯一失败为缺既有外部归档 `handoff_traction_s2_20261218_100404/H1/experiment.yaml`（与本补丁无关）。
+- 离线复算：`cd <deployment> && /home/chano/miniconda3/envs/traffic_rl/bin/python -B -X utf8 <evidence>/offline_fast_noise_recompute.py --deployment-root <deployment> --out-dir <evidence>`，exit=0；读 `bc_fast_labels.npz` 全 54,788 固定输入，复算源标签 ep1–20 + attempt3 ep21–40 及 attempt1/2 ep21–40；输出 `fast_noise_fixed_inputs_summary.json`、`fast_noise_fixed_inputs_per_episode.csv`、`fixed_input_outputs_main_ep01_40.npz`、`archive_inventory.json`、`fixed_inputs_meta.json`、`offline_recompute.out/.err/.exit`。
+- 固定样本不变性：`cd <deployment> && /home/chano/miniconda3/envs/traffic_rl/bin/python -B -X utf8 <evidence>/validate_obs_patch_invariance.py --deployment-root <deployment> --out-dir <evidence>`，exit=0；`obs_patch_invariance_result.json` `all_pass=true`（串行 + 并行 worker：轨迹、RNG、权重/优化器逐位相同；开启态写三类日志并触发越线确定性对照）。
+- 长测（独立 schtasks 任务 `MultiAgent_t26_obs_patch_tests`，不再由 IDE 启动）：`python -B -m pytest -q -o addopts='' tests/test_dual_rate_e4.py tests/test_dual_rate_extension.py tests/test_dual_rate_chain_handoff.py tests/test_dual_rate_observability.py tests/test_fast_chase_dual_rate.py tests/test_dual_rate_rework.py tests/test_logging_metrics.py tests/test_mappo_train.py` → `159 passed, 1 skipped, 1 failed in 2764.32s`；失败为 `test_e4_ps1_hidden_outer_returns_before_inner_and_receipt_records_real_rc` 的 PowerShell 启动计时断言 `outer_process_s=1.556 < 1.5`；单独复跑同测试 → `1 passed in 18.58s`；任务与临时 `.cmd` 已删除，无残留 pytest/训练进程。
+- 文档/门禁：已追加 RESULT/PROCESS/LOG 并更新 `PROJECT_PIPELINE.md` §0.1；收尾运行 `wsl -d Ubuntu-24.04 -- bash -lc "cd /mnt/d/Code/MultiAgent/traffic_rl_project && bash scripts/check_all.sh"`，日志/退出码保存到 `<evidence>/check_all_post_docs.log/.exit`；未提交主工作区既有改动、未启动训练/云/推送。
+
+
+## 2026-12-25T19:20+08:00 · T26 阶段 0（A1–A5）离线诊断命令与证据
+
+- 证据目录 `outputs/logs/review/t26_stage0_diagnostics_20261225/`（主工作区 `D:\Code\MultiAgent\traffic_rl_project`）；代码部署保持 `D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project` 分支 `feat/dual-rate-observability` 提交 `2c47ee6` 未改。
+- 解释器/环境：WSL Ubuntu-24.04 conda `traffic_rl` Python（`/home/chano/miniconda3/envs/traffic_rl/bin/python -B -X utf8`），所有脚本以部署目录为 cwd、只读归档、无 env.step/optimizer/训练。
+- A1：`python -B -X utf8 <evidence>/A1_reward_terms_decomp.py` → `A1.out/.err/.exit`（exit=0）、`A1_reward_terms_summary.json`、`A1_reward_terms_per_episode.csv`、`A1_eval_point_terms.csv`；输入为 attempt3 F/R `train_reward_terms_*`、`train_history_*`、source/attempt2/attempt3 decisions 与 attempt3 eval 轨迹。
+- A2：`python -B -X utf8 <evidence>/A2_returns_gae_audit.py` → `A2.out/.err/.exit`（exit=0）、`A2_returns_gae_summary.json`、`A2_slow_advantage_coherence.csv`；输入为 F/R ep1–40 decisions（source/attempt2/attempt3）与 F 5 个固定评估轨迹+checkpoint。
+- A3：`python -B -X utf8 <evidence>/A3_fast_value_calibration.py` → `A3.out/.err/.exit`（exit=0）、`A3_fast_value_calibration_summary.json`、`A3_value_norm_trajectory.csv`、`A3_fixed_input_value_predictions.csv`；输入为 F ep1–40 checkpoints、attempt3 F eval 轨迹/`train_loss`。
+- A4：`python -B -X utf8 <evidence>/A4_bc_speed_response.py` → `A4.out/.err/.exit`（exit=0）、`A4_bc_speed_response_summary.json`；输入为 `bc_warmstart.pt`（F）、`bc_fast_labels.npz`、`bc_fast_split.json`、`bc_fast_judge.json` 及 F ep1/ep20/ep40 对照检查点。
+- A5：`python -B -X utf8 <evidence>/A5_noise_split_attribution.py` → `A5.out/.err/.exit`（exit=0）、`A5_noise_split_summary.json`、`A5_logstd_episode_summary.csv`、`A5_position_bins.csv`；输入为 F ep1–40 checkpoints、固定 BC 观测+切分、attempt3 F eval 轨迹。
+- 汇总/门禁：`python -B -X utf8 <evidence>/build_stage0_summary.py` → `build_summary.out/.err/.exit`（exit=0）、`stage0_summary.json`；`bash scripts/check_all.sh` → `check_all_stage0.log/.exit`；未启动训练/注册任务/开云/扩种/推送。
+
+
+## 2026-12-25T19:55+08:00 · ADR-139 阶段 0 补项 A6（零训练区段/位置分解）命令与证据
+
+- 证据目录 `outputs/logs/review/t26_stage0_segment_decomp_20261225/`（主工作区 `D:\Code\MultiAgent\traffic_rl_project`）；部署仓库保持 `D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project` 分支 `feat/dual-rate-observability` 提交 `2c47ee6` 未改。
+- 解释器/环境：WSL Ubuntu-24.04 conda `traffic_rl` Python（`/home/chano/miniconda3/envs/traffic_rl/bin/python -B -X utf8`），只读 attempt3/source 固定评估 `trajectory.npz`、`result.json`、F checkpoint 与 `bc_fast_labels.npz`/`bc_fast_split.json`；无 env.step/optimizer/训练/云。
+- A6：`python -B -X utf8 <evidence>/A6_segment_position_decomposition.py > A6.out 2> A6.err; echo $? > A6.exit` → exit=0；输出 `A6_segment_decomposition_summary.json`、`A6_bin_metrics_2km.csv`、`A6_bin_metrics_5km.csv`、`A6_F_minus_R_bins_2km.csv`、`A6_value_bias_bins_5km.csv`、`A6_value_bias_bins_2km.csv`；`commands.json`/`evidence_sha256.txt` 记录命令、哈希与口径说明。
+- 校验：18 条轨迹重算 `gap_err_mean_abs_m` 与各自 `result.json` 最大绝对差 `2.52e-13`；A3 价值偏差复算与 A3 摘要 `bc/fixed_ep25-40` 最大差 `7.28e-12`。
+- 文档/门禁：已追加 RESULT/PROCESS/LOG 并同步 `PROJECT_PIPELINE.md §0.1`；收尾运行 `bash scripts/check_all.sh`，日志/退出码保存到 `<evidence>/check_all_post_docs.log/.exit`；未启动训练/注册任务/开云/扩种/推送，旧归档未改。
+
+
+## 2026-12-25T20:32+08:00 · ADR-140 A7（退化区段快动作失效离线分解）命令与证据
+
+- 证据目录 `outputs/logs/review/t26_a7_fast_action_failure_20261225/`（主工作区 `D:\Code\MultiAgent\traffic_rl_project`）；部署仓库保持 `D:\Code\MultiAgent_dual_rate_followup_run\traffic_rl_project` 分支 `feat/dual-rate-observability` 提交 `2c47ee6` 未改。
+- 解释器/环境：WSL Ubuntu-24.04 conda `traffic_rl` Python（`/home/chano/miniconda3/envs/traffic_rl/bin/python -B -X utf8`），只读 attempt3 ep25–40 F/R 固定评估 `trajectory.npz`（`fast_obs`、`fast_obs_detail_json`、`fast_coord_vmin_adj`、`fast_b`、`fast_v_req_mps` 等）与 F 检查点（BC、ep20、ep25–40）；无 env.step/optimizer/训练/云。
+- A7：`python -B -X utf8 <evidence>/A7_fast_action_failure_decomp.py > A7.out 2> A7.err; echo $? > A7.exit` → exit=0；输出 `A7_summary.json`、`A7_same_state_segments_5km.csv`、`A7_same_state_bins_2km.csv`、`A7_same_state_point_robustness.csv`、`A7_checkpoint_drift_5km.csv`、`A7_recorded_trajectory_segments.csv`、`A7_state_distribution_segments.csv`；`commands.json`/`evidence_sha256.txt` 记录命令、哈希与口径。
+- 校验：规则重算 219,204 行与 R 记录 `fast_b/v_req` 完全一致；ep40 学习确定性输出与 F ep40 记录 b 失配 0、v_req 最大差 `4.77e-6`。
+- 文档/门禁：已追加 RESULT/PROCESS/LOG 并同步 `PROJECT_PIPELINE.md §0.1`；收尾运行 `bash scripts/check_all.sh`，日志/退出码保存到 `<evidence>/check_all_post_docs.log/.exit`；未启动训练/注册任务/开云/扩种/推送，旧归档未改。
+
+
+## 2026-12-25T21:00+08:00 · ADR-141 带观测在线诊断运行预注册草案交付
+
+- 交付目录 `outputs/logs/review/t26_online_diag_prereg_20261225/`：`PRE_REGISTRATION.md`（目的与定位问题、F 臂配置、ep20 完整起点与 5 集时长论证、在线快/慢采集字段清单、中性验证与匹配回放闸、停止条件、探针后再定位分流、安全与执行门槛）、`preregistration.json`（同源机器可读摘要）；状态 `DRAFT_FOR_ACCEPTANCE_REVIEW`。
+- 起点核验信息（只读，未复制/未启动）：源标签 `dual_rate_e_pair_s2_20261223_234500/F/mappo_fleet_ep20_dec_ad2_cp_seed2.pt` SHA-256 `49dfeb91ef1104193283d365021db7d3cb5c14a6b6f34db99cc2383f00861be9`，`training_step=20`、`fast_training_step=20`，慢/快优化器、ValueNorm、RewardRMS、RNG 键齐全；旧 T26 F ep21–ep25 参考哈希已记入预注册仅用于定位（实际按数值状态逐项比较，忽略元数据名/提交/恢复路径差异）。
+- 下一入口：等待验收方核可预注册；未核可前不实现纯观测补丁、不新建分支/标签/任务、不启动训练/探针/云，旧归档未改；文档/门禁：已追加 RESULT/PROCESS/LOG 并同步 `PROJECT_PIPELINE.md §0.1`，收尾 `bash scripts/check_all.sh` 日志/退出码保存到预注册目录 `check_all_post_docs.log/.exit`。
+
+## 2026-12-26 · 阶段 1a v11/v12 命令与证据流水（独立 LOG 已停用）
+
+- 证据根 `outputs/logs/review/t26_stage1a_earlystop_prereg_20261226/`。独立 `LOG.md` 已于 2026-12-25 后停用，原历史命令/证据并入本文件「原 LOG.md 并入」节；本条起命令/证据以任务证据目录的 `commands.json`、日志、packet 清单与哈希为准，不再维护或写入 `LOG.md`。
+- v11 停止点：`methodologist_design_v11.yaml` 与 packet `claims_stage1a-earlystop-design-v11_2026-12-26T04:21:33Z` 留痕；`methodologist_review_v11.json` 为 0 CRITICAL、4 MAJOR、8 MINOR、3 NOTE，未通过；v11 主载体原件已另存为 `*_v11` 文件。
+- v12 构建/检查命令：`python outputs/logs/review/t26_stage1a_earlystop_prereg_20261226/build_v12_artifacts.py`（rc=0）；`python .../verify_v12_consistency.py`（rc=0，162 checks PASS）；`python -B scripts/review/build_review_packet.py --kind claims --stage 1 --topic stage1a-earlystop-design-v12 ...` 与 `python -B scripts/review/check_review_packet.py --kind claims --stage 1 --strict-text`（rc=0，`methodologist_build.log`/`methodologist_check.log`）；packet `claims_stage1a-earlystop-design-v12_2026-12-26T06:29:13Z`。
+- v12 独立复审：子会话 `ses_d4ef5491affeQT2O6uPARuTq0l`，实际 `agent=methodologist`、`model=opencode-go/qwen3.8-flash`（`session_info_methodologist_v12.txt`）；报告 `methodologist_review_v12.json` 通过 `python scripts/review/validate_review_report.py --role methodologist`，结果为 **0 CRITICAL、10 MAJOR、6 MINOR、3 NOTE，未通过**。审查后未改 v12 设计包，不进入 v13。
+- 交付/门禁：RESULT 顶部执行单和页末回执、PROCESS、PROJECT_PIPELINE §0.1 已同步 v12；`bash scripts/check_all.sh` 退出码 0（`check_all_post_docs.log/.exit`）。未改源码/训练配置、未运行有界预检/训练/评估/探针、未建标签、未注册任务、未上云、未扩种、未推送。
+
+## 2026-12-27 · 阶段 1a 调度修复命令与证据
+
+- 本次证据：`outputs/logs/review/stage1a_earlystop_s2_20261226_161840/repair_20261227_1525/`。保存任务 XML、实际脚本及故障原件后，禁用 `MultiAgent_stage1a_earlystop_s2_20261226_161027_closer` 和 `MultiAgent_stage1a_earlystop_s2_20261226_161841_s1a`；主启动去掉失败重试与补跑。监护任务保持每三分钟，只调用冻结副本的 `stage1a_guard.ps1 -Mode check`，直接等待实际退出码；设置与执行回读见 `guard.after.xml`、`start.after.xml`、`tasks.final.json`、`closer_settings.final.json`。
+- 在冻结副本运行 `python scripts/local/stage1a_compare_real_update.py --capture <采集组>/real_update_capture.pt.first --original-module <证据>/original_mappo_agent.py --output-dir <本次证据>/comparison_versioned`：返回 0，更新指标和完整状态逐位一致。`checkpoint_audit.json` 核正式 C 第 1 集同摘要及第 2 集完整性；`python <本次证据>/checkpoint_roundtrip.py` 返回 0，第 2 集所有数值状态载入后一致，不运行环境或更新。
+- `python scripts/local/stage1a_run.py --verify-preflight` 只读复核三次原始整程与更新回执；最终版本通过独立一次性计划任务执行，`preflight.final.exit.json` 返回 0，输出见 `preflight.final.stdout.json`。临时复核任务已注销，不再触发；未重新采集或启动正式训练。
+- `python -m pytest tests/test_stage1a_supervision.py tests/test_stage1a_earlystop_entry.py tests/test_early_stop_coverage.py -q --basetemp=outputs/smoke/stage1a_supervision_20261227_1555 --junitxml=<本次证据>/tests.drvfs.xml`：44 项通过，返回 0。该临时目录为执行前确认不存在的新目录，锁测试实际运行在 Windows 挂载文件系统。`python -m py_compile` 与 PowerShell 解析器检查通过；当前 WSL 环境没有 ruff/pyflakes，未安装，不将其记为通过。
+- `python <本次证据>/final_audit.py` 返回 0：旧清单、生产文件、正式产物均未改，文件集合恢复，C 两集/E 零集，正式训练未运行，连续真实监护及无新增启动检查通过。原巡检定义保存在 `automation.before.json`；其后原定时器不再可列出，原因未知，按原半小时周期和到期时间重建只读巡检，见 `automation.after.json`。
+- 交回 RESULT/PROCESS，临时修复单原件保存至本次证据后移除；收尾运行 `bash scripts/check_all.sh`，日志及退出码见 `check_all.log`、`check_all.exit`。未续训、重跑、启动 E、上云、改冻结判据或提交推送。
+
+## 2026-12-27 · 失败后 owner 批准新标签继续
+
+- 标签 `stage1a_earlystop_s2_20261227_162720`：C 完成第 1 集后，16:53 独立监护因文件修改时间超前误报 `negative_age`，协调器抛错并写 `FAILED`、中断标记；C 第 2 集未完整，E 未开始。旧失败证据原样保留。原“与关机一致”归因撤回，底层时间偏差原因未证实。
+- owner 回复“开一个新标签继续吧”；新标签 `stage1a_earlystop_s2_20261227_225555`，证据目录同名。`restart_authorization.json` 留存该批准；重新从同一冻结 BC 起点训 C、E 各 20 集串行，原配方、判据、固定评估、安全线与预检复用保持不变，不继承失败标签进度。
+- 新独立监护注册并验证设置回读、真实返回 0、心跳通过后启动一次性 C 任务；`startup_receipt.json` 记录真实 C 进程（第 1 集采样）、种子 2、规则快供给、`resume.done_ep=0/weights_only=true`。上一失败标签监护已禁用，旧启动任务保持禁用；当前登记切换至新标签，半小时只读巡检 `aut_2b6a271700013utPD3PJOC3j7y` 已更新标签并恢复启用。未改冻结代码/配方/判据，未追加测试或审查，未上云或提交推送。
+
+## 2026-12-27 · owner 批准新标签从冻结 BC 重训
+
+- 新标签及证据：`outputs/logs/review/stage1a_earlystop_s2_20261227_162720/`。`restart_authorization.json` 留存 owner 裁定；`deployment.json` 留存冻结来源、实际源码/配置/BC 指纹及三个目录。旧中断目录不改，不继承两集进度，不开发断点续训协议。
+- `python prepare_fresh.py` 从原冻结副本创建新部署，C/E 配置只改标签和输出身份；`seal_authorization.py` 在启动前保存实际执行单。复用旧 `repair_20261227_1525/preflight.final.stdout.json`，启动入口只核指纹绑定，`preflight_reused.json` 明确无重新采集或审计。
+- `powershell.exe -File <新证据>/schedule.ps1 -Mode register` 注册并实际触发独立监护；`-Mode start` 在回读设置、真实返回 0 和心跳通过后启动一次性主任务，旧监护禁用。真实进程由 `record_start.py` 只读核对并保存 `startup_receipt.json`：正式 C 第 1 集采样，种子 2、规则快供给、BC 权重新起点；E 未开始。启动任务无周期触发和失败重启，C 完整后按原程序串行进入 E。
+- 当前登记已切换到新标签；半小时巡检仅报告，不移动产物或自动启停。未追加工程测试、比对更新或通用审查；文档收尾门禁回执保存于新证据的 `check_all.log`、`check_all.exit`。未扩种、延长、上云或提交推送。
+
+## 2026-12-28 · 心跳误判修复命令与交回
+
+- 证据目录 `outputs/logs/review/stage1a_heartbeat_repair_20261228_010101/`。修改 `scripts/local/stage1a_run.py`、`stage1a_prepare.py`、`tests/test_stage1a_supervision.py`；同启动标识下用 `CLOCK_BOOTTIME` 核心跳年龄，仍严格 `[0,900]` 秒，墙上/文件时间不决定新鲜度。准备步骤从当前源码复制监护脚本并核摘要，拒绝替换旧登记副本。
+- `python -B .../audit_repair.py before` 保存两次故障引用、989 份保护摘要及临时单原件；`python -B -m pytest tests/test_stage1a_supervision.py -q --basetemp=<证据>/test_tmp_final --junitxml=<证据>/tests.final.xml` 返回 0，70 项通过无跳过。两次回放保留原始时间差，补充单调时钟明确为模拟。首轮文件系统小数精度造成的测试失败日志未覆盖。
+- `python -B .../audit_repair.py after` 只复制隔离监护部署并验读写；`powershell.exe -File <隔离部署>/scripts/local/stage1a_guard.ps1 -Evidence <证据>/isolated_guard -Mode check` 真实返回 0；`python -B .../verify_delivery.py` 返回 0，隔离读端通过，源码与部署摘要一致，保护文件未改。任务定义/状态前后相同，巡检仍暂停；没有运行整套准备脚本，没有改旧运行副本。
+- 修复与隔离验收通过，等待 owner 验收，不重训、不补评、不重新采集；正式计划、配方和判据未改。最新 C 保留 5 集、固定评估中断，E 未启动。回执 `delivery_receipt.json`，文档门禁 `bash scripts/check_all.sh` 日志及退出码保存在本证据目录；临时工作单待验收后移除。
+
+## 2026-12-28 · 心跳修复补项（准备顺序、下次入口与隔离验证）交回
+
+- 证据目录 `outputs/logs/review/stage1a_heartbeat_repair_20261228_010101/`。`scripts/local/stage1a_prepare.py` 的 `main()` 先调用 `copy_supervision()` 再复制速度表/创建输出，保留拒写保护；新增 `scripts/local/stage1a_prepare_fresh.py` 作为后续新标签准备入口，保留冻结数值代码和预检，生成显式新副本与新证据目录的 `launch.vbs`、`schedule.ps1`，不沿用硬编码旧目录的 `stage1a_hidden.vbs`。历史脚本与旧副本未改。
+- 隔离验证在 `supplement_isolated/stage1a_earlystop_s2_20261228_isolated01` 按实际顺序完成（含速度表复制，未注册任务）；`schedule.isolated.plan.json` 与隔离 Windows 监护实际返回 0 的 `guard_task_runs.jsonl` 均指向同一修复副本并显式传入隔离证据；旧失败目录、现有副本、仅输出目录与已存在证据的拒写尝试均被拒绝且文件未变。受保护 989 文件、任务/登记不变，无训练运行。
+- `tests/test_stage1a_supervision.py` 72 项通过（新 2 项覆盖顺序与 fresh 准备）；文档门禁 `bash scripts/check_all.sh` 退出码 0，日志 `check_all.supplement.log/.exit`；回执 `supplement_verification.json`。正式训练未运行；巡检暂停，不重跑 C/E、不补评/采集/上云/提交推送；临时单待验收后移除。
+
+## 2026-12-28 · 心跳修复验收后新标签启动
+
+- 证据目录 `outputs/logs/review/stage1a_earlystop_s2_20261228_195324/`，标签同名。按 `scripts/local/stage1a_prepare_fresh.py` 从上一冻结副本准备；修复版监督三文件覆盖、旧入口移除；冻结数值代码、速度表、BC、C/E 20 集配方与预检绑定保留；旧标签产物只读保留。
+- 独立监护计划任务注册触发并实际返回 0，心跳为 `CLOCK_BOOTTIME`，动作与设置显式指向新副本/新证据；`schedule.ps1 -Mode start` 校验通过后写 `closer_settings.json`/`launched` 并启动一次性任务。`startup_receipt.json` 核到 C PID 738 已进入第 1 集 rollout、种子 2、规则快供给、从冻结 BC 权重起点、预检复用且未采集；E 未开始。
+- 旧 225555 启动与独立监护任务禁用；`current_stage1a.json` 指向新标签；半小时巡检恢复 active 并指向新标签（仅只读、终态或异常暂停）。文档门禁回执见新证据 `check_all.log/.exit` 与 `launch_delivery.json`；临时修复工作单已移除。未修复历史、未提交推送、未启动额外审查或云。
+
+## 2026-12-29 阶段 1a 终态与验收证据
+
+**结论：按 ADR-140 保留末批早停组 C 作为本地单种子慢策略基线。整批早停组 E 在第 10 集固定整程越过车钩力安全线，依原协议停止。** 已验证早停选择改变了更新路径；两组没有完整的末点对照，不能判整批优胜或宣称稳定学习增益。[验收意见](../RESULT.md#阶段-1a-验收结论) · [判读规则](../../reports/windows/stage1a_branches_20261227.md#五慢策略是否可用)
+
+### 运行来源和停止原因
+
+- [正式归档](../../../outputs/logs/review/stage1a_earlystop_s2_20261228_195324/)：本地同机，训练种子 2，规则快供给，慢策略从同一份 R 行为克隆权重（BC）分别起训，起始集数为 0。`deployment.json`、`inputs.json` 和两组 `metadata.json` 记录冻结配置、实际起点及版本。`preflight_reused.json` 指向首次通过的预检；BC 分母取其清单中 `bc_replay_1/result.json` 的原值 **25.742958162678573 m**。旧标签的训练集数、权重和历史均未接入。
+- 复核路径：正式归档内 `runtime/outputs/{checkpoints,results}/formation_10kt_1plus108/stage1a_earlystop_s2_20261228_195324/{C,E}/`。训练命令见 `train_C.log`、`train_E.log` 开头的参数记录；固定评估入口为冻结副本的 `src/trainer/stage1a_earlystop.py`，调用 `scripts/probes/paired_reward_collector.py --eval-seed 0 --fixed-speed 60 --max-steps 45000`，配置、权重和输出路径逐点见 `eval/fixed_epNN/result.json`。逐点核对归档权重摘要、报告、原始结果、轨迹和决策区间。
+- 北京时间 12 月 28 日 19:55 至 23:35，按 `child_exits.jsonl` 的 C 启动至 E 退出时间筛选，独立监护及任务回执各 73 条，同一启动周期、`CLOCK_BOOTTIME`、返回码均为 0，无异常。C 用时约 8807 秒，训练完成日志、20 行历史、`C_COMPLETE.json` 和子进程退出码 0 一致。E 用时约 4410 秒，固定评估写出完整报告后触发 D4 安全停点，子进程退出码 1，协调器写 `FAILED`。退出码来自子进程回执，未见独立 `exit_code.txt`。12 月 29 日复核时无训练和评估进程，半小时巡检已暂停，独立监护仍在。
+- 与此前中断分开记录：12 月 26 日 `161840` 证据目录曾有重复调度及错误工作目录，正式 `161841` 的 C 已保存两集后中断。12 月 27 日 `162720`、`225555` 的 C 分别到第 1、5 集，旧判定用读取时的系统时间分别减心跳内时间和文件修改时间；后者为 −0.053、−0.513 秒，误触停机。文件时间偏差来源未证实。见[心跳与部署修复证据](../../../outputs/logs/review/stage1a_heartbeat_repair_20261228_010101/)。本轮停止原因由 `train_E.log` 末尾的固定评估异常及对应报告确认。
+
+### 固定整程与安全判定
+
+列距误差为官方整程平均绝对误差，越小越好。差值用未舍入原值计算，正值表示后者误差更小。六点均完程、速度带内率 100%、零穿透，协议、请求到输出审计和评估权重摘要均通过。
+
+| 集号 | C 误差 / m | E 误差 / m | BC−C / m | BC−E / m | C−E / m | C / E 峰值车钩力（kN） | C / E 最小净空（m） |
+|---|---:|---:|---:|---:|---:|---|---|
+| 5 | 24.993 | 25.468 | +0.750 | +0.275 | −0.476 | 1303.41 / 1252.13 | 110.17 / 111.56 |
+| 10 | 25.544 | 25.231 | +0.199 | +0.512 | +0.313 | 1246.35 / **1511.18** | 110.89 / 108.69 |
+| 15 | 25.422 | — | +0.321 | — | — | 1272.98 / — | 112.79 / — |
+| 20 | 25.445 | — | +0.298 | — | — | 1245.30 / — | 115.61 / — |
+
+E 第 10 集完整运行 27397 步，唯一失败项为峰值超过 1500 kN。原始轨迹 `train2_coupler_interface_n` 显示尾列连续两步越线（零基行 17561、17562），峰值在零基断面 44，尾列机车约 30.61 km、领航机车约 33.47 km。第 15、20 集因硬停未运行，不补点、不换用第 7 集最佳训练奖励权重。
+
+训练采样越线另列：C 第 3、6、15、17、19 集，E 第 3、10 集。E 第 10 集训练峰值 1516.2 kN 来自更新前四条采样轨迹的最大值；固定评估使用更新后的确定性策略。两者不能视作同一事件的重复测量，也不能单凭本种子归因于整批早停。
+
+### 早停何时改变了更新
+
+按 `early_stop_epochs.jsonl` 的更新号与轮号配对，逐轮复核选定统计、严格大于 0.012 的决定、最后一步优化及轮次连续性。C 共 127 轮，E 共 94 轮。前两集每集四份 `decisions/epNN/worker*.npz` 在组间逐份相同。直至首次分歧的第 14 对记录，两组快照摘要、两项统计和优化步数一致。
+
+**首次分歧为第 2 集第 4 轮**：四条轨迹共 10911 个慢决策，末批 31 个；末批 0.01387762、整批 0.00946185，均在临界区间 `[0.0119,0.0121]` 外。两组完成本集第 344 次优化后，C 停止，E 实际执行第 5 轮并跑到第 10 轮。第 3 集开始采样分开。
+
+| 范围 | 环境步数 | 优化轮数 | 优化器步数 |
+|---|---:|---:|---:|
+| C 前 10 集 | 1,094,103 | 53 | 4,553 |
+| E 前 10 集 | 1,089,936 | 94 | 8,044 |
+| C 全 20 集 | 2,179,085 | 127 | 10,863 |
+
+环境步数逐轨迹累加 `window_steps`；每轮步数为该集总慢决策数除以 128 后向上取整。优化器步数按各集最后一轮的累计数求和。前 10 集 E 多 3491 步（约 76.7%），仅说明工作量增加。
+
+### 两对列距的变化方向相反
+
+官方口径每步先对有效列对的带符号误差求均值，再取绝对值；两对目标均缺失时当步贡献为零。逐对口径则对每一对各自有效的时点计算平均绝对误差。用 `trajectory.npz` 中 `gap_air − 1.1 × safe_gap_m` 重算，六个固定点和首次 BC 的官方误差均与原始结果相符。
+
+| 起点或权重 | 领航—中列 / m | 中列—尾列 / m | 两对分别缺测步数 | 同时缺测步数 |
+|---|---:|---:|---|---:|
+| BC | 21.296 | 32.702 | 1610 / 2224 | 199 |
+| C 第 15 集 | 23.587 | 29.863 | 1453 / 2417 | 316 |
+| C 第 20 集 | 23.586 | 29.987 | 1470 / 2448 | 325 |
+
+按领航机车里程每米对齐，只在三条轨迹的两对目标均有效、相邻两端均有效的区间内插值，共 35926 个共同采样位置。前一对误差依次为 23.05、25.14、25.17 m，后一对为 32.56、29.74、29.51 m。方向与整程逐对结果一致。此项仅查缺测敏感性，不替换正式判据。
+
+领航机车从 19.5 行至 20.5 km 时，前一对实际净空按首次到达两端的原始步读取：BC 约 160→165 m，C 第 15 集约 164→248 m，第 20 集约 164→249 m。三者中列机车在该段均无牵引出力；19.5–20.0 km 内 C 两个末点中列机车空气制动均持续激活，BC 未激活。部分位置的动态目标缺失，净空变化不能直接解释成目标误差。尚需区分慢策略请求、制动缓解及保护约束；现有结果不足以判定快供给响应太晚。
+
+## 2026-12-29 中列制动与两对列距归档执行回执
+
+**范围**：执行 RESULT 顶部既定归档分析，不作新仿真。原始输入为首次 BC 和 `195324` 的 C 第 15、20 集三个固定整程归档。证据为 `outputs/logs/review/stage1a_middle_braking_archive_20261229_01/`，含 `analyze.py`、`report.json`、`events.csv`、前后输入摘要以及 `match_events.py`、`matched_events.json`。命令分别为 `D:\Anaconda\python.exe <证据>/analyze.py` 和 `D:\Anaconda\python.exe <证据>/match_events.py`，均退出 0。两入口只加载既有数组、结果与冻结代码，不导入训练器或仿真环境，不执行策略推理或更新。
+
+### 请求、状态与出力
+
+- 以领航机车里程对齐，不把不同轨迹的同一步号视为同状态。快规则观测为前列步后、本列步前；慢动作和步后实际出力分开读取。三点均为评估种子 0、非短窗；读取的控制器与环境源码在 BC/C 两个冻结副本中摘要相同，18 个原始输入前后摘要不变。
+- 局部关键分叉是 BC 在领航 **18.99046 km**、零基行 8865 短暂退出循环制动，最终空气制动命令由 −0.05 变为 0。此前本列控制时刻速度为 64.88389 km/h、整列最高速度约 64.99435 km/h，快规则已开启。此处不是全线第一次数值分叉，两条策略此前已访问不同状态。
+- C 第 15、20 集分别在 **19.00395 / 18.98767 km** 开始该次循环制动，直到 **20.11156 / 20.09896 km** 才退出。追距开关分别从 **19.05922 / 19.08177 km** 起持续开启，不能说未请求追距。
+- 领航 **19.5–20.0 km** 内，C 第 15、20 集分别有 256/255 个原始步，快规则全部开启；控制时刻中列速度分别为 65.099–65.996 / 65.025–65.932 km/h，全部足以命中制动触发分支。冻结控制器先判制动触发，再判缓解；触发门不高于配置的 65 km/h。因此，抬高请求下界并不能在这些已记录状态下越过制动优先分支。保存的解码下界偏移不等于最终有效缓解阈值，不把两者混写。
+- 同段 C 中列全列平均空气制动力约 −499.53 / −499.60 kN；BC 为 0。三者中列牵引全为 0。C 慢动作的空气制动通道绝对值最大仅 0.00349 / 0.00693，未达直接请求施加或抑制的 0.15 分支；不能把规则制动命令当成慢策略直接发出的空气制动请求。同段空气制动安全否决计数均为 0、记录的安全事件为空，但这不代表没有控制器相位或互锁约束。
+- **执行反例**：BC 在 19.01805 km 已重新进入循环制动，规则基线请求 −0.05，但最终命令为 0；归档充风计时仅 1.5 s，冻结代码要求新增源经过 222 s 门。C 第 15、20 集在 20.23422 / 20.24184 km 的再入场也出现基线 −0.05、最终 0，充风计时分别仅 6.1 / 7.1 s，此时实际残余空气制动力仍有约 −236 / −200 kN。请求、制动状态和物理出力不能互相替代。由于控制器内部逐项门控原因未完整留存，不能把所有被拒请求唯一归给充风门。
+
+### 净空与动态目标分开复核
+
+在领航 19.5–20.0 km 内按每米位置取样，逐对要求三个归档各自相邻两端的目标均有效，不跨缺口插值；每对均有 501 个共同位置。下表为 C 相对 BC 的位置均值变化，带符号误差按“实际净空−动态目标”计算；仅用于局部解释，不替换官方时间平均。
+
+| 权重及列对 | 净空变化 / m | 目标变化 / m | 带符号误差变化 / m |
+|---|---:|---:|---:|
+| C 第15集，领航—中列 | +15.606 | −40.220 | +55.827 |
+| C 第20集，领航—中列 | +15.931 | −40.309 | +56.240 |
+| C 第15集，中列—尾列 | −14.300 | +13.168 | −27.467 |
+| C 第20集，中列—尾列 | −13.191 | +13.755 | −26.946 |
+
+“误差变化＝净空变化−目标变化”逐位置残差为 0。该段逐对绝对误差变化方向相同：前一对增加约 55.5–55.9 m，后一对减少约 26.9–27.2 m。**两对交换既包含实际净空变化，也包含动态目标变化；不能只归为中列制动使距离改变。**
+
+### 相似事件与反向例
+
+另对 C 第 15、20 集全线中列“非循环制动→循环制动”事件作描述性匹配：控制目标有效，领航及中列位置差各不超过 200 m、控制误差差不超过 5 m、控制速度差不超过 1 km/h，按最近里程一对一匹配；读取领航再前进 500 m 后的净空及目标。以上范围仅为未标定的描述性筛选，不是新判据，不代表完整动力学状态相同。
+
+- 两点各有 14 个候选，匹配 14 对，其中 12 对两端的两对目标均有效。12 对中，9 对两点的前一对净空均增加，3 对至少一点不增加；其中约 13.37 km 与 29.39 km 的事件在两点均出现前一对净空缩小。快速再入场没有合并，多个事件可能重叠；两个权重属于同一种子，不作独立样本或因果统计。
+- 动态目标的强反例：约 5.71 km 的事件，随后 500 m 前一对净空增加约 13 m，但目标增加约 37–39 m，带符号误差反而下降约 23–26 m。“净空变大”等于“误差变坏”的解释不成立。
+- 局部约 19 km 的事件两点均出现前一对净空增大、后一对带符号误差下降，但没有同一完整状态下“较早缓解且两对同时改善”的反事实，不能推出提前缓解一定有净收益。
+
+**交回与停点**：已找到局部执行差异、相似事件及反例；尚未区分更上游的慢策略电制动变化、进入该段前的状态差异和控制器记忆各自贡献，也未证明快规则在有可执行余量时反复请求不足。按计划停在归档证据交回，不进入阶段 1b，不改动作、互锁、物理、奖励或安全边界，不补点、不重跑、不扩种、不上云。正式验收结论仍为保留 C、停止推广 E。收尾门禁回执写入同证据目录 `check_all.log`、`check_all.exit`。
+
+## 2026-12-29 慢策略价值目标分摊复核
+
+为判断[下一次开训计划](../../reports/windows/stage1a_branches_20261227.md#从当前基线到下一次开训)是否有实际触发样本，只读[本轮正式归档](../../../outputs/logs/review/stage1a_earlystop_s2_20261228_195324/)中本地种子 2 的 C 组 `results` 下 `decisions/ep*/worker*.npz`，共 20 集、80 条轨迹。按冻结副本 `src/algorithms/mappo_agent.py` 的 `compute_gae` 和 `_winsorize_by_traj` 复算，未推进环境或更新权重。
+
+复核方法：每条轨迹只有末步终止。逐元素将 `gae_raw + value` 限制到 ±200000 得到初始目标；每集分别对四条轨迹按时间和三列求和，取四个总和的 2% 分位数。令差额为分位数减该轨迹总和、最低取零。将差额除以该轨迹决策数后加到每列每步，与归档 `target` 逐元素相同。
+
+每集恰有一条轨迹触发，覆盖 217944 个慢决策中的 53960 个。三列累计增加量为差额的 3 倍。全部修正量之和占归档目标绝对值总和约 0.57%，此比例包括均分时仍要保留的部分。只确认分摊实际发生，未判定它对拟合偏差、后续策略或列距的影响。
+
+### 2026-12-29 分摊候选训练依据复算与设计审查阻断
+
+- 按更新后的开训计划第 1 步，完成 20 集、80 条 C 轨迹的离线复算。证据 `outputs/logs/review/stage1a_value_target_basis_20261229_01/`，命令为 `D:\Anaconda\python.exe <证据>/analyze.py`、`D:\Anaconda\python.exe <证据>/verify.py`，最终均退出 0。保存 `summary.json`、逐轨迹逐列 `trajectory_metrics.json`、`episode_summary.csv`、`verification.json` 及前后摘要。80 份记录、冻结配置和算法源码共 82 个输入前后不变。验证脚本首轮把输入数写成 83，断言拒绝；仅将计数改为实际的 82 后通过，未改分析公式或原始输入。
+- 以原配置 `gamma=0.999`、`gae_lambda=0.99`，按每条轨迹自己的末步终止、零末端自举复算；共享奖励对三列同样广播。原始 GAE、逐列标准化优势、实际目标均逐元素复现，最大绝对差为 0。均分只改变既有低端修正触发轨迹，不改变未触发目标；累计修正量由原来的三倍差额变为一倍差额，逐轨迹守恒校验通过。
+- 用每个慢决策的采样折扣回报作有噪声参照，而不是把它认作真实价值或 GAE 目标的同义量。下表按决策数及三列等权汇总，单位为原奖励尺度的平均绝对偏差：
+
+| 范围 | 原始优势加价值 | 仅硬限幅目标 | 实际旧目标 | 均分候选目标 |
+|---|---:|---:|---:|---:|
+| 全 80 条轨迹 | 36514.465 | 36514.551 | 36673.129 | 36566.543 |
+| 20 条触发轨迹 | 57414.075 | 57414.424 | 58054.917 | 57624.420 |
+| 去掉贡献最大一条后的 79 条 | 36167.211 | 36167.211 | 36287.691 | 36206.672 |
+
+- 20 条触发轨迹中 19 条在三列上均减小绝对偏差；第 16 集 worker1 在三列均反向，均分后平均绝对偏差增加约 210.27。全样本平均绝对偏差减小约 106.59，仅占旧目标偏差约 **0.291%**；去掉贡献最大者（第 19 集 worker1）后仍减小约 81.02，方向不依赖这一条轨迹。全样本带符号平均偏差由旧目标约 +30347.05 变为均分约 +30143.79；仅硬限幅目标已经约 +30042.16。多数偏差先于这次分摊存在，不能把主要价值偏差、中列制动或 E 安全失败归给分摊。
+- **取舍**：存在反复发生的算术额外抬升及方向多数一致、非单极端轨迹驱动的目标偏差变化，可将该候选交单因素设计审查；但现有幅度很小，尚未证明对实际价值拟合、后续策略或整程控制有足够收益。是否值得约 5 小时训练仍须审查与验收，不以 19/20 计数作显著性或开训批准。
+- 已准备 `design_v1.yaml`：同窗新对照沿用 C 末批早停，候选只改分摊分母；同冻结 BC、本地种子 2、规则快供给、串行各 20 集，固定 ep05/10/15/20 整程及原 D4 停点。历史 C 只作参照，不替代同窗对照。保留原优势、原分位数和硬限幅，记录后续联合梯度裁剪、更新量及访问状态变化。20 集仅为有界筛查；最小可辨学习改善没有标定，不设置新阈值、不宣称有统计功效，不自动扩窗。
+- 设计包只含前瞻协议和风险，不含上述结果数字；建包后初检因空数字角色缺 `recomputed.json` 拒绝，随后用空来源复算、刷新 manifest，最终 `check_review_packet.py --kind claims --stage 1 --strict-text` 通过。空来源角色只是构建框架占位，不构成归档数字审计。新旧当前包分别保存为 `packet_submitted/`、`packet_before/`，未丢弃旧包。
+- **独立审查阻断**：实际 `methodologist` 会话 `ses_d403a2cd5ffeR9UaI5sk6nmhtG` 在模型启动时失败：`Model unavailable: opencode-go/qwen3.8-flash`。`session_info.py` 与 `review_session_registry.json` 确认角色、模型、零输入输出 token、成本 0 和 failed 状态；没有报告，不能计为审查通过。失败回执为 `methodologist_start_failure.json`。待可用的独立审查模型及相应授权落实后，从已封存设计包接续，不重复归档诊断；不得以主 Agent 自审代替。
+- 未修改训练源码或配置、未跑环境、未执行优化器更新、未注册任务、未开训或上云，未提交推送。正式实施与启动仍未获批准；第 3、4 步不越过独立审查前置。文档收尾门禁回执见同证据 `check_all.log`、`check_all.exit`。
+
+### 2026-12-29 独立设计审查恢复与第 2 版修订
+
+- owner 指定换用 Alibaba 的 Qwen3.8 Flash；模型目录解析为 `alibaba-cn/qwen3.8-flash`。仅对本项审查显式指定模型，未修改所有角色的默认配置。第 1 版真实会话 `ses_d3f771aceffeNe4ttv9R13HhtZ` 成功返回，`methodologist_report_v1.json` 通过报告契约校验，结果为 0 CRITICAL、4 MAJOR、6 MINOR、5 NOTE，尚未通过；实际角色/模型/成本及公开 prompt 摘要见 `methodologist_receipt_v1.json`、`review_session_registry_v1_completed.json`。模型不可用的原失败记录不覆盖。
+- 四项主要意见已裁决并写入 `review_adjudication_v1.json`：明确单一分母变化必然改变总修正剂量，不主张剂量无关的纯分配收益；明确三个价值头均预测共享编队奖励的折扣回报，不是各列私有奖励；按触发与否、完程与否分四格处理截断回报；预锁失败、未触发、对照未复现、候选未过平台、方向冲突以及仅交 owner 审查的终止分支。即使单次对照方向一致，也不自动替换 C、不扩窗、不宣称统计非劣或稳定学习收益。
+- 保留必要的反裁决：审查建议把 ep05/10 排除于所有门判，与既有安全规则冲突，不采纳；四个固定点仍全部通过 D4，末两点另判平台。折扣 `gamma=0.999` 按通常每秒一次的慢决策使用，不按 0.1 秒物理步使用；约 1000 个慢决策的折扣视界不等于整程视界。截断后未观测奖励有正负，不把零末端自举的偏差方向一律写成低估。没有另设未经标定的暴露比例或效力阈值。
+- 其余修订明确差额公式、先硬限幅后修正且不新增末端重裁剪、共享 BC 参照量及来源、每个训练检查点只做一条确定性 seed0 评估、训练越线单列标签及暴露分母、首次目标/价值梯度/策略更新分歧分别记录，以及真实配置解析至慢 agent 属性与同批目标计算的生效验证要求。以上仅为设计和未来验证契约，不是训练实现改动。
+- `design_v2.yaml` 摘要为 `91dffabe2478bdc097d8734f40e61f2473abd310fbf25e7b2a3d399a9a651e9b`；设计一致性 15 项通过，原 82 份输入未变。第 2 版无结果设计包重新过严格 checker，独立新会话 `ses_d3f71922bffeXBdrl78cH3NGbS` 已启动复审，仅读取第 2 版设计包，不读取本条裁决或归档结果。提交包封存于 `packet_submitted_v2/`；未预判复审结论。
+- 当前仍不实施训练源码修改、不执行优化器、仿真、任务注册或正式训练。设计审查与 owner 实施/启动授权分开；旧约 5 小时只是预算估计，不是已批准运行。第 1 版原件、第 2 版与逐项裁决均保留，不重做归档诊断。
+
+### 2026-12-29 第 2 版复审交回与最终有界修订
+
+- 第 2 版真实独立复审 `ses_d3f71922bffeXBdrl78cH3NGbS` 已交回并通过报告契约校验，0 CRITICAL、5 MAJOR、5 MINOR、5 NOTE。虽然 summary 写 conditional go，仍有明确前置项，不能登记为无条件通过。报告、公开 prompt、真实角色/模型/成本及会话 registry 保存在原证据目录，累计两次有效审查成本约 0.01773 美元；另有一次模型不可用的零成本失败。
+- `review_adjudication_v2.json` 处理全部意见：删除未定义的“暴露不足”执行判据，暴露量如实呈报、是否足够由 owner 裁定；补中断/未完成分支、禁止原地续跑或单臂补跑；正向分支必须提交剂量、暴露和数值改变率，不只提交列距数字；单种子筛查不能直接成为采用或优越性依据。未来另开成对重跑必须另获授权，现窗不自动重试。
+- 不采纳审查建议中的三个越界/错误推论：四个数的 NumPy 线性 2% 分位点为最小值向次小值的 6% 位置，不是 2%；训练只有种子 2，评估种子 0 不是第二个训练种子；不能新增“改变率差一个数量级”停机线或“首次触发即停训”，这些既无标定也改变已定训练预算。训练完成证据与定点评估三件也分开定义，训练本身不要求产出评估三件。
+- 按审查的具体数值风险，仅补做已有缓冲的 dtype/剂量检查，不重新跑环境、策略推理或优化器。`quantization_audit.py` 通过 WSL Conda Python 的 `-I -B` 隔离模式运行；隔离模式避开临时目录同名模块对标准库的遮蔽，没有删除或修改该临时文件。只提取冻结 `ValueNorm` 类作纯数组计算，加载 BC/20 个检查点中的归一化标量，并核对旧归一化统计逐点复现。102 个原始文件前后摘要不变。
+- `quantization_audit.json` 确认实际路径为 **float64 目标修正 → float64 归一化 → float32 拟合张量**。20 条触发段的差额约 6976.41 至 10958388.94，候选逐元素抬升约 0.847 至 1389.953；触发段原始目标比较中 161880 个元素全部改变、零 no-op，归一化后转 float32 也全部改变。原始 ±200000 处的 float32 ULP 不是实际转型位置，不能凭它判断实验无效。80 条原归档均标记 route_end=true，但未来仍保留完程/截断分层，不将该观测写进结果盲设计包。
+- **新增且必须披露的联动**：未触发段的原始修正目标保持不变，但共享 ValueNorm 更新随整批目标变化；同一归档批、相同原控制组归一化前态的解析对照中，未触发部分的 491952 个归一化拟合元素有 491937 个改变。这不是新训练事实，也不是归一化算法被改；它是唯一分母干预的下游后果。不能承诺“未触发段的实际拟合张量不变”或把其后收益只归给触发段。
+- 第 3 版 `design_v3.yaml` 已写清以上协议，删除未定义门槛、预锁七类终止分支、明确先按 done 切段后对合格段取分位数、区分 raw/normalized/cast 目标、固定保守舍入误差容差与逐位 no-op 检查。所有四个 D4 点及末两点平台规则不变；5/10 仅作全量安全/轨迹记录，不能救回末点分支或充当采用收益旁证。预算估计包含八次已定更新点评估，不含准备与另行获准的预检。
+- 第 3 版包 `claims_slow-value-total-correction-design-v3_2026-12-29T06:57:27Z` 过严格 checker；设计一致性 14 项通过。独立会话 `ses_d3f68c5ffffezXlUDOsWlNchuI` 已启动，仅看第 3 版无结果设计包。该轮按已有审查预算作最终有界复核，若仍有授权关键缺口则列明交 owner，不无限迭代。未实施训练代码或注册任务，未开训。
+
+### 2026-12-29 最终设计审查的定点文字收口
+
+- 第 3 版报告返回 0 CRITICAL、1 MAJOR、4 MINOR、10 NOTE，审查者明确无须重做设计，仅剩正向分支逐对比较对象的实质性歧义。原始报告因 `evidence.line` 使用区间字符串未过契约；按规则仅要求同一会话修正格式一次，修正版 `methodologist_report_v3_format.json` 已过契约。初稿、格式修正版及回执均保留，不把格式修正算新方法结论。
+- `design_v3_1.yaml` 将正向提交分支写死：在训练边界 **15、20 各自**，候选官方误差须严格低于同窗对照同边界及共享 BC 标量；两对各自的 MAE 与缺测步数只与**同窗对照同边界同列对**比较，均不得增大，相等允许。MAE 用未舍入有限原值、容许增量为零；缺测是整数且额外容许步数为零。未知/非有限量不得默认通过。BC 的逐对值另行披露，不暗加为此提交分支的第二个比较对象；此项仍是描述性提交筛选，不是学习增益门。
+- 其余文字澄清不改实验结构：平台要求明确逐臂；对照平台不复现是窗口终态分类，不新增训练即时停止，若无 D4/完整性/塌缩/中断等原停点，仍只跑原已授权两臂各 20 集预算作描述，到终态不据失效对照采纳候选。任一原硬停照常立即阻断，不能据该软分支继续。实现前 owner 仍须确认“保留 C 或提交候选作慢基线采用审查”这一决策值得预算；没有此决策用途就不授实施权。
+- 两臂公式摘要改为服从唯一的合格段规范，不能将预期四段硬编码；差额守恒及舍入容差分别按每个合格段、原顺序拼接的整个缓冲定义。明确先做完 C 的训练及 ep05/10/15/20 即时评估后才启动候选，不能训练完再统一补评。未增加训练臂、采样种子、运行长度或新停止线。
+- 第 3.1 版摘要 `8cc3fceb6ab30d99365eae609c53e6d296dd0182f71381bc59bac08b26e6a3b1`；`verify_final_branch.py` 的 17 项合成/一致性检查全部通过，覆盖相等、额外 1 步缺测、NaN、非整数计数、早期 D4 失败优先、控制平台失效及 5/10 描述点不能救回终态分支。该脚本不是训练判决器或新入口。
+- 第 3.1 版结果盲包过严格 checker，封存于 `packet_submitted_v3_1/`。按审查者要求，仅在同一会话对上述比较分支做定点复核，不新增审查角色、不重开整份设计评审。未修改训练源码或配置，未执行仿真、优化器、任务注册或训练；实施、预检和正式启动仍按各自授权处理。
+
+### 2026-12-29 独立设计审查收口，等待实施授权
+
+- 原独立会话的单分支确认已返回，`methodologist_report_v3_1_branch.json` 通过契约：0 CRITICAL、0 MAJOR、0 MINOR、3 NOTE，明确 `M-01-CLOSED`，无需再改比较分支。这是对最后一项 MAJOR 的闭合确认，原完整第 3 版其余评价沿用；不冒充对第 3.1 版重新进行了一轮完整盲审。文字级意见的修订与 17 项合成/一致性验证由执行方如实留痕。
+- 剩余 NOTE 中的系数/列映射已在冻结源码只读核对：`reward_pilot.py` 以 `isfinite(safe_gap_m)` 为有效掩码、误差为 `gap_air−GAP_EFF_MARGIN×safe_gap_m`，环境常数为 1.1；采集器按跟随列索引 1、2 顺序记录。故 pair0 为领航—中列，pair1 为中列—尾列，缺测计数为无效掩码之和，逐对 MAE 与冻结总结器公式相同。源码摘要和定位见 `frozen_pair_metric_identity.json`；这是冻结源的静态核对，实施构建后仍须走真实接口重复验证，不将其冒充运行时生效证据。
+- 总收尾 `design_review_closeout.json` 状态为 **DESIGN_REVIEW_CLOSED_PENDING_OWNER_IMPLEMENTATION_APPROVAL**，当前设计摘要仍为 `8cc3fceb6ab30d99365eae609c53e6d296dd0182f71381bc59bac08b26e6a3b1`。真实会话 registry 保存最终累计成本，三次有效审查合计约 0.03757 美元；同一会话格式重排和分支复核的累计费用不重复相加。
+- 下一动作只待 owner 批准**仅分摊分母的训练实现与离线核验**，不把约 5 小时正式训练一起默认批准。建议该有限实施范围：正规配置解析/registry/慢 agent 的开关生效；同批旧目标复现与候选守恒；标量、短段、不足四段、并列最小值、变长轨迹及优势/RNG 不变测试；核对新构建的双对指标与元数据。不得改变奖励、早停、安全、物理或原数值证据。正式训练另待实现、适用预检与监护就绪及明确启动放行。
+- 数学修正的目标偏差变化较小及不能据此推断策略收益的限制保留；owner 对该筛查是否值得预算仍须留痕。未修改训练源码或配置，未注册任务、未运行环境或优化器、未开训、未上云、未提交推送。最终文档门禁回执为本证据 `check_all_review_final.log`、`check_all_review_final.exit`。
+
+### 2026-12-29 分母有限实施与离线核验
+
+- **授权**：owner 随后回复“批准”，仅承接上次提请的分母修改、正规配置接入与必要离线验证。回执保存于依据目录 `implementation_authorization.json`；原设计及审查收尾保持只读，不改写历史未授权状态。环境 rollout、优化器训练、任务注册和正式启动均未批准。
+- **实施**：只改 `MAPPOAgent` 构造及轨迹修正分母，以及配置覆盖完成后的枚举校验。`algo_params.value_target_allocation` 默认/对照 `legacy`，候选 `conserve_total`；后者分母使用段长乘真实输出列数，标量列数为一。不改硬裁剪、分段、分位数、GAE、优势标准化、归一化算法、早停、奖励、动作、物理或安全；registry 既有参数透传直接适用，不新增死配置或手动注入选择器。
+- **归档核验**：脚本 `scripts/probes/value_target_allocation_offline.py` 经真实 YAML parser、真实构造环境、registry 和复合慢 agent 执行；环境 reset/step、agent update、Adam.step 在核验时硬禁。全部 20 批 / 80 条轨迹：默认与对照旧目标、原始 GAE、标准化优势按 dtype/形状/原始字节核对通过，输入无修改；三组逐调用的 Python/NumPy/Torch CPU 随机状态摘要相同。候选逐元素等于解析公式，逐段及原序整缓冲质量均通过设计的浮点舍入界，触发原始元素 161880 个改变。控制组归一化统计逐集复现，候选仅为同一归档前态反事实；float64 修正/归一化后转 float32，并分别记录触发/非触发段转换后变化。103 项归档输入摘要前后相同。
+- **源核对**：当前慢 agent 与冻结 C 除构造和分母修正两个方法外 AST 相同；registry、双频和评估器正文同冻结源。新构建再次核双对字段、1.1 系数、有效掩码、缺测及 MAE、pair0 领航—中列 / pair1 中列—尾列；三个指标源正文同冻结版本。BC 从真实复合 agent 入口做仅权重 schema 校验，未做 BC 拟合或闭环评估，不将同源核对冒充旧同机确定性验证的自动豁免。
+- **测试**：新增 `tests/test_value_target_allocation.py` 覆盖标量及单列、变长、短段、不足四段、并列最小值、未触发、百段多触发、未结束尾段、实际五列及无后置裁剪、原始/标准化优势、随机状态、输入不变、默认旧路、真实配置透传及枚举拒绝。最终经禁止状态性操作的回归入口运行，合并检查点协议与数值兼容回归 **51 passed in 9.94s**，禁用调用计账为空；凭证 `offline_pytest_receipt.json`、`offline_pytest.log/.xml`。
+- **偏差与处置**：首个核验目录 `_01` 在将复合 BC 误交慢 agent 校验时被正确拒绝，保留 `offline_failure.json`；仅修探针校验入口，`_02` 全通过。补充逐字节核对与转换分层后另建最终 `_03`，不覆盖旧目录。另一次回归误纳 `test_resume.py`，其合成临时模型确实执行优化器步；按已通过源码调用路径共 7 次，不冒称运行时计数。该批 `65 passed` 原 `pytest.xml` 保留但不得当作零更新凭证。已加独立测试入口硬拦环境 reset/step、反向传播、Adam/SGD.step，计账即使异常被测试捕获也让总回执失败；随后 51 项回归零尝试通过。未产生真实 rollout、训练窗口或历史证据修改；不能声称整个会话零优化器步。详见 `scope_deviation.json`。
+- **复验命令**（WSL 项目根，`OMP_NUM_THREADS=1 MKL_NUM_THREADS=1`，Python 为 `/home/chano/miniconda3/envs/traffic_rl/bin/python`）：
+  - `python scripts/probes/value_target_allocation_offline.py --output outputs/logs/review/stage1a_value_target_implementation_20261229_03`，退出 0；复验须换全新目录，原目录不可覆盖。
+  - `python scripts/probes/run_offline_allocation_tests.py outputs/logs/review/stage1a_value_target_implementation_20261229_03`，退出 0；日志和回执独占创建，重验同样须用新证据目录。
+  - Ruff 在现有 WSL/Windows Python、Pyflakes 在 WSL Python 未安装，本轮未安装环境，不声称该静态检查通过；五个实现/验证文件语法检查通过，三个新文件无超过 100 字符行，目标已跟踪文件 `git diff --check` 退出 0。
+- **交回位置**：`outputs/logs/review/stage1a_value_target_implementation_20261229_03/runtime_selector_verification.json`，构建摘要 `688d16b7ddb0072544a9e4088327644d4d14fb93e13397aef1571bc606d15d97`。仅实施与离线核验完成，未注册任务、未开训、未上云、未提交推送。后续仍须实施验收、适用预检及监护、另行启动放行；不恢复失败标签、不重复中列诊断、不自动进入约五小时窗口。
+- **收尾门禁**：`bash scripts/check_all.sh` 退出 0，全部守卫通过；31 条 claim 历史提醒及 9 处过程文档字样提醒不阻塞。回执在最终证据 `check_all_final.log` / `check_all_final.exit`，末次文档更新后另核 `check_all_post_closeout.log`。门禁只检查形式，不替代实施独立验收或训练授权。
+
+### 2026-12-29 分摊实施独立验收
+
+- [设计与审查](../../../outputs/logs/review/stage1a_value_target_basis_20261229_01/)：第 3.1 版与送审设计摘要一致。第 3 版唯一主要问题为逐对比较对象，原审查者在分支报告中确认关闭。[最终实施证据](../../../outputs/logs/review/stage1a_value_target_implementation_20261229_03/)的 14 项产物、305 项构建清单、5 项实施文件与 103 项输入逐项复核摘要相符。以冻结 C 为参照，原有 `src` 下 Python 文件仅慢策略与配置校验有差异。三个构造实例均为规则供给、三价值头、末批早停；仅候选启用均分。20 批 × 3 路的随机状态前后摘要一致。
+- 验收方直接读取本地种子 2 的 C 原始 80 条轨迹，以各自末步为终止，按 `gamma=0.999`、`lambda=0.99` 反向递推折扣回报及原始优势；每集拼接四条轨迹后逐列复算标准化优势。两类优势与记录逐元素一致。每集选择四条限幅后累计目标的最小值，差额按最小与次小差的 6% 计算；核对旧目标和候选累计修正量。20 条触发轨迹有 19 条三列绝对偏差均下降，第 16 集 worker1 反向。全样本目标相对采样折扣回报的平均绝对偏差由 36673.129 降至 36566.543（下降 0.291%）；移除最大贡献的第 19 集 worker1，下降 0.223%。仅硬限幅时为 36514.551，低于两种分摊；不能称均分解决了主要偏差。
+- 从初始均值 0、标准差 1、计数 0 起，每集沿用对照前态，按原 0.98 衰减分算两种归一化结果，与回执的均值、标准差和计数最大差为 0。按单精度位模式复核，触发段 161880 个元素全部改变，未触发段 491952 个中有 491937 个改变。以上为同一历史缓冲上的计算，未执行候选训练。
+- 两份测试明细分开核对。旧续训测试中 3+1+1+1+1 次默认填充优化器状态，属于超范围操作，原件保留；采用带拦截的 51 项回执，零失败、零跳过。该回执中的零次仅按指定入口的拦截记录理解。验收方未重跑测试、环境或优化器。
+- 旧 BC 三次整程的共享误差均为 25.742958162678573 m，权重及采集器摘要与本次相符。首份评估记录 219 项源码中两项与当前不同；旧真实更新比对绑定的 5 项中慢策略一项不同。旧 `stage1a_earlystop.py` 的配置派生、入口校验及 `early_stop_observer.py` 的第二组统计和快照比较均针对原 C/E 对照。离线探针使用解析器覆盖构造慢策略，未走正式训练入口。详见[实施验收与放行边界](../RESULT.md#价值目标分摊实施验收)。
+
+### 2026-12-30 分摊完整范围批准与入口适配
+
+- owner 对明确列出的“入口适配 → 必要有状态预检 → 注册监护任务 → 检查全过后正式启动”回复“批准上述完整范围”。正式窗口仍为本地同机 seed2、同冻结 BC、规则快供给、同末批早停、对照 C 在先与候选 V 在后串行各 20 集，只改分母；含八次固定评估预计约五小时，必要预检另计。批准接受有界筛查价值及最小可辨改善未标定限制，不授权自动采用、扩窗、扩种、上云、重跑或提交推送。授权正文已进入 RESULT，原件 `stage1a_value_adaptation_20261230_030554/owner_authorization.json`。
+- 入口适配保持旧 C/E 校验，仅新 `stage1a_value_s2_…` 使用 C/V 任务类型；候选不是旧 E，不继承整批早停或旧分歧观察器。新入口绑定构建清单、预检、选择器验证与批准摘要，缺项/错配拒绝。实际慢 agent 属性再次核对，非 last 或错误分母立停。
+- 只读观察器记录首次共同采样输入完整摘要、原始目标及共享归一化后的 float32 拟合输入、每步真正使用的目标与触发元素数、裁剪后实际梯度、更新前后权重和固定共同输入上的确定性输出；分别保存首次分歧。原始目标分叉后不继续要求跨臂训练状态相同。每个固定整程前后核完整检查点、优化器、归一化及随机状态不变。所有记录通过同一生产更新路径；不在旁算后冒称已经更新。
+- 验证：WSL 项目根 `python -m pytest tests/test_value_window_entry.py tests/test_value_target_allocation.py tests/test_stage1a_supervision.py tests/test_early_stop_coverage.py tests/test_stage1a_earlystop_entry.py -o addopts= -q --junitxml=outputs/logs/review/stage1a_value_adaptation_20261230_030554/final_pytest.xml`，132 passed in 25.50s。单测含批准范围内的合成更新，非正式窗口；覆盖正确入口、缺少摘要、错早停/分母、第二组提前启动、观察数值中性、候选实际梯度及更新、首次输入失配、评估状态修改拒绝和原监护回归。新文件语法及 100 字符行长通过。
+- 隔离准备：`python scripts/local/stage1a_prepare_value.py --previous outputs/logs/review/stage1a_earlystop_s2_20261228_195324 --evidence outputs/logs/review/stage1a_value_s2_20261230_030554 --authorization outputs/logs/review/stage1a_value_adaptation_20261230_030554/owner_authorization.json`，退出 0。从冻结 C 数值树复制，只叠加 `deployment.json` 列出的 11 项；两组所有输出目录按新标签隔离，BC 原件 SHA 为 `c422d58d…c2b6b8a9`；构建清单摘要 `e572c4f5…befab26e`。旧任务均禁用，回读见 `old_tasks_disabled.json`。当前尚未注册新任务或执行本窗真实预检/训练。
+- 预检适用范围见新证据 `startup_applicability.json`：旧真实更新结论不复用；复用可信四轨迹输入，不重新采样。独立监护就绪后，按当前构建重放完整旧 C/新 C 更新逐位比对及候选实际拟合使用，再做一次当前构建整程 BC；原三次重复确定性只有在本次轨迹和官方结果逐值吻合后才承接。若任一预检失败，原标签保留且不自动重启。
+- 启动前 `bash scripts/check_all.sh` 退出 0，凭证 `stage1a_value_adaptation_20261230_030554/check_all_before_launch.log`。新标签 `schedule.ps1 -Mode register` 注册独立监护与一次性主任务，真实监护于北京时间 03:20 返回 0；`-Mode start` 通过电池双项、唤醒、可用后启动、重试 3、IgnoreNew 和同 boot CLOCK_BOOTTIME 心跳后启动隐藏 VBS。WSL 实际进程核实调度器 PID 690、归档更新预检 PID 724，cwd/argv/出生身份匹配，旧任务均 Disabled；这是有状态预检启动，不是正式训练。机器回执 `supervised_start_receipt.json`、`closer_settings.json`、`active.json`，当前未见固定评估或训练结论。
+- 自主核对回执的十五分钟通知任务 `aut_2c3406167001rN4viFRowIVwpB` 已登记，限定新标签只读状态核对及既有文档收尾，不启动重跑或扩窗；三分钟独立 schtasks 监护继续作为机器闸，不依赖对话在线。十二小时到期只约束该通知，不构成训练墙钟停机线。
+- 归档真实更新预检完成：`last_child.json` 记录 PID 724、rc=0、76.1857 s；`real_batch_replay/selector_verification.json overall_pass=true`。四轨迹长度 2745/2735/2740/2765，共 10985 慢决策。新 C 与冻结 C 完整指标和更新后状态 SHA 同为 `90f8ecd4…30a547`；候选状态不同，实际拟合目标进入已完成更新、三路共同输入已核对、优势逐位相同、GAE 不推进 RNG。当前进程核实唯一总控 PID 690、当前构建整程 BC 采集 PID 767；正式训练尚未开始。该预检状态不用于候选正式初始化。
+
+### 2026-12-30 分摊正式 C 首集采样核实
+
+- 两项有状态预检的真实子退出码均为 0：归档更新重放 76.1857 s，当前构建整程 BC 492.2230 s。新 BC 三件完备并与可信首份原件所有轨迹数组、官方结果及决策区间一致；27406 步、峰值 1384.5019017007467 kN、带内率 1.0、零穿透、最小净空 111.21586306900281 m。共享参考官方误差为 25.742958162678573 m。预检回执 `runtime/outputs/checkpoints/formation_10kt_1plus108/stage1a_value_s2_20261230_030554/value_preflight.json`，SHA `f9d2b841…2e31a86b`；实际选择器验证 SHA `71540e48…628425e7`。
+- 本地北京时间 03:31:47.930，唯一调度器 PID 690 启动正式 C 训练 PID 904；03:32 进入第 1 集 rollout。03:38 用 `/proc` 状态、ppid、出生 ticks、cwd 和完整 argv 核实，不依据日志末行判断存活。四个采样 worker 父进程均为 904 且 CPU 活动正常；训练心跳为第 1/20 集 rollout，不能据此记完成更新。
+- 只读核验 `python outputs/logs/review/stage1a_value_s2_20261230_030554/verify_formal_start.py` 退出 0，产生排他凭证 `formal_start_verified.json`：全部构建文件及 BC 摘要仍匹配，实际训练元数据 `legacy`/`last`，批准、预检、选择器、构建摘要链完整；独立监护同 boot、rc=0。两项 schtasks 均 Ready/最后返回 0，主任务 Ready 只说明隐藏启动器已经返回，训练存活以实际进程为准。
+- 本次只确认“预检 → 正式 C 首集”阶段转换；无 FAILED/STOP/FINISHED，V 未开始，固定点评估尚未产生。未重新启动、重跑、扩窗、扩种、上云、改码或提交。计划当前状态及 RESULT/PROCESS 已同步；文档收尾门禁回执保存为准备证据 `check_all_formal_start.log`。
+
+### 2026-12-30 C 第 5 集固定整程独立读数核对
+
+- 只读运行 `D:\Anaconda\python.exe outputs/logs/review/stage1a_value_s2_20261230_030554/verify_fixed_point.py --arm C --ep 5`，退出 0，生成 `verified_C_ep05.json`。`result.json`、`trajectory.npz`、`intervals.json` 与固定报告均齐；对应 ep5 检查点 SHA 为 `85efb048…60f5eb2`，222 项评估源码及完整构建清单逐项相符。逐对 MAE 和整数缺测由原轨迹重算一致，评估前后训练状态摘要相同。
+- D4：27394 步到终点，峰值 1303.40708861865 kN、带内率 1.0、零穿透、最小净空 110.1658547667248 m；官方误差 24.992702012530394 m，两对 MAE 23.12296628178955 / 30.032834552564072 m，缺测 1331 / 2189 步。只确认安全/完程/完整性，不用早期点判末两点平台或候选收益。
+- 进程核实总控 690、C 训练 904 与四个 worker 仍为原父子链，监护同 boot、rc=0、无异常。训练历史已有 7 条完成记录，心跳为第 8 集采样；无终态标记，V 尚未开始。训练第 3、6 集已有大于 1500 kN 的记录，按原协议在训练历史与逐事件日志单列，未冒充固定 D4 失败或增设停点。本次未启动、重跑、改码或改判据；文档门禁凭证为准备证据 `check_all_C_ep05.log`。
+
+### 2026-12-30 C 第 10 集固定整程读数核对
+
+- 同一只读核验器 `verify_fixed_point.py --arm C --ep 10` 退出 0，凭证 `verified_C_ep10.json`。三件和对应 ep10 检查点 SHA `a469b14c…bfa7ba5a` 相符；222 项评估源码、完整构建摘要、逐对重算及评估前后状态一致。
+- D4：27423 步，峰值 1246.346419527279 kN、带内率 1.0、零穿透、最小净空 110.8938358178857 m；官方误差 25.54440343720705 m，两对 MAE 24.188460344503312 / 29.39194373946492 m，缺测 1487 / 2404 步。仅报告固定点安全/完程/完整性，不以第 5、10 点提前判平台或收益。
+- 现场实际进程为原总控 690、C 训练 904 和四个采样 worker，独立监护同 boot、rc=0；心跳已进入第 12 集采样，V 未启动，无终态标记。本次未启动、重跑、扩窗或改变任何运行代码及判据；文档门禁回执 `check_all_C_ep10.log`。
+
+### 2026-12-30 C 第 15 集固定整程读数核对
+
+- 同一只读核验器 `verify_fixed_point.py --arm C --ep 15` 退出 0，凭证 `verified_C_ep15.json`。三件、对应 ep15 检查点 SHA `00661a3d…256ef375`、222 项评估源码、完整构建及评估前后状态摘要均匹配。
+- D4：27397 步、峰值 1272.9760420779608 kN、带内率 1.0、零穿透、最小净空 112.79104099318647 m；官方误差 25.42161783280792 m，小于共享 BC 25.742958162678573 m。两对 MAE 23.586820117454685 / 29.863023451811305 m，整数缺测 1453 / 2417 步。第 15 点自身 BC 条件成立，但平台还须第 20 点及全部 D4，不作提前终态结论。
+- 原总控 690、C 训练 904 和四个 worker 仍在预期父子链，监护同 boot、rc=0；已进入第 16 集采样，V 未开始，无终态标记。本次未启动、重跑、扩窗或改运行代码/判据；文档门禁回执 `check_all_C_ep15.log`。
+
+### 2026-12-30 C 完成及 V 原定串行转臂核实
+
+- `verify_fixed_point.py --arm C --ep 20` 退出 0，凭证 `verified_C_ep20.json`：27391 步、峰值 1245.3044820055397 kN、带内率 1.0、零穿透、最小净空 115.60949582009926 m；官方误差 25.44544732989319 m，两对 MAE 23.58594629407849 / 29.987310518017722 m，缺测 1470 / 2448 步。三件、检查点 SHA `ea26992d…0340053f`、222 项源码及完整构建、评估前后状态一致。
+- `verify_arm_transition.py` 只读核验退出 0，生成 `C_complete_V_start_verified.json`：C 20 条连续训练历史、20 次完成更新、127 条内轮记录、完成日志及子退出码 0 均齐；四固定点只读凭证全过，第 15/20 点官方误差均不高于共享 BC 25.742958162678573 m，**本窗 C 平台复现**。C 子进程耗时 8721.8147 s；训练越线仍由原始历史/事件日志分列，不作全程安全声明。
+- 原总控 690 于北京时间 05:57:22.696834 按原已批串行流程启动 V 进程 2082。现场核实父子、cwd、argv、出生 ticks，独立监护同 boot、rc=0；V 从同冻结 BC 开始，实际元数据为 `conserve_total`/`last`，当前第 2 集采样。核对未发起任何新任务或重启。
+- V 正式首批共同输入摘要与 C 一致，优势摘要相同；原始目标及归一化/cast 拟合目标不同，且确实进入已完成的优化器更新。首更新中首次价值梯度/权重差在优化器步 1，策略梯度/权重差在步 33，共同固定输入确定性输出差在步 43；这些是独立事件，不混为“第一次变目标就立即改变策略”。仅说明代码路径实际行使，不推出学习收益。后续仍按既定四点/终态规则，文档门禁回执 `check_all_C_complete_V_start.log`。
+
+### 2026-12-30 V 第 5、第 10 集固定整程读数核对
+
+- `verify_fixed_point.py --arm V --ep 5` 退出 0，生成 `verified_V_ep05.json`：27397 步，峰值 1297.4662716295888 kN、带内率 1.0、零穿透、最小净空 119.97002601847635 m；官方误差 25.329921016781366 m，两对 MAE 23.155225938482204 / 30.571645800066708 m，缺测 1501 / 2296 步。三件、检查点 SHA `fefe2482…5ab2dc1`、222 项评估源码及完整构建、评估前后状态一致。
+- `verify_fixed_point.py --arm V --ep 10` 退出 0，生成 `verified_V_ep10.json`：27387 步，峰值 1286.7903724528662 kN、带内率 1.0、零穿透、最小净空 118.56960825028364 m；官方误差 25.24449060311654 m，两对 MAE 23.401334846450272 / 29.89215618074212 m，缺测 1402 / 2274 步。检查点 SHA `f6c3f025…e304fc`，来源、源码、构建及评估前后状态均一致。
+- 现场 V 训练进程 2082、总控 690 及四个 worker 活跃，独立监护同 boot、rc=0、无异常；心跳显示第 14 集采样中，V 尚无终态标记。两个已核固定点只证明各自 D4/完整性，不推出第 15/20 点平台结果或候选收益；本次未启动、重跑、扩窗或改判据。
+
+### 2026-12-30 V 第 15 集固定整程读数及描述性分支核对
+
+- `verify_fixed_point.py --arm V --ep 15` 退出 0，生成 `verified_V_ep15.json`：27411 步，峰值 1319.481765896986 kN、带内率 1.0、零穿透、最小净空 110.37985906382528 m；官方误差 25.684603210533908 m，两对 MAE 23.449004293602986 / 30.744525393912955 m，整数缺测 1473 / 2309 步。三件、检查点 SHA `642a9248…52a9d51`、222 项评估源码、完整构建及评估前后状态一致。
+- 冻结设计描述性提交条件要求闭合集 `{15,20}` 每一点候选官方误差严格低于同点 C 与共享 BC，且两对 MAE/缺测逐项不高于同点 C。V 第 15 点低于共享 BC 25.742958 m，但高于 C 第 15 点 25.421618 m；两对 MAE 为 C 23.586820 / 29.863023 m，缺测 C 1453 / 2417 步，故描述性提交分支已不成立。此结论不触发提前停，继续原已批第 20 点并按终态表分类；不自动采用或扩展。
+- 现场总控 690、V 训练 2082、四 worker 活跃，监护同 boot、rc=0；心跳为第 16 集采样。本次未启动、重跑、扩窗或改判据。
+
+### 2026-12-30 分母筛查终态证据与收尾
+
+- `verify_fixed_point.py --arm V --ep 20` 退出 0，凭证 `verified_V_ep20.json`：27401 步，峰值 1320.9309911373055 kN、带内率 1.0、零穿透、最小净空 112.04686602850416 m；官方误差 24.27423507887517 m，两对 MAE 23.442069398130663 / 28.31920302035381 m，缺测 1445 / 2362 步。三件、检查点、222 项评估源码、构建及评估前后状态一致。
+- 只读终端核验 `verify_terminal.py` 退出 0，生成 `terminal_verified.json`：两臂训练历史各 20 条连续记录且每集四条轨迹到终点，完成日志、20 次完成更新、内轮记录（C 127、V 144）、元数据选择器（C `legacy`/V `conserve_total`，均 `last`、seed2）、四次评估前后状态不变、八份固定点凭证及构建均符合。真实子退出 `train_C`/`train_V` 均 0；`FINISHED` 在，`FAILED`/`STOP` 不在，`active.json` 已清除；监护终态 `formal_training_not_running`、rc=0、anomaly=null，晚于 V 子进程结束。
+- 固定点汇总（官方误差 m）：C 5/10/15/20 = 24.992702 / 25.544403 / 25.421618 / 25.445447；V 5/10/15/20 = 25.329921 / 25.244491 / 25.684603 / 24.274235；共享 BC 25.742958。各点峰值均不高于 1500 kN、带内率 1.0、零穿透、222 项源码与构建/状态核验全过；这里仅固定整程安全，不等于训练采样全程安全。
+- 冻结终态表核对：两臂平台为真（各自 15/20 点均不高于 BC），机制路径行使为真（V 20 次更新均有效，首更新目标原始/拟合变化、价值梯度/权重变更在第 1 步，策略在第 33 步，固定输入确定性输出在第 43 步）。闭合集 `{15,20}` 上，ep15 `official_strict=false`、`pair_mae_not_worse=false`、`missing_not_worse=false`，ep20 三项均 true；`terminal_report.json` 与独立复算一致，决策 `INCONCLUSIVE_OR_CONFLICTING_RETAIN_C`，不自动采用、不扩展，保留既有 C。第 20 点相对 C 的单点改善不挽救第 15 点的冲突，也不构成统计优越性或学习收益证明。
+- 训练越线原样保留：按训练历史，C 第 3/6/15/17/19 集、V 第 4/8/18 集峰值超过 1500 kN；逐事件记录分别为 19 与 10 条，不当作固定 D4 失败、不新增停点，也不据此宣称训练全程安全。终态复核未新增采样、更新或评估。
+- 收尾：同步更新计划当前状态及 RESULT/PROCESS/PROGRESS，运行 `check_all` 门禁；通知任务 `aut_2c3406167001rN4viFRowIVwpB` 已暂停，本标签一次性启动任务与独立监护任务均已禁用并回读为 `Disabled`；未触碰其他任务。本窗口闭环，无重跑、续接、扩窗、扩种、上云或提交推送。
+
+### 2026-12-30 分母筛查独立验收
+
+**保留既有 C。** [本次正式归档](../../../outputs/logs/review/stage1a_value_s2_20261230_030554/)内的[冻结设计](../../../outputs/logs/review/stage1a_value_s2_20261230_030554/design_v3_1.yaml)与独立审查第 3.1 版摘要相同。只读同窗 C/V，训练种子 2、评估种子 0、同一冻结行为克隆起点、规则快供给、末批早停。复核两臂训练历史、退出码、构建、八个固定点的评估三件及权重摘要、源码和评估前后状态。逐步重算各列车钩断面力绝对峰值、官方误差、逐对误差及缺测数，八个固定整程均过 D4。训练越线另见上节。
+
+差值统一为 V 减同集 C；正值表示误差或缺测增加。逐对顺序为领航—中列、中列—尾列。用未舍入值判定。
+
+| 集号 | C / V 官方误差（m） | 官方差（m） | 两对平均绝对误差差（m） | 两对缺测差（步） |
+|---|---|---:|---|---|
+| 15 | 25.421618 / 25.684603 | +0.262985 | −0.137816 / +0.881502 | +20 / −108 |
+| 20 | 25.445447 / 24.274235 | −1.171212 | −0.143877 / −1.668107 | −25 / −86 |
+
+两组末两点均低于共享起点 25.742958 m。候选提交采用审查还要求每个末点的官方误差严格低于同点 C 和共享起点，且每对误差与缺测均不高于同点 C。第 15 集三项均未全过。第 20 集全部满足，不能抵消第 15 集。按冻结终态表判方向冲突，不提交采用审查、不扩训、不自动采用。
+
+- **共同里程复核**：按领航机车位置逐米对齐至 49600 m，每对只用两臂相邻两端目标均有效的区间，插值带符号误差后取绝对值。第 15 集两对共同位置数为 41757 / 39679，差值 −0.215 / +0.992 m；第 20 集为 41965 / 39826，差值 −0.098 / −1.508 m。若再限两对同时有效，第 20 集前一对差值变为 +0.033 m，该微小改善对取样范围敏感。此项不替换正式判据。
+- **实际更新**：逐批按轨迹末步切段，以限幅后累计目标的 2% 分位差复算。C 按段长分摊，V 按段长乘列数分摊，40 批目标均与训练记录逐元素一致。两臂首次输入除组名外相同，均有 20 次完成更新使用触发样本。C/V 优化器步数为 10863 / 12321，后续访问状态已分叉。
+- **离线改善的边界**：各自 80 条训练轨迹按慢决策折扣 0.999、终点零自举重算共享采样回报，按决策和列等权。C/V 仅限幅目标的平均绝对偏差分别为 36514.55 / 36751.05，实际目标为 36673.13 / 36793.45。均分减小了各自记录中由修正新增的偏差，但 V 的总偏差仍较高。两臂采样分布不同，不能把差值归因于分母，也不能把旧 C 同批离线结果外推成控制收益。
+
+### 2026-12-30 12 月 31 日验收项材料核对
+
+按计划 §0.2 的 12 月 31 日验收项，对已有拟合与留出材料、队友 A1、学院 B1 与会议 B2 做只读核对。未启动仿真、训练或评估，未重拟合，未改代码、配置或判据，未提交或推送，未自动采用 V；保留既有 C 与规则快供给。
+
+#### 1. 拟合和留出材料：通过（仅限已有材料核对）
+
+- **起点与共享证据**：`outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500/bc_pair_verified.json` 显示 F/R 慢权重逐位相同（`slow_weights_bitwise_equal=true`，权重摘要 `a8f89dba…`）、慢数据相同（`slow_data_equal=true`，82182 样本），两臂随机流隔离；R 快供给为规则（`R/bc_warmstart_judge.json`：`follower_chase_fast_supply=rule`，`draft_criteria_only=true`，拟合 MSE `0.0001209185` 小于标签方差 `0.00266448`）。R 慢 BC 起点可核，F 额外有独立快 BC。
+- **F 快 BC 的中列、尾列留出（专家输入拟合，非整程接管）**：`F/bc_fast_split.json` 使用连续时间块切分（54 块、split_block 43、留出从第 22016 步开始，holdout 5378 步 / 10756 行）；`F/bc_fast_judge.json` 留出损失有限，开关 BCE `0.01779047` 低于基准率熵 `0.57358527`，开启行速度归一化 MSE `0.00164406` 低于标签方差 `0.01433334`，但 `draft_only=true`、`approved=false`，且 `holdout.top_endpoint_count=0`、`endpoint_generalization="untested"`。中尾列逐列留出读数见 `outputs/logs/review/dual_rate_standardized_fit_20261223_143122/T5/t5_result.json` 的 `model_comparison.holdout.new.by_column_active`：中列开启 1143 行、x MSE `0.00177846`、v MSE `0.168106`、v bias `+0.247447`；尾列开启 1659 行、x MSE `0.00155147`、v MSE `0.146651`、v bias `+0.042292`；留出开关混淆为 TP 2798 / FP 30 / FN 4 / TN 7924。以上只说明专家输入留出上的拟合，不是闭环接管或独立端点泛化。
+- **整程接管另算**：原 F/R 的固定 BC 整程结果见 `outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500/F/eval/bc.json` 与 `R/eval/bc.json`。F：27406 步完程，官方列距误差 `26.506654 m`，峰值 `1365.116 kN`，两对 MAE `23.8917 / 31.6221 m`，两对缺测 `1389 / 2344` 步，审计为学习快供给 54812 行且无规则回退；R：27406 步完程，官方列距误差 `25.742958 m`，峰值 `1384.502 kN`，两对 MAE `21.2960 / 32.7019 m`，两对缺测 `1610 / 2224` 步，审计确认规则快供给。两者均含自身缺测，是固定整程接管点，不能代替专家输入留出，也不作为独立端点证据。
+- **边界与缺项**：`outputs/logs/review/dual_rate_bc_action_audit_20261221_150228/item2_counts.json` 明确 12 月 21 日证据是合成 F 夹具与未训练 D4 归档，不构成真实 F 拟合效果或阈值结论。当前真实 F 留出缺端点样本（0 条）、端点泛化未测，且该判据仅为草案、未获正式批准；这些只记缺项，不触发重拟合，也不用旧学习快策略替代本周规则快供给。验收意见：**通过（仅限已有材料核对）**，缺项保留待后续材料。
+
+#### 2. 队友 A1：待输入
+
+- **交付现状**：`docs/reports/team/xmc/` 只有参考输入包 `A1_A2_20261222/` 与 `A1_A6_inputs_20261225/`；`docs/reports/team/zba/`、`tools/team/xmc/`、`tools/team/zba/` 仅见 `.gitkeep`；未发现 A1 正式交付包、标准 MPC 实现、配置、测试、运行或复核记录。`A1_A6_inputs_20261225/README.md` 明确参考包不含完成版；参考包与负责人输入不计作交付成果。验收意见：**待输入**。
+- **逐项待核清单**（交付后按项核对原始出处、冻结参数与证据，不以建议代替实现）：
+  - 预测输入：每控制时刻的当前状态、已知线路信息（坡度、限速、参考速度表、终点）与禁止未来实测轨迹/未来 leader 状态/未来轨迹及标签文件；要求状态快照契约、时间戳和泄漏反例。
+  - 模型与时域：预测模型、离散/连续形式、视界长度、步长、模型参数与冻结 metadata。
+  - 代价与约束：参考速度跟踪、列间间距误差、相对速度、控制量/平滑代价的权重与形式；速度带、间距、执行器能力/功率/制动约束的显式口径。
+  - 执行指令：逐列（领航/中列/尾列）有符号 ED/牵引与空气制动请求语义、限幅、映射到 `final_edab` 及 1.0 秒控制步在 10×0.1 秒原始步上的零阶保持。
+  - 保护权限：是否经过共同安全层及 `SafetyLayer.protect`、ETCS、`ab_new_source_veto`、MultiLocoController 的 222 秒 AB 充风/保持门；逐层记录请求、控制器输出、环境最终与实际力，禁止绕过安全层。
+  - 求解失败回退：不可行、超时、NaN/异常时的预注册回退路径、次数和步数、是否停止/标记；不得静默用规则控制器冒充 MPC。
+  - 成功率与耗时：`solve_success_rate`、`solve_ms_mean`、尝试次数、回退/不可行/超时计数及统计口径。
+  - 交付与复核：代码路径、测试/小冒烟记录、配置冻结、复现步骤和 A5 复核单字段；缺实现或日志写“未验证”。
+  - 一票退修条件：若依赖未来实测轨迹、绕过共同安全层、沿用旧 Tube MPC/NMPC 或旧基线数字代替，或未提供回退/失败记录，退修并列影响。
+- **1 月 5 日需与另一对照核对的接口差异**（依据参考包 `docs/reports/team/xmc/A1_A2_20261222/task1_standard_mappo_vs_dual.json`、`task2_mpc_interface.json`；当前无正式实现，以下为待核对清单而非已实现结论）：
+  - **critic 结构**：当前 F/R 为 `critic=per_agent`（3 个价值头），ADR-122 的 Standard MAPPO 写 `centralized_scalar`（全局 36 维输入、1 个标量头）；需核对价值头形状、GAE/优势标准化、价值损失分母、ValueNorm 及初始化差异。共享 actor 与慢观测/动作可同源，但完整 checkpoint 的价值头不能逐位同形。
+  - **动作接口**：ADR-122 文字写“连续 ED 残差 + 离散 AB 请求/现有主链配置”，但当前 F/R 强制 `ab_request_mode=continuous`（2 维高斯 [ed_mod, ab_mod]）；离散 AB 是 Normal+Categorical 三分类、log_prob/熵/门控/BC 头均不同，需明确 Standard MAPPO 用 continuous 还是 discrete，不能称同一动作接口。
+  - **快慢周期与快通道**：当前 F/R 均开启 `follower_chase_fast_policy` 与 `follower_traction_handoff`，快观测 8 维、0.1 秒级请求/下界；F 为学习快供给，R 为规则快供给；慢策略为 1.0 秒决策（`decision_interval=10`）保持，但 env 内规则控制器与快回调每个 raw step 仍运行。Standard MAPPO 是否保留快通道、保留规则供给还是学习供给、以及如何避免 0.1 秒规则/快追距改写 1.0 秒 MPC 或 slow 动作，必须先在公共接口上定清。
+  - **BC 初始化**：慢 BC 只优化 policy，共享策略权重/数据/配方可同源；`per_agent` 价值头输出维度 3 与标量 critic 输出维度 1 不同，完整 checkpoint 不能逐位一致，需明确“同一 BC 初始化”的口径及标量价值头的新初始化方式。
+  - **安全层与规则替代**：MPC/Standard MAPPO 是否均走主环境 `SafetyLayer` 与 ETCS/AB veto，是否保留 MultiLocoController 的 222 秒 AB 门（或形成双层保护）；必须逐列记录请求、controller_final、env_final、actual 力和否决原因，不得静默绕过安全层或用规则输出冒充策略/MPC。
+  - **入口、评估与协议**：`reward_pilot.validate_config`/`reward_pilot.design` 当前硬编码 BASE `critic=per_agent`，`dual_rate_pair` 只接 F/R 配对；`evaluate_decompose` 虽支持 probe 读取 scalar critic，但缺稳定 Standard MAPPO baseline 配置/入口/预检与冻结。1 月 5 日还需核对同一 12 维慢观测、奖励、固定 60 km/h 确定性评估、种子/预算、数据/训练协议，以及 1.0 秒控制步与 0.1 秒原始步的计数口径。
+
+#### 3. 学院 B1：待输入
+
+- **证据现状**：仓库内未发现学院通知原件、B1 一页表或提交材料模板；`docs/reports/team/team_B_submission.md` 只是任务单，不是学院书面依据。验收意见：**待输入**。
+- **待核问题**：准确的材料提交截止日、答辩日、允许补交的最后日期及各自出处页码/书面答复日期；提交入口；所需证明类型（区分投稿、评语、录用、检索）；拒稿是否必须附评语、是否认可系统截图；能否补交及最迟日期。上述均无书面原文，不能把预计 4 月中旬的排期假设当截止日。
+- **结题余量**：学院截止日未知，故余量未知，不填零。
+
+#### 4. 会议 B2：待输入
+
+- **证据现状**：仓库内未发现 CISIS、ICMCR、IRCE 的 B2 候选会议比较表、官方链接原文摘录、查阅日期、证据附件或待询邮件；仅任务单列出候选入口（[CISIS](https://voyager.ce.fit.ac.jp/conf/cisis/2027/)、[ICMCR](https://icmcr.org/)、[IRCE](https://irce.org/)），不构成交付证据。验收意见：**待输入**。
+- **逐会待核矩阵**（三会分别补齐，当前均无证据）：
+
+| 会议 | 英文全文/截止时区 | 书面评语可得日 | 出版路径/非强制开放获取 | EI Compendex 证据 | 费用 |
+|---|---|---|---|---|---|
+| CISIS | 待核 | 待核 | 待核 | 待核 | 待核 |
+| ICMCR | 待核 | 待核 | 待核 | 待核 | 待核 |
+| IRCE | 待核 | 待核 | 待核 | 待核 | 待核 |
+
+- **逐会待核问题**：本届常规全文征稿页是否允许 2027 年 3 月提交、准确截止时刻及所在时区、通知日期、是否滚动评审（须有官方链接、原文摘录与查阅日期）；录用与拒稿全文是否都能获得书面评语、何时可见、能否下载（仅有决定日期标未知）；本届出版安排、出版方系列检索说明、往届同系列 Engineering Village 的 Compendex 实际记录或检索号（IEEE Xplore、Scopus 或“提交检索”不能替代，往届不保证当届）；是否有明示非强制开放获取的传统出版路径，以及注册费、超页费、可选 OA 费、报告形式、注册截止和差旅等费用。未确认项需列联系人与下一步，但本轮不代发邮件、缴费或投稿。
+- **结题余量**：学院书面截止日缺，三会书面评语可得日也缺，无法计算“学院截止减评语可得日”的余量；标未知，不以通知日或预计月份填零。节假日外部答复延迟项保持待输入，带至下一周。
+
+#### 5. 汇总：对照缺口与结题余量
+
+| 项目 | 验收意见 | 已核/缺口 | 本轮处置 |
+|---|---|---|---|
+| 拟合和留出 | 通过（仅已有材料核对） | 真实 F 留出为中尾列专家输入拟合；端点 0、端点泛化未测、判据仅草案；整程 BC 点另列且含自身缺测 | 记录缺项；不重拟合，不用旧学习快策略替代规则供给 |
+| 队友 A1 | 待输入 | 只有参考包，无正式实现/测试/运行；上述逐项待核与 1 月 5 日接口差异 | 待交付后核验；触发退修条件即退修 |
+| 学院 B1 | 待输入 | 无通知原件/一页表；截止、入口、证明、评语、补交规则均未知 | 余量未知 |
+| 会议 B2 | 待输入 | 无三会证据包；逐会全文/时区/评语/出版/EI/费用均待核 | 余量未知；不代发邮件、缴费或投稿 |
+
+- **仅做文档与材料核对**：本轮无新增训练、评估、仿真、重拟合或对外动作；保留既有 C 与规则快供给，不自动采用 V；未修改代码或判据，未提交或推送。
+
+## 2026-12-30 跟随列牵引控制权与学习增量核验
+
+只读已有归档；不重跑、不续接失败标签、不扩窗、不扩种、不上云、不提交推送、不自动采用 V。证据目录 `outputs/logs/review/stage1a_follower_traction_authority_20261230_01/`：`analyze.py`、`report.json`、`events.csv`、`release_transitions.csv`、`alignment_5km.csv`、`alignment_both_pairs_5km.csv`、`verification.json`、`input_sha256_before.json`、`input_sha256_after.json`。步号为原始数组 0 起下标，t=步号×0.1 s。
+
+### 起点、同源与留出记录
+
+- 主数据：分母筛查同窗 C 的第 15、20 集固定整程（`fixed_ep15`、`fixed_ep20`，27397/27391 步），共享 BC 整程（`bc_build_check`，27406 步）；第 5、10 集（`fixed_ep05` 27394 步、`fixed_ep10` 27423 步）只作过程与反例。所有结果元数据 `experiment_sha256=f5d606e9...`、`collector_sha256=30ea9a98...`、`physics_version=c9de4f9f7903`、`simulator_model_version=19a5184d1fdd`、`fast_chase_supply=rule`、`ed_mod_coef=0.5`、确定性评估，逐字段一致。
+- C 的暖启动文件 `C/bc_warmstart.pt` SHA-256 `c422d58d...` 与 `bc_build_check` 结果元数据 `checkpoint_sha256` 相同；慢 BC 拟合记录（`outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500/bc_pair_verified.json`、`R/bc_warmstart_judge.json`）显示慢数据 `bc_slow_data.npz` 为单集 82182 行、慢权重与 R 臂逐位相同。**慢 BC 没有训练/留出划分记录**，逐位检查的只是同源与权重一致；已有的 `F/bc_fast_split.json` 是 F 快策略的 54 个时间块草案分割（留出 5378 步/10756 行，`draft_only=true`、`approved=false`，留出端点 0 条），C 用规则快供给、不使用该快权重，不能拿它代替慢 BC 的留出证据。C 自身为 20 集在线训练；已有固定整程评估是独立评估协议，不是 BC 动作留出集。留出记录标缺，不重新拟合。
+- 动作语义：`actions[:, ti, 0]` 为慢策略 `ed_mod`（负=请求牵引），`actions[:, ti, 1]` 为 `ab_mod`；`ti=1` 中列对应领航尾—中列头列对（pair 0），`ti=2` 尾列对应中列尾—尾列头列对（pair 1）。`actions` 相邻变化全部落在 10 的倍数步（1.0 s 决策保持）；`fast_*` 与审计数组逐位一致（差 0），`fast_safety_events` 与逐列安全事件同源。见 `verification.json`。
+- 既有字段口径：`gap_air[:,0]` 与位置差恒等（最大误差 0），`safe_gap_m` 缺测原样为 NaN，未填补。
+
+### 控制链口径与逐列统计
+
+经验证的四段关系（全部 run/列逐位检查，见 `verification.json`）：
+
+1. 慢动作负 `ed_mod` 先进入控制器：请求值 `requested_ed = baseline_ed + 0.5·ed_mod`（最大误差 0）。控制器在循环制动、规则制动/坡度前馈等情况下可给出正 ED；审计 `controller_final_ed` 记录该最终指令。
+2. 牵引移交（`follower_traction_handoff=true`，系数 0.5）：仅当 `ti>0`、**不在循环制动**、控制器最终 ED `<=1e-9` 且 `ed_mod<0` 时，`env_final_ed = 0.5·clip(ed_mod,-1,1)`（所有满足条件步最大误差 0）。其它非循环负请求步，控制器正 ED 原样保留；**循环制动期间负请求全部被挡住**（循环内 `env_final_ed<=0` 步数为 0）。
+3. 安全层：负 ED 进入安全层后，安全修改步恰为被取消的牵引请求步；`env_final_ed>=0` 时实际牵引 >1 N 的步数为 0；`actions_modified` 与取消完全对应（不匹配 0/0）。取消规则事件（可重叠）：中列/尾列主要 `etcs_permitted`、`etcs_ebi`，少量 `coupler_force_limit`。AB 新增源 veto 与牵引无关，单列：中列 veto 为 0，尾列 C15/C20 370/395 步，BC 343 步。
+4. 实际出力：`env_final_ed<0` 且未被取消时才有 `tractive_n>0`；同一保持动作下出力随速度/粘着小幅变化，但与请求变化不是同一回事（反例见下）。所有负 `env_final_ed` 都来自慢策略负请求（`ed_mod>=0` 而 `env_final_ed<0` 为 0 步），未观察到规则自行注入牵引。
+
+| run / 列 | 总步 | `ed_mod<0` 步（%） | 循环阻断 | 非循环负请求 | 其中控制器正 ED 挡住 | 进入 env 负指令 | 实际牵引步 | 安全取消步 | 牵引冲量 kN·s | 峰值 kN |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BC 中列 | 27406 | 8720 (31.8%) | 749 | 7971 | 3351 | 4620 | 3389 | 1231 | 9832 | 88.8 |
+| C15 中列 | 27397 | 14627 (53.4%) | 2678 | 11949 | 7187 | 4762 | 3443 | 1319 | 9455 | 97.0 |
+| C20 中列 | 27391 | 11510 (42.0%) | 2531 | 8979 | 4954 | 4025 | 3148 | 877 | 9324 | 84.9 |
+| BC 尾列 | 27406 | 11796 (43.0%) | 743 | 11053 | 3953 | 7100 | 6025 | 1075 | 28347 | 130.4 |
+| C15 尾列 | 27397 | 20227 (73.8%) | 2920 | 17307 | 8989 | 8318 | 7004 | 1314 | 30270 | 127.0 |
+| C20 尾列 | 27391 | 15471 (56.5%) | 2321 | 13150 | 6087 | 7063 | 5960 | 1103 | 29326 | 126.3 |
+
+- 取消规则事件（`etcs_ebi` / `etcs_permitted` / `coupler_force_limit`）：C15 中列 472/847/154，C15 尾列 803/511/13；C20 中列 408/469/0，C20 尾列 814/289/0；BC 中列 573/658/0，BC 尾列 659/416/2。C15 中列环境负指令的交付率为 3443/4762=72.3%，尾列 7004/8318=84.2%；C20 中列 3148/4025=78.2%，尾列 5960/7063=84.4%。
+- 快通道：规则 b=1 占 C15 中/尾 30.7%/38.3%、C20 31.2%/37.1%，C15 中/尾 b=1 均实际抬高 `v_min_adj`（抬升均值 1.99/2.55 m/s 量级），解码公式与记录逐位一致（最大误差 0）。它在循环缓解门限上是决定性的：C15 中列 14 次释放中 12 次、尾列 15 次中 13 次；C20 中/尾 13/15、14/16；BC 12/13、14/16（若用基础门限 13.889 m/s，列车速度在下限之上、不会在该步释放）。但快通道不直接给牵引：循环期间 `fast_v_req_mps` 变化且 `baseline/actual` ED 不变的步数 C15 中/尾 4380/3548，C20 4417/3590。快通道改变的是缓解/前馈门限，不是实际牵引力。
+- 快通道决定释放的例步：C15 中列第 806 步（t=80.6 s，领航 5.709 km，本列头速 18.002 m/s，基础门限 13.889 m/s、快门限 19.357 m/s）、尾列第 1275 步（t=127.5 s，6.575 km，17.489 m/s，快门限 18.511 m/s）；C20 中列第 805 步、尾列第 1282 步。虽然第 806 步 cyclic 已放开，控制器仍给出正 ED 0.9916，慢策略当步负请求没有变成牵引——这是“释放≠出力”的直接反例。
+- 5 km 分箱在 `report.json` 的 `five_km_bins`。中列牵引主要集中在 25–30 km（C15 108.1 s 连续出力、5035.7 kN·s、峰值 89.8 kN；20–25 km 1762 kN·s、峰值 97.0 kN）；尾列最大贡献段为 30–35 km（C15+C20 约 6.4/7.2 MN·s、峰值 127.0/126.3 kN），20–25、35–40 km 次之。第 5、10 集存在同向过程：例如 C05 中/尾实际牵引 3205/6419 步、C10 3478/6252 步，循环阻断与安全取消同样出现；主判据仍只用 15、20 集和 BC。
+
+### 中列可核时段与受限时段（原始证据见 `events.csv`）
+
+下列均为原始步号区间；C15/C20 的长牵引段在 `cyclic_fraction=0` 下发生：
+
+| run / 列 | 步号（t） | 领航里程 km | 本列车速 km/h | 动作 ed_mod 范围 | 本列对应列对 误差/净空 起→止 (m) | 另一列对 误差 起→止 (m) | 段后 50 步误差变化 (m) |
+|---|---|---|---:|---|---|---|---:|
+| C15 中列 | 13957–15037（1395.7–1503.7 s） | 27.505–29.393 | 59.9→65.0 | −0.387…−0.0092 | 误差 8.64→81.94；净空 139.53→230.58 | 12.57→68.18 | +0.60 |
+| C20 中列 | 13953–15031（1395.3–1503.1 s） | 27.506–29.393 | 59.8→65.0 | −0.354…−0.0069 | 误差 11.66→82.72；净空 139.49→231.85 | 5.60→70.13 | +9.20 |
+| C15 中列 | 10291–10583（1029.1–1058.3 s） | 21.516–21.921 | 46.3→54.2 | −0.312…−0.0096 | 误差 104.34→24.74；净空 186.89→184.53 | 50.68→88.54 | −1.91 |
+| C20 中列 | 10282–10570（1028.2–1057.0 s） | 21.496–21.896 | 46.4→54.1 | −0.244…−0.0342 | 误差 102.42→24.13；净空 186.30→183.54 | 50.23→86.42 | −2.60 |
+
+- 时段内入段差速（前列尾速−本列头速）：C15 中列 13957 段 +0.019→+0.083 m/s（前列仍更快），10291 段 +0.463→−0.651 m/s（本列由慢转快）；C20 中列分别 +0.080→+0.072、+0.440→−0.665 m/s。审计 `grade_permille` 原值 13957 段约 −0.002→−0.011（×1000 即约 −2‰→−11‰ 下坡），10291 段约 −0.011（−11‰）；原始字段名带 permille，但存储值是坡度分数，本表按 ×1000 换算为‰理解。坡段不是这两段的唯一区分量，长牵引段也不保证误差下降（13957 段误差反而大增）。
+
+**中列受限/未判时段**：
+
+- 循环阻断最长：C15 9040–9445（t 904.0–944.5 s，40.6 s，领航 19.32–20.11 km，ed_mod −0.0186…−0.0032，env 指令为正 ED、无牵引；列对误差 46.7→102.2 m）；C20 8863–9309（44.7 s，领航 18.99–19.84 km，−0.0266…−0.00003，误差 18.3→78.6 m）。循环内负请求共 C15 2678/C20 2531 步，全部未进入 env 负指令。
+- 非循环但被控制器正 ED 挡住最长：C15 2760–4030（t 276.0–403.0 s，127.1 s，领航 8.83–10.91 km，ed_mod −0.0081…−0.00028，env 正 ED 0.479–1.0，0 牵引）；C20 3660–4034（37.5 s，10.26–10.92 km，−0.00125…−0.00013，0 牵引）。这些步不是循环制动，但负请求同样不能到达牵引，只有记录到 `env_final_ed` 为正 ED，没有单独的“拒绝原因”字段；归因到规则 ED/坡度前馈而非慢策略否决，属于代码口径推断，门控原因的逐项记录标缺。
+- 安全取消最长：C15 1888–1998（188.8–199.8 s，11.1 s，领航 7.58–7.75 km，ed_mod −0.086…−0.008，env 负请求 −0.043…−0.004，安全事件 etcs_ebi×81、etcs_permitted×30，实际牵引 0，ED 制动冲量 5344.8 kN·s）；C20 1890–2009（12.0 s，领航 7.59–7.77 km，etcs_ebi×92、etcs_permitted×28）。同列另有 1560–1641（C15）/1548–1657（C20）等取消段。
+
+### 尾列可核时段与受限时段
+
+| run / 列 | 步号（t） | 领航里程 km | 本列车速 km/h | 动作 ed_mod 范围 | 本列对应列对 误差/净空 起→止 (m) | 另一列对 误差 起→止 (m) | 段后 50 步误差变化 (m) |
+|---|---|---|---:|---|---|---|---:|---:|
+| C15 尾列 | 14733–15890（1473.3–1589.0 s） | 28.837–30.883 | 58.8→65.0 | −0.525…−0.0509 | 误差 26.11→82.66；净空 137.54→281.93 | 101.46→4.35 | −9.79 |
+| C20 尾列 | 14724–15892（1472.4–1589.2 s） | 28.832–30.896 | 58.9→65.0 | −0.520…−0.0492 | 误差 26.35→92.61；净空 138.49→284.67 | 102.43→−3.58 | −23.38 |
+| C15 尾列 | 20575–21153（2057.5–2115.3 s） | 38.456–39.296 | 41.5→58.7 | −0.372…−0.0148 | 误差 59.77→22.81；净空 128.37→198.31 | 65.58→3.31 | −3.47 |
+| C20 尾列 | 20549–21138（2054.9–2113.8 s） | 38.422–39.282 | 41.9→59.0 | −0.368…−0.0462 | 误差 61.56→23.63；净空 130.75→203.41 | 68.91→−0.18 | −1.45 |
+
+- 尾列最长牵引段：C15 14733–15890 冲量 9897.1 kN·s、峰值 127.0 kN，C20 14724–15892 冲量 9782.9 kN·s、峰值 126.3 kN；第二长段 C15 20575–21153 冲量 4914.8 kN·s、峰值 104.8 kN，C20 20549–21138 冲量 4953.7 kN·s、峰值 102.4 kN。两段入段差速分别为 C15 +0.315→−0.920 m/s、+1.886→−0.486 m/s；C20 +0.280→−0.693 m/s、+1.752→−0.619 m/s。14733 段末误差虽升到 82.66 m，但后 50 步误差回落 9.79 m（C20 回落 23.38 m，其中目标基线变化约 +19.4 m、净空变化仅约 −4.0 m，属目标移动主导，不能记成位置改善）；20575 段误差下降但净空反增约 70 m（目标同期上升约 107 m）。
+- 尾列受限：循环阻断最长 C15 9517–9909（39.3 s，20.25–20.99 km，ed_mod −0.0173…−0.00015，env 正 ED 无牵引，误差起 12.8 m、末端目标缺测）；C20 9511–9899（38.9 s，20.24–20.97 km，−0.0100…−0.0021，误差起 10.3 m，末端缺测）；循环内负请求 C15 2920/C20 2321 步均被阻断。控制器正 ED 挡住最长 C15 3300–4040（74.1 s，9.66–10.93 km，ed_mod −0.0046…−0.00043，0 牵引，误差 10.2→−7.5 m）；C20 8360–8719（36.0 s，18.11–18.73 km，−0.0036…−0.00033，误差 11.9→19.2 m）。
+- 安全取消最长：C15 2081–2180（10.0 s，7.87–8.01 km，etcs_ebi×88、etcs_permitted×12，0 牵引，ED 制动 5105 kN·s），C20 2077–2195（11.9 s，7.86–8.03 km，etcs_ebi×106、etcs_permitted×13，ED 制动 6082 kN·s）；另有 C15 1687–1777/C20 1702–1793（约 9 s，领航 7.27–7.44 km）。
+
+### 反例清单（C15/C20，原始行在 `events.csv`，步级字段可由对应 `trajectory.npz` 直接复核）
+
+1. **同类请求出力不同（循环边界）**：C15 中列 800–809 保持 ed_mod=−0.016801 不变；803–804 有牵引（块内峰值 3.797 kN、冲量 0.758 kN·s），805 循环触发后 env 转正 ED，806 循环已放但控制器仍正 ED 0.9916，实际牵引 0；同一动作跨边界从有→无。C15 尾列 1270–1279（ed_mod=−0.011505，0 出力、cyclic 0.5）、C20 中列 800–809（峰值 4.541 kN）、C20 尾列 1280–1289 同样跨边界。
+2. **请求变化而出力不变（安全覆盖）**：C15 中列 15810–15829（t 1581.0–1583.0 s，领航 30.75–30.78 km）ed_mod 从 −0.0447 加深到 −0.1027，etcs_ebi 20/20 步、实际牵引 0；C15 尾列 16690–16709 从 −0.0627 到 −0.1554、etcs_ebi 20/20；C20 中列 15830–15849 从 −0.0839 到 −0.1551、tail 16820–16839 从 −0.1308 到 −0.1971，均 20/20 步 etcs_ebi、0 牵引。另 C15 中/尾 4380/3548 步、C20 中/尾 4417/3590 步在循环内快 `v_req_mps` 变化而 baseline/actual ED 未变。
+3. **请求不变、出力随速度变化**：C15 中列 10300–10309 保持 ed_mod=−0.3123，实际牵引 95.83→96.98 kN（+1.2%）；C15 尾列 20580–20589 保持 −0.2340，80.21→81.16 kN（+1.2%）；C20 中列 20480–20489 83.95→84.89 kN（+1.1%），C20 尾列 5430–5439 85.91→86.64 kN（+0.85%）。这是同一请求下速度/牵引特性造成的出力差，不是控制权转移。
+4. **同一决策块内部分被安全取消**：C15 中列 1640–1649 保持 ed_mod=−0.009081，8 步被 etcs_permitted 取消、其余步有牵引（峰值 2.23 kN、冲量 0.446 kN·s）；C15 尾列 10–19 保持 −0.004857，峰值 1.21 kN；C20 中列 1650–1659、尾列 10–19 同样。整程此类“部分取消块”：C15 中/尾 119/74 块，C20 59/42 块；完全取消块另计。
+5. **受限请求长期为负仍无牵引**：C15 中列 2760–4030（127.1 s）ed_mod 全负但控制器正 ED 0.48–1.0、0 牵引；C15 尾列 3300–4040（74.1 s）同理。这类时段只能判“请求受限/未进入出力”，不能写成牵引控制成功或失败。
+
+### C 相对 BC 的学习增量（仅实测差异，不作单动作因果收益）
+
+整程官方结果（`result.json` 的 `result` 字段）：
+
+| run | 步数 | 官方列距 MAE (m) | 去除“两对皆缺记 0”步后的 MAE (m) | 分对有效步 |err| 均值 中/尾 (m) | 峰值列距误差 (m) | 最小净空 (m) | 车钩峰值 (kN) | 车钩超限步 | 安全事件 | AB 步 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| BC | 27406 | 25.742958 | 25.931250 | 21.296 / 32.702 | 183.525 | 111.216 | 1384.502 | 27114 | 15571 | 12087 |
+| C15 | 27397 | 25.421618 | 25.718255 | 23.587 / 29.863 | 173.543 | 112.791 | 1272.976 | 20655 | 15268 | 12317 |
+| C20 | 27391 | 25.445447 | 25.750988 | 23.586 / 29.987 | 162.787 | 115.609 | 1245.304 | 19349 | 15622 | 12330 |
+
+- 官方 MAE 比 BC 低 0.321 m（C15）/0.298 m（C20）；但两对同时缺测的步数 BC 199、C15 316、C20 325，官方口径把这些步的步误差记为 0，去掉这些步后优势收窄到 0.213/0.180 m，**官方差里约 0.11 m 来自缺测步记 0 的口径差**，不能全部算成策略改善。C05/C10 只作过程对照：官方 24.993/25.544 m（去缺测 25.290/25.831 m），不并入主表。
+- 按领航列里程 100 m 网格对齐、只取双方同时有效的位置（不跨缺测插值，节点两侧须同列有效）：
+  - C15 中列共同有效 413 点：|err| 均值 C 24.77 vs BC 22.66（Δ +2.11 m，C 更差）；尾列 398 点：C 31.04 vs BC 34.26（Δ −3.23 m，C 更好）。C20 中列 417 点：24.36 vs 22.56（+1.80 m）；尾列 401 点：30.71 vs 34.07（−3.36 m）。
+  - 两对同时有效（C15 365 点、C20 373 点）的 S=(e0+e1)/2、D=(e0−e1)/2 分解：C15 ΔS 有符号 −0.317 m、ΔD +2.037 m；C20 ΔS −0.309 m、ΔD +2.143 m（恒等式残差 0）。即平均误差几乎不变，主要是把两对间的偏移收窄：中列（pair0）变差、尾列（pair1）改善，尾列改善盖过中列恶化。两对同步有效位置上的平均绝对误差改善仅 C15 −0.156 m（按步平均绝对值 −0.046 m）、C20 −0.502 m（−0.438 m），远小于官方 MAE 差。
+  - 5 km 分箱冲突（Δ= C−BC 有符号误差，负=改善）：C15 在 10–15 km 中/尾分别 −2.33/−12.36 m，但 15–20 km 中列 +4.91、尾列 −7.00；20–25 km 中列 +19.22、尾列 −13.99；40–45 km 中列 +0.27、尾列 +3.27；45–50 km 中列 −0.99、尾列 +1.56。C20 在 5–10 km 中列 −1.54、尾列 +0.72；10–15 km −1.95/−4.02；15–20 km +4.31/−3.68；20–25 km +18.58/−19.47；30–35 km +0.65/+1.58（与 C15 同段 −1.21/−1.89 方向相反）；45–50 km −0.16/−3.21。两列在 20–25 km 的冲突最强，且 C15/C20 在 30–35 km 不稳定。
+  - 结论边界：C 与 BC 从第 0 步动作即不同（C15/C20 相对 BC 的最大动作差 0.00616/0.00294），之后闭环轨迹逐步分叉；以上只是按里程对齐的实测相关差异，不是同状态配对反事实，不能归因到某一个慢动作或某一次牵引。没有同状态记录，不能写单个动作的因果收益。
+- 缺测（`safe_gap_m` 为 NaN）单列：C15 中/尾 1453（5.3%）/2417（8.8%），C20 1470（5.4%）/2448（8.9%），BC 1610（5.9%）/2224（8.1%）；出现区间数 76/87、54/76、70/97，最长连续 250/326、243/326、240/311 步；首末领航里程 C15 中 6.36–49.48 km、尾 7.20–49.24 km。缺测时本列车头均速略高（C15 中 17.16 vs 有效 16.50 m/s；尾 17.00 vs 16.48），前车头均速略低（15.91 vs 16.57；15.82 vs 16.60），仅是相关，不是原因；缺失机制没有记录，保留未知、不填补，也不以缺测差值写学习收益。
+
+### 验证、缺口与交回边界
+
+- `verification.json` 的总检查 `overall_ok=true`：运行前后输入 SHA-256 未变；5 个 run 的元数据同源、动作 10 步保持、官方指标复算一致、`gap_air` 与位置恒等、快通道解码恒等、请求-基线恒等、牵引移交恒等、循环期间无负 env 指令、取消与安全修改完全对应、`env>=0` 时无牵引、安全事件同源、两对 S/D 恒等式残差 0。核心脚本只依赖 numpy/json/csv/hashlib，未导入仿真、策略或优化器；不重跑、不续接、不扩窗、不扩种、不上云、不提交推送。第 5、10 集只作过程反例检查，未改动 C/V 终态、未重启任务。
+- 未知/缺口：① 慢 BC 没有训练/留出划分记录，留出动作与端点泛化未测；② `safe_gap_m` 缺测原因及为何两对同时缺测率不同未记录；③ 非循环负请求被控制器正 ED 挡住时没有逐项“拒绝原因”字段，只能由审计指令和源码分支识别，未做在线探针；④ 已验收的中列制动区段未重做，只作参照；本轮不启动牵引撤销专项、交叉评估、扩种、阶段 1b 或任何新运行。
+- 本轮未修改训练/评估代码、配置、判据或正式物理，只新增上述只读分析目录与三份回执记录；后续若需新运行或新分析专项，等 owner 另批。
+
+## 2026-12-30 跟随列牵引控制权独立验收
+
+**归档核验通过，按计划停止。** 中列、尾列均有实际牵引控制权。两个末点相对行为克隆起点（BC）均为领航—中列误差增大、中列—尾列误差减小。保留 C 与规则快供给。现有证据不能把改善归给一次牵引，也未证明稳定学习增益或规则快供给响应不足。下列复算及勘误优先于上一节的文字解读，原件保留。
+
+**来源。** [交回材料](../../../outputs/logs/review/stage1a_follower_traction_authority_20261230_01/)的 22 项输入与分析前后摘要一致。[分母筛查同窗 C](../../../outputs/logs/review/stage1a_value_s2_20261230_030554/)训练种子 2，BC 与四个检查点均为本地确定性整程，评估种子 0。五份权重、配置、采集器与 222 项源码摘要逐项对应；第 5、10 集仅核过程。原 F/R 慢样本的观测、动作及样本权重逐元素一致，按数组名、类型、形状和内容重算摘要相符。R 起点与本窗 BC 权重文件相同。慢策略无独立留出记录，F 快策略留出不适用。
+
+### 牵引请求与实际出力
+
+按 0.1 秒原始步核对两列。慢动作负值既可调低电制动，也可在允许时转为牵引。五条轨迹中，实际牵引均有对应的慢动作负值，处于循环制动外、控制器电制动指令不高于 1e-9、环境已发牵引指令且安全层未取消。实际正牵引均超过 1 N。分母取全部慢动作负值步时，下表回答的是这些步中有多少出现了牵引，不能把其余步都算成控制失败。
+
+| 整程 | 中列实际牵引步 / 慢动作负值步 | 尾列实际牵引步 / 慢动作负值步 | 中列 / 尾列牵引冲量（kN·s） |
+|---|---:|---:|---:|
+| BC | 3389 / 8720 | 6025 / 11796 | 9832 / 28347 |
+| C 第 15 集 | 3443 / 14627 | 7004 / 20227 | 9455 / 30270 |
+| C 第 20 集 | 3148 / 11510 | 5960 / 15471 | 9324 / 29326 |
+
+**反例。** 领航约 27.5–29.4 km，中列最长连续牵引在 BC 已有 109.0 秒，C 两点分别为 108.1、107.9 秒；前一对首末误差三次均增大。尾列约 28.8–30.9 km 的最长牵引在 BC 也已出现。第 15 集尾列第 20575–21153 步，后一对误差从 59.77 降至 22.81 m，实际净空却增加 69.95 m，动态目标增加约 107 m。三条轨迹从首步动作就有差异，缺少相同入段状态下只改变牵引的对照。
+
+### 列距复算与回执勘误
+
+逐步用净空减去安全距离的 1.1 倍。官方口径先平均有效列对的带符号误差，再取绝对值；两对都缺测时记零。BC、C 第 15、20 集分别有 199、316、325 个这样的步。仅作敏感性检查，去掉各自双缺测步后，C 相对 BC 的改善从 0.321 / 0.298 m 收窄至 0.213 / 0.180 m。样本覆盖不同，不能据此估算缺失位置的真实误差。
+
+按领航位置插值带符号误差，再取绝对值。每对要求双方相邻两个端点都有效。下表为 C 减 BC 的平均绝对误差差值，单位 m；正数为恶化。百米网格沿用交回口径，逐米网格仅查敏感性。
+
+| 检查点 | 百米网格：前一对 / 后一对 | 逐米网格：前一对 / 后一对 | 20–25 km 百米网格：前一对 / 后一对 |
+|---|---:|---:|---:|
+| 第 15 集 | +2.112 / −3.225 | +2.004 / −3.338 | +18.583 / −15.587 |
+| 第 20 集 | +1.798 / −3.362 | +2.031 / −3.365 | +15.600 / −21.467 |
+
+- **误差方向。** 复算 40 行逐对及 20 行双对分箱。上节把带符号差为负解释为改善，须改看绝对误差。例：30–35 km 第 15 集前一对百米网格带符号差 −1.212 m，绝对误差差却为 +0.210 m，逐米又变为 −0.845 m。该段前一对方向对网格敏感。双对共同有效百米位置上，逐点两对误差之差的一半取绝对值后，均值变化为 −0.015 / +0.166 m，不支持“两对偏移均收窄”。同位置上先平均两对带符号误差再取绝对值，变化为 −0.046 / −0.438 m，第 20 集改善幅度大于当集官方差。
+- **安全修改范围。** 仅在环境已发牵引指令的步内，安全修改与牵引取消完全对应。第 15 集中列还存在 6681 个未发牵引指令却有安全修改的步。不得从总修改数反推取消量。
+- **车钩计数。** 原表的 27114 / 20655 / 19349 是全列各车钩断面绝对力超过内部 1000 kN 目标的累计次数，同一步可计多次。按同一步任一断面超过该值去重为 1976 / 1890 / 1671 步。三次固定整程均未超过 1500 kN 验收安全线。此处不改变训练越线记录。
+- **规则快供给。** 150 次循环缓解的索引与轨迹相符。第 15 集中列、尾列分别有 12/14、13/15 次缓解时，列首速度高于未额外抬升的缓解门限；第 20 集为 13/15、14/16。仅作当步门限比较，不能推出取消规则后的闭环收益。第 15 集中列、尾列全步平均额外抬升 2.121 / 2.409 m/s，开启步平均 6.909 / 6.296 m/s。上节 1.99 / 2.55 属 BC 全步均值。
+- **事件顺序。** 核对 160 行事件的牵引冲量、峰值及首末误差。第 15 集中列 800–809 步确有牵引转零；两个末点所举尾列跨缓解块全程为零。上节四个保持动作的力值按最小到最大排列，实际首末均下降，例如中列 10300–10309 步为 96.98→95.83 kN。第 15 集尾列 20575–21153 步按冲量排第二，按持续时间排第二的是 10369–10957 步。事件表段后冲量字段含段末本步，共 51 个采样值，不按后续 50 步冲量引用。
+
+本次仅验收既有证据。慢策略留出、逐步缺测原因和部分电制动拒绝原因仍缺；无补跑、牵引撤销专项或阶段 1b。后续按[主计划](../../PROJECT_PIPELINE.md#全项目七日安排)核对正式对照接口及外部材料。
+
+## 2026-12-30 慢策略分叉与制动权限初核
+
+**来源**：[早期 H1](../../../outputs/checkpoints/formation_10kt_1plus108/handoff_traction_s2_20261218_100404/H1/)与[分母筛查 C](../../../outputs/logs/review/stage1a_value_s2_20261230_030554/)。两次均为本地训练种子 2、固定初速 60 km/h、评估种子 0 的确定性整程。两窗配置、源码和采集器摘要不同，不能作为续训与连续训练的单因素实验。
+
+| 已查对象 | 观察 | 尚不能确定 |
+|---|---|---|
+| 训练历史与损失表 | 前 11 集共有字段除耗时外逐行相同，第 12 集起多项不同。[恢复记录](../../../outputs/checkpoints/formation_10kt_1plus108/handoff_traction_s2_20261218_100404/resume.json)与 ADR-130 记录 H1 从第 11 集检查点恢复 | 摘要相同不能证明权重、优化器、归一化和随机状态逐项相同；恢复与分叉时间相邻，原因未判 |
+| 固定整程轨迹 | BC、第 5 和第 10 集的动作、净空、安全距离及中尾列牵引力数组分别一致；第 15、20 集均不同 | 无第 11、12 集固定整程，不能据此指定首次控制变化的集号或时刻 |
+| H1 相对自身 BC | 第 15、20 集官方误差分别下降 5.04%、11.54%；各自有效步的前一对平均绝对误差分别下降 0.925、0.943 m，后一对下降 1.669、4.473 m | 第 5、10 集前一对均恶化。[H1 对 H0 原判](../../../outputs/checkpoints/formation_10kt_1plus108/handoff_traction_s2_20261218_100404/H1_vs_H0.json)仅一个点通过绝对条件，保留 `FAIL_MULTI`。相对自身起点的改善不能证明正式比较优势 |
+| C 的空气制动请求 | 由四个固定更新点的原始动作每 10 步取一次，三列合计 32889 个决策，均未越过控制器施加或抑制阈值 ±0.15。H1 同四点也无越阈 | 规则、充风和安全门仍会改变实际制动。不能把策略未主动请求解释为无空气制动，或据此判断减压档位不足 |
+
+**历史反例**：按 ADR-112/113，四档直接控制的两个试验组均破安全门，不能把失败单独归因于档位。[离散请求与探索先验对照](../../../outputs/checkpoints/formation_10kt_1plus108/p3_ab_prior_s2_20261217_215302/)两组各自的 BC 和四个固定点均只选跟随规则，原判见 ADR-128。[早期 H1 的追距抬升消融](../../../outputs/logs/review/handoff_traction_20261218/chase_lift_ablation_20261219/chase_ablation_summary.json)中，移除抬升使四个更新点整程误差全部增大。这些证据分别限制对直接操纵、请求表达和规则作用的解释，不能推定进一步移交一定有效或无效。
+
+## 2026-12-30 慢策略训练分叉核验
+
+只读本地归档与离线复算；不加载训练流程、不构造环境采样、不运行优化器、不重评、不改代码或配置、不注册任务、不上云、不提交推送。证据目录 `outputs/logs/review/stage1a_branch_divergence_20261230_01/`：`analyze.py`、`report.json`、`training_ep12_first_diff.csv`、`training_episodes_compare.csv`、`eval_runs_metrics.csv`、`eval_alignment_5km.csv`、`eval_control_5km.csv`、`verification.json`、`input_sha256_before.json`、`input_sha256_after.json`。所有步号为原始数组 0 起下标；固定整程 t=步号×0.1 s；网格间隔 100 m。
+
+### 来源、版本、起点与恢复
+
+- 归档：早期 H1 `outputs/checkpoints/formation_10kt_1plus108/handoff_traction_s2_20261218_100404/`（`H1/`、`resume.json`、`resume_plan.json`、`H1_vs_H0.json`、`inputs.json`、`fingerprint.json`）；分母筛查 C `outputs/logs/review/stage1a_value_s2_20261230_030554/runtime/outputs/.../C/`（仅用本窗 C，不混入 V 或早停窗同名 C）。
+- 机器/运行时：H1 `fingerprint.json` 记录 WSL2、i5-13420H、Python 3.10.20、torch 2.5.1+cu121、numpy 2.2.5，`/home/chano/miniconda3/envs/traffic_rl/bin/python`；C 归档无单独 fingerprint 文件（标缺），但其 `metadata.json`/启动记录显示同一 conda 环境、同一 Python 3.10.20、`device=cpu`、`omp_num_threads=1`。
+- 核心设置一致：seed 2、decision_interval 10、n_env 4、env_type fleet、obs env、reward env_default、algorithm mappo、critic per_agent、gamma 0.999、gae_lambda 0.99、learning_rate 2e-5、epochs 10、batch_size 128、clip_epsilon 0.15、entropy_coef 0.005、value_coef 0.5、max_grad_norm 0.5、warm_start true、bc_episodes 1、bc_epochs 6000、bc_max_steps 31500、init_speed_kmh 60、simcase official、physics_version `c9de4f9f7903`、simulator_model_version `19a5184d1fdd`、reward_schema `v10-valid_l1-w24-ref0-under10`。所有元数据中除名称/目录/恢复源/新增字段外，无其他数值配置差异（`report.json` 的 `metadata_config_diff.non_logging_numeric_config_diffs` 仅 `hyperparameters.name`）。
+- 已知配置差异（不能误当作数值主因）：C 多 `follower_chase_fast_policy=true`、`follower_chase_fast_supply=rule`、`algo_params.early_stop_coverage=last`、`value_target_allocation=legacy`、`fast_learning_rate=2e-5`、`probe_online_diag=false` 及 fast-chase 观测/审计字段；H1 旧配置无这些键。C 的规则快供给判别式（`gap_err>25 m`、`v_req=clip(lead+0.8,v_min,v_max)`、`decoded=max(coord_vmin, v_req_clip-v_min)`）与旧 `lean_chase` 分支默认参数（deadband 25 m、delta 0.8 m/s、同 clip）相同；第 1–11 集全部动作/奖励/执行逐位一致，支持这些差异在前 11 集没有改变数值路径，但 H1 旧源码无归档副本，不能作逐行排除。
+- 源码身份（按 `inputs.json` 与 `runtime_manifest.json` 的 SHA-256，共 218 个共同文件、15 个哈希不同）：物理/安全/控制核心 `train_env.py`、`multi_loco_controller.py`、`safety_layer.py`、`train_dynamics/train.py`、`train_dynamics/braking.py`、`metadata.py`、`trainer/resume.py` 等哈希相同。哈希不同 15 个：`run_training.py`、`scripts/local/handoff_pair.py`、`scripts/probes/paired_reward_collector.py`、`src/algorithms/base_agent.py`、`mappo_agent.py`、`src/environments/train_fleet_env.py`、`src/evaluation/evaluate_decompose.py`、`src/trainer/config_schema.py`、`decision_trace.py`、`logger.py`、`parallel_rollout.py`、`registry.py`、`reward_pilot.py`、`specs/fleet_spec.py`、`train_runner.py`；C 另有 230 个新增双频/阶段 1a 文件。H1 只有文件哈希（`inputs.json`），没有 runtime 源码副本；这些关键哈希在现有 git 历史中未找到匹配 blob，H1 的元数据 `git_commit=0b7b499` 不能单独当源码版本（该提交早于 handoff 实现提交）。C 有 `runtime/src` 副本且与 `runtime_manifest.json` 逐文件一致。因此 H1 与 C 的精确源码行级差异未知；已核相同部分与文件级哈希差异，未把日志/审计字段差异当作数值差异。
+- 起点 BC：H1 `bc_warmstart.pt` 与 C `bc_warmstart.pt` 文件大小/整文件 SHA 不同（920160 vs 923552 B，旧/新 schema 元数据不同），但数值张量比较无显著差异（policy/value 等；差异仅为 `dual_rate_signature` 13 项、`fast_chase` 1 项、`torch_rng_device` 1 项）；两窗 BC 固定整程数组逐位相同，指标相同（官方列距 25.742958 m）。可核的共享起点是同一数值 BC，不是同一文件字节。
+- H1 恢复证据：`resume.json` 两次记录均在 `common_ep=11` 选择 `mappo_fleet_ep11_dec_ad2_cp_seed2.pt`（14:07:29 与 14:20:42）；实际 `H1/results/run.log` 显示第 11 集 13:41:20 完成、13:41:21 保存 ep11，14:21:26 新进程启动，14:21:28 日志显示 `done_ep=11`/源 ep11/`weights_only=False`，14:21:31 从 ep11 加载并生成 4 个新 worker，随后 14:33:37 完成第 12 集。H1 ep11 文件 SHA-256 `5683e5dd...`、mtime 13:41:21；C 为单进程连续 20 集（03:31 启动、worker 一次创建、无 ep11 恢复）。
+- 最后数值一致点：H1 与 C 的 ep1–ep11 checkpoint（逐集加载）在 policy、value、optimizer、value_norm、reward_rms 及 np/py/torch RNG 状态上全部一致（哈希不同仅来自元数据/签名/`torch_rng_device` 记录）；ep11 两者 `training_step=11`、优化器 step 均为 5063、`value_norm_count`/`reward_rms_count` 相同。ep12 起不同于所有上述组件（ep12 policy 最大差 0.004837、value 最大差 0.013922；优化器 step H1 5913 vs C 5923，差值由该集轨迹批次数不同而来，二者都从 5063 继续，不是重置为 0；ep15 后优化器 step 差随早停/轨迹数扩大）。`H1/results/run.log` 恢复后第 12 集无 KL 早停日志，C 第 12 集有 `epoch 10/10` KL 早停记录，但两者此时轨迹已不同，不能把该差异反推为恢复故障。
+
+### 逐进程首次可见差异
+
+- 训练历史/loss/奖励分项 CSV：第 1–11 集共有字段除 `time_s` 外逐行相同；第 12 集起不同字段为 `reward`、`peak_coupler_kN`、`violations`、`gap_min_m`、`overspeed_car_steps`、`speed_mean_kmh`（12–20 集）及 `total_loss_k`、`gap_err_mean`（13–20 集），loss/奖励分项其余字段从第 12 集起不同。代表值：第 12 集 H1/C reward −362085.6/−363798.6、peak 1348.7/1357.1 kN、viol 102438/97739；第 15 集 reward −398393.1/−393345.7、peak 1496.8/1573.4；第 20 集 reward −349488.2/−319748.0、peak 1476.8/1495.4。
+- 采样轨迹：前 11 集 4 条 worker 的所有共有字段逐位相同（含 `window_steps`、`terms`、`reward`、`value`、`gae_raw`、`advantage`、`target`、`action`、`executed`、`baseline`、`valid_pairs`、`ab_branch`；worker seeds 分别 200xxxx 同值、终止 `done`/`route_end` 相同）。第 12 集 4/4 worker 首次出现差异：
+
+| worker | H1/C 决策数 | H1/C seed | 决策0 action/value | 决策0 reward（C−H1） | 决策0 分项差异 | 首个 action 差异决策（首差幅） | 首个 executed 差异原始步 | 首个 baseline 差异原始步 | valid_pairs 首差原始步 | ab_branch 首差原始步 |
+|---:|---:|---:|---|---:|---|---:|---:|---:|---:|---:|
+| 0 | 2754 / 2748 | 2001117 / 2001117 | 相同 / 相同 | −0.298721 | gap_eff −0.189006、coupler_peak −0.109805、rel_anchor +9e−5 | 决策1（4.5e−4） | 10 | 12 | 1154 | 4081 |
+| 1 | 2666 / 2719 | 2001118 / 2001118 | 相同 / 相同 | +0.004602 | gap_eff −0.035363、coupler_peak +0.039903、rel_anchor +6.2e−5 | 决策1（4.2e−4） | 10 | 10 | 1077 | 4532 |
+| 2 | 2691 / 2698 | 2001119 / 2001119 | 相同 / 相同 | +0.027287 | gap_eff +0.000473、coupler_peak +0.026583、rel_anchor +0.000231 | 决策1（3.9e−4） | 10 | 10 | 1279 | 2900 |
+| 3 | 2748 / 2746 | 2001120 / 2001120 | 相同 / 相同 | −0.056945 | gap_eff −0.072947、coupler_peak +0.01574、rel_anchor +0.000262 | 决策1（4.1e−4） | 10 | 11 | 2754 | 3571 |
+
+- 四个 worker 的共同模式：决策 0 的慢动作与 value 完全相同，前 10 个原始步的 `executed` 和 `baseline` 也完全相同；但决策 0 的 `terms`/reward 已不同（主要在 `gap_eff`、`coupler_peak`、`rel_anchor`）。第一个慢动作差异在决策 1（原始步 10 起，首差约 3.9e−4～4.5e−4），`executed` 首差均在原始步 10；`baseline` 首差在 10–12；`valid_pairs` 首差在 1077–2754 步；`ab_branch` 首差在 2900–4532 步；轨迹长度和终止点不同（H1/C done 末索引：2753/2747、2665/2666、2690/2697、2747/2745）。第 13–20 集所有 worker 从决策 0 起 action 即不同、executed 首差原始步 0，长度也全部不同（详见 `report.json` 的 `training_decisions.by_episode`）；第 12 集是首个可见分叉点，不是更新后才分叉。
+- 采样先于更新：决策 0 未做第 12 集任何更新，动作/价值相同而环境即时 reward 已不同，说明分叉来自采样环境的隐藏状态/响应，而不是第 12 集优化器更新或早停规则先改动。按 C 运行时源码核对，`TrainDynamics.set_initial` 重置位置、速度、`_acc0` 与空气制动状态，但不刷新 `dynamics.grade`；`TrainFleetEnv._reset_once` 用 `set_initial` 设置新起点后直接返回 obs；`_get_obs_decomposed` 的 base12 观测不含坡度；`step_vehicles_ed_ab` 在步进末尾才调用 `_update_grade_from_profile()`，因此 reset 后第一步仍使用上一集结束时的 `grade`。C 的 4 个 worker 进程连续复用 20 集，H1 在第 12 集恢复时新建 4 个 worker：H1 第 12 集首步使用新进程构造时的坡度，C 第 12 集首步使用第 11 集结束时遗留的坡度，足以在动作相同的首步产生不同动力学/reward，并在决策 1 造成微小动作差后逐步放大。该代码路径在 C 运行时源码可复核，`parallel_rollout.py` 亦注明 reset 间存在底层残留状态；H1 旧 `train_fleet_env.py` 源码未归档，无法逐行确认其 reset 是否同样未刷坡度，且决策记录没有坡度/环境隐藏状态逐时快照，故这是与数据一致的强候选机制（推断），不是直接实测的单变量因果证明。
+
+### 固定整程：两对列距、控制链与安全对照
+
+- 同点同数组核对：H1 与 C 的 BC、第 5、第 10 集固定整程 `trajectory.npz` 与 audit 数组逐位相同（shape/value diff 均 0；结果指标相同）；第 15、20 集轨迹长度不同（H1/C：27419/27397、27409/27391），数组形状不同且按原始步不可直接逐位比较。BC 官方指标 25.742958 m，H1/C BC 相同。
+- 固定点指标（官方 `gap_err_mean_abs_m`、去除两对皆缺记 0 步后的 valid-only MAE、分对有效步 |err| 均值、缺测步、安全与完程）：
+
+| run | 步数 | 官方 MAE m | valid-only MAE m | 两对皆缺步 | pair0/pair1 有效步 |err| 均值 m | pair0/pair1 缺测步 | 车钩峰值 kN | 车钩超限步 | 安全事件 | AB 步 | 最小净空 m | 峰值列距误差 m |
+|---|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| BC（H1/C 同） | 27406 | 25.742958 | 25.931250 | 199 | 21.296 / 32.702 | 1610 / 2224 | 1384.502 | 27114 | 15571 | 12087 | 111.216 | 183.525 |
+| H1 ep15 | 27419 | 24.445282 | 24.643914 | 221 | 20.371 / 31.033 | 1460 / 2219 | 1410.576 | 27921 | 16165 | 12075 | 109.286 | 190.849 |
+| C ep15 | 27397 | 25.421618 | 25.718255 | 316 | 23.587 / 29.863 | 1453 / 2417 | 1272.976 | 20655 | 15268 | 12317 | 112.791 | 173.543 |
+| H1 ep20 | 27409 | 22.772579 | 22.943342 | 204 | 20.352 / 28.229 | 1419 / 2328 | 1303.333 | 19942 | 16623 | 11713 | 110.744 | 197.526 |
+| C ep20 | 27391 | 25.445447 | 25.750988 | 325 | 23.586 / 29.987 | 1470 / 2448 | 1245.304 | 19349 | 15622 | 12330 | 115.609 | 162.787 |
+
+- 第 5、10 集（H1=C）官方 MAE 24.992702、25.544403 m；第 15、20 集 H1 相对自身 BC 官方分别降 5.04%、11.54%，C 分别降 1.25%、1.16%；H1 相对 C 分别低 0.976、2.673 m。H1 优势不是缺测记 0 造成：H1 两对皆缺步 221/204 少于 C 316/325；valid-only MAE 仍为 24.644/22.943 vs C 25.718/25.751；但 H1 ep15 的车钩峰值 1410.58 vs C 1272.98 kN、车钩超限步 27921 vs 20655、最小净空 109.29 vs 112.79 m，安全代价更高；H1 ep20 车钩峰值 1303.33 vs C 1245.30，超限步 19942 vs 19349，安全事件 16623 vs 15622。两窗四个固定点均完程、band_rate=1.0、rear_end=0，车钩峰值均 <1500 kN。
+- 训练越线单列：H1 训练历史峰值 >1500 kN 的集为 [3, 6]；C 为 [3, 6, 15, 17, 19]（前两集为分叉前共有记录）。H1_vs_H0 原判保留 `FAIL_MULTI`（4 个配对点仅 1/4 满足逐集绝对条件，需 ≥3/4），本表不重判 H1 对 H0，也不把对自身 BC 改善当作正式对照优势。
+- 按领航里程 100 m 网格共同有效点对齐（只取双方同时有效的相邻网格点，不跨缺测插值；表中均值为绝对误差均值，Δ=前项−后项，负值表示前项误差绝对值更小）：
+
+| 比较（前项 vs 后项） | pair0 共同网格 / 前项均值 / 后项均值 / Δ | pair1 共同网格 / 前项均值 / 后项均值 / Δ | 两对共同网格 / ΔS / ΔD / 步均绝对误差差 |
+|---|---|---|---:|
+| H1e15 vs Ce15 | 416 / 21.66 / 25.59 / −3.93 | 402 / 32.45 / 30.66 / +1.79 | 373 / −1.588 / −2.617 / −1.753 |
+| H1e15 vs H1BC | 415 / 21.78 / 22.62 / −0.84 | 405 / 32.42 / 33.67 / −1.25 | 373 / −2.178 / +0.629 / −1.897 |
+| Ce15 vs H1BC | 413 / 24.77 / 22.66 / +2.11 | 398 / 31.04 / 34.26 / −3.23 | 365 / −0.317 / +2.037 / −0.046 |
+| H1e20 vs Ce20 | 420 / 21.44 / 24.99 / −3.54 | 395 / 28.95 / 30.76 / −1.81 | 372 / −2.811 / −0.832 / −2.589 |
+| H1e20 vs H1BC | 416 / 21.56 / 22.57 / −1.01 | 401 / 28.87 / 33.49 / −4.62 | 372 / −3.277 / +1.964 / −3.125 |
+| Ce20 vs H1BC | 417 / 24.36 / 22.56 / +1.80 | 401 / 30.71 / 34.07 / −3.36 | 373 / −0.309 / +2.143 / −0.438 |
+
+- 5 km 分箱的方向冲突（`eval_alignment_5km.csv`）：H1e15 vs Ce15 中列在 15–20、20–25 km 分别改善 6.46、27.82 m（绝对误差），但尾列在 10–15、15–20、30–35 km 分别恶化 6.05、4.91、8.84 m（尾列整体 +1.79 m）；H1e15 vs H1BC 两对总体均改善，但尾列 30–35 km 仍恶化 6.76 m，中列 35–40 km 恶化 1.16 m。H1e20 vs Ce20 两对总体均改善（中列 −3.54、尾列 −1.81 m），但仍有局部反向：中列 35–40 km +2.38 m、尾列 30–35 km +2.66 m、45–50 km +1.81 m；H1e20 vs H1BC 尾列 20–25 km 改善 18.90 m、40–45 km 改善 16.22 m，但 30–35 km 恶化 3.83 m。C 相对 BC 的已知方向（中列 +2.11/+1.80、尾列 −3.23/−3.36）复算一致。**最强反例**是 H1e15：虽然官方/valid-only 总体优于 C，且中列显著优于 C，但尾列相对 C 总体更差 1.79 m（30–35 km +8.84 m），且车钩峰值/超限步/最小净空安全代价均更高；因此不能用“H1 两个末点都更好”描述其相对 C 的逐对后果，也不能把 H1 的改善写成无代价或全对全里程改善。
+- 控制链对照（固定整程；同前表口径：`env_neg` 为环境负 ED 指令，`delivered/canceled` 为其实际牵引/安全取消步；冲量为 kN·s，ED/空气为对应分项冲量 kN·s）：H1e15 中列 `em_neg=17780`、控制器正 ED 挡住 `8883`、`env_neg=5202`、实际牵引 3408 步/冲量 9467.7/峰值 92.7 kN、安全取消 1794 步；C e15 中列 14627→7187→4762→实际牵引 3443/9455.1/97.0 kN、取消 1319。H1e15 尾列 `em_neg=20359`、正 ED 挡住 9668、`env_neg=7949`→实际牵引 6378/29494.3/134.5 kN、取消 1571，ED/空气冲量 931818/1078153；C e15 尾列 20227→8989→8318→实际牵引 7004/30270.1/127.0 kN、取消 1314，ED/空气 894622/1110602。H1e20 中列实际牵引 3354/8930.5/88.0 kN、取消 1689；C e20 中列 3148/9323.6/84.9 kN、取消 877。H1e20 尾列实际牵引 6107/25598.1/129.7 kN、取消 1379，ED/空气 934466/1069271；C e20 尾列 5960/29326.2/126.3 kN、取消 1103，ED/空气 935026/1071140。即 H1 固定点不是简单“给更多牵引”：ep15 中列牵引冲量相近但安全取消多 475 步、尾列牵引冲量更少；ep20 尾列牵引冲量少约 12.7% 而列距误差更低；同时 H1 ep15 制动分项/安全代价更大，逐项控制权仍按控制权核验的口径（循环、控制器正 ED、安全取消）分开，不能把相关当单步因果。
+- 固定整程的首次/持续差异：H1e15 vs Ce15 与 H1e20 vs Ce20 规定性评估从原始步 0 起 `actions`、`env_final_ed`、`controller_final_ed` 即不同；`safe_gap_m` 步 0 不同、`gap_air` 步 1 首次不同；中列 ED/空气力步 1 起不同、尾列 ED/空气力步 12–14 起不同；尾列牵引力步 12/13（1.2–1.3 s）首次不同，中列牵引力步 297（29.7 s）首次不同。两窗评估均为确定性开环轨迹，无同状态配对控制，故只作控制后果描述，不作单动作归因。
+
+### 结论边界、缺口与回执
+
+- **问题回答**：最后能确认一致的是第 11 集保存的数值状态（policy/value/optimizer/value_norm/reward_rms/RNG 全同；ep11 训练汇总同）与第 1–11 集四条采样轨迹（全字段同）。首次可见差异在第 12 集决策 0：动作与 value 相同、前 10 原始步执行命令相同，但环境即时 reward/`gap_eff`/`coupler_peak`/`rel_anchor` 已经不同；决策 1 起 action 才出现 10⁻⁴ 量级差异。定位到的是**采样阶段环境状态/响应分叉**，不是第 12 集更新规则或恢复文件选择错误；C 运行时中 reset 后首步使用旧 `dynamics.grade` 的路径是与数据一致的强候选机制，但 H1 源码未归档、无环境状态快照、不能运行探针，故该单一变量仍属推断。
+- **控制意义**：H1 的固定点优势主要落在官方/valid-only 总误差和 pair0（尤其 20–25 km），但 ep15 相对 C 的 pair1 尾列更差、30–35 km 局部恶化，且车钩峰值、超限步、最小净空代价更高；ep20 两对总体更好但局部仍有反向。C 相对 BC 为 pair0 差、pair1 好；H1 相对自身 BC 两对总体改善但同样含局部恶化。两者均只完成单种子 2、单一训练窗、同一评估初速/种子 0；没有证据把 H1 的末两点逐对改善归因于可复核的学习机制、某条慢动作或单次采样噪声变化。保留为“单种子归档线索”，不提出新设计、不筛选历史权重、不复刻恢复或重启。
+- **可排除/不能排除**：能排除的是 BC 数值不同、ep11 checkpoint 数值不同、第 1–11 集已有动作/奖励差异、第 12 集才发生的更新或早停先动（动作/价值在更新前已开始分叉）；不能排除的是 H1 旧源码与 C 的 `train_fleet_env.py` 等 15 个文件差异中未归档的代码变化、reset 残留状态的具体单一变量、以及后续固定点差异的真实因果机制（无同状态对照）。
+- **缺口**：H1 没有 runtime 源码副本，15 个差异文件只能保留哈希差异（第 12 集后的源码差异未知）；H1 旧 `inputs.json` 不包含 C 新增的 decision 定位字段（`decision_head_position_m` 等），训练期只能比对动作/奖励/执行等共有字段；无环境隐藏状态逐时快照、无第 11/12 集固定整程、无同状态配对反演；H1 无 `train_limit_violations` 对应文件，训练越线仅按 `train_history` 峰值列出；C 无独立机器 fingerprint 文件；`resume.json` 14:07:29 第一次未形成训练日志，其失败细节未知。以上均不补跑、不重评、不跨组回填。
+- **验证**：`outputs/logs/review/stage1a_branch_divergence_20261230_01/verification.json` 的 `overall_ok=true`（运行前后全部输入 SHA-256 未变；BC/ep5/ep10 数组逐位一致；H1/C ep1–11 checkpoint 数值一致、ep12 显著不同；ep1–11 全部共有决策字段一致，ep12 四 worker 决策 0 action/value 一致而 reward 不同、前 10 原始步 executed/baseline 相同、action 于决策 1 首差；固定点官方指标复算一致且全部完程/band1/rear0/peak<1500）。脚本只读，未导入仿真或策略模型，未执行更新。文档门禁 `bash scripts/check_all.sh` 回执 `outputs/logs/review/stage1a_branch_divergence_20261230_01/check_all.log`。本轮到此停止。
+
+## 2026-12-30 慢策略分叉独立验收
+
+**采样分叉定位通过，单因和收益归因未判，本项结束。** 下文订正[执行方记录](#2026-12-30-慢策略训练分叉核验)与[原始交回](../../../outputs/logs/review/stage1a_branch_divergence_20261230_01/)，保留原件。继续使用既有 C 和规则快供给，H1 对 H0 维持 `FAIL_MULTI`。没有新的实验执行单。
+
+### 最早可核实的分叉
+
+- 复算交回清单的 269 个输入摘要，与前后清单均相符。核 [H1](../../../outputs/checkpoints/formation_10kt_1plus108/handoff_traction_s2_20261218_100404/H1/) 和[分母筛查 C](../../../outputs/logs/review/stage1a_value_s2_20261230_030554/) 元数据和日志：训练种子 2，四个采样进程。H1 从第 11 集完整加载后另建四个进程；C 从 BC 载入权重，连续训练。保存文件中的随机状态不包含完整采样环境。C 缺独立机器指纹。
+- 逐项读两侧 BC 及各 20 份逐集检查点。前 11 集共有策略、价值、优化器、归一化和随机状态相等，优化器均走到 5063 步。训练历史除耗时外、损失及奖励表的同期共有字段一致。两边各 80 条轨迹均核过决策长度、最后短窗、终止和奖励总项；前 44 对全部共有数组逐位相同。
+- **第 12 集四条轨迹的首秒内已有差异。** 种子、首次动作、价值和原始步 0–9 的基准与执行指令相同；首个决策窗的奖励差（C 减 H1）依次为 −0.298721、+0.004602、+0.027287、−0.056945，来自列距、车钩峰值及相对速度相关项。动作和价值首差在决策 1，执行指令首差在原始步 10。两版记录器均按窗累加奖励，**不能细化到第一个 0.1 秒，也不能认定首秒实际力相同**。第 12 集更新和早停发生在此后，排除其为首差来源。不能排除未记录的环境状态、采样或计分实现差异。
+- 当集决策共 10859 / 10911 条，每批 128 条时每轮 85 / 86 批，与优化器步数升至 5913 / 5923 相符。第 12 集保存的 NumPy 随机状态不同，Python 和 PyTorch 随机状态仍分别相同。第 13–20 集各进程均从决策 0 出现动作差；其中 5 对决策数相同，第 13 集进程 1 连原始步数也相同。
+
+### 实现证据和勘误
+
+1. **源码可追溯范围。** C 冻结清单 448 项全部匹配；两份清单共有 218 项，其中 15 项摘要不同。按同路径检查可达 Git 历史，分别核 LF 与 CRLF 后，5 项可匹配 H1：训练入口、基础智能体、配对调度、决策记录和奖励试验模块。H1 决策记录对应 `cc744a86bcd3f2ce73b3f82203d11acfacf015c5`。其余 10 项在此范围未匹配，含编队环境和并行采样；不能以提交号代替原运行版本。
+2. **位置与线路数据。** C 冻结版 `train_fleet_env.py:1541–1565` 重新摆放各列；`train.py:428–435,458–473,1124–1128` 显示位置重设时未同步刷新坡度和曲线半径，积分后才一起刷新。两者均进入力学计算。C 四个进程第 11 集末次决策的领航位置均超过 49.58 km，第 12 集首决策均回到 4.30 km。新建环境在初次摆车时也可能沿用构造位置的线路数据，不能把它当正确参照。冻结版与工作区的编队环境、单列环境、动力学、线路剖面及并行采样五份源码摘要相同。固定评估采集器在步进后重算坡度力和曲线阻力，不能提供训练首步积分前的快照。**可确认刷新时序有缺口；不能确认 H1 当时的输入、哪一项引发分叉或该问题带来了收益。**
+3. **空气制动与终止。** 原脚本对字符串数组展平取首差，下标混入列号。按时间轴再按列复算，进程 0–3 的空气制动分支首差为原始步 **1360 中列、1510 尾列、966 尾列、1190 中列**（从零计），均晚于首秒。进程 1 的 H1/C 终止决策索引为 **2665 / 2718**。
+4. **固定评估。** 这是随状态重新决策的确定性闭环。BC、第 5、10 集逐位一致限于两侧共有的 52 个轨迹字段和 18 个审计字段，C 另有 25 个轨迹字段。第 15、20 集两组领航电制动力和速度从步 0 已不同，中列电制动和空气制动力从步 1 不同，中列实际牵引到步 297 才首次不同。仅凭牵引差不能解释此前的净空变化。
+5. **车钩口径。** `viol` 是超过内部 1000 kN 目标的断面累计次数。第 15 集 H1/C 为 27921 / 20655 次，按三列任一断面超目标去重后为 **1868 / 1890 步**；第 20 集为 19942 / 19349 次、**1660 / 1671 步**。H1 两点的峰值更高、最小净空更小，但超目标时间更短。两窗 BC 和全部固定点均按 60 km/h、评估种子 0 安全完程；训练越过 1500 kN 的集号另计，H1 为 3、6，C 为 3、6、15、17、19。
+
+### 两对列距的共同里程复核
+
+整程官方误差按每步有效列对带符号误差先平均再取绝对值，两对皆缺记零。去掉双缺测步后，第 15、20 集 H1 仍低于 C。下表改看逐对绝对误差，取领航里程 4300 至 49600 m、间隔 100 m，两侧相邻原始步均有效才内插净空与动态目标。每对单独取共同有效点，差为前者减后者，单位 m。末列在同一里程按 H1、C、BC 三者均有效重算，区间左闭右开。
+
+| 集 | H1 减 C，前／后对 | H1 减自身 BC，前／后对 | C 减自身 BC，前／后对 | 20–25 km 前对，H1 减 BC／C 减 BC |
+|---|---:|---:|---:|---:|
+| 15 | −3.93 / +1.79 | −0.84 / −1.25 | +2.11 / −3.23 | −3.16 / +18.58 |
+| 20 | −3.54 / −1.81 | −1.01 / −4.62 | +1.80 / −3.36 | −3.33 / +15.60 |
+
+末列两次各有 43 个共同点；改用逐米网格分别为 −3.09 / +17.44、−3.22 / +15.88 m。**该段前对差距主要来自 C 相对 BC 的退化。** 在该段以外，按 H1、C 两者共同有效百米点，前对差仅 −0.96 / −0.91 m。第 15 集 H1 后对整程仍差于 C，逐米网格也差 1.61 m。第 20 集 H1 尾列牵引冲量较小，两对误差却均较低。这个单种子结果不能证明增加牵引、重启采样或移交制动权限能稳定改善列距。
+
+## 2026-12-30 起点与前对退化核验
+
+只读本地冻结副本、线路表与既有评估原件，离线复算；未构造或步进环境、未策略推理、未重评、未训练、未改代码/配置、未注册任务、未上云、未提交或推送。证据目录 `outputs/logs/review/stage1a_start_and_frontgap_20261230_01/`：`analyze.py`、`report.json`、`start_table.csv`、`start_terminal_bounds.csv`、`start_consist_expected.csv`、`c_training_decisions_summary.csv`、`alignment_100m.csv`、`range_summary_100m.csv`、`segments_100m.csv`、`keypoints.csv`、`range_direction_1m.csv`、`segment_1m_checks.csv`、`missing_intervals.csv`、`control_timeline_18_21km.csv`、`control_event_intervals.csv`、`traction_opportunity_mid.csv`、`safety_transfer_metrics.csv`、`comparison_selected.csv`、`verification.json`（`overall_ok=true`）、`input_sha256_before/after.json`、`check_all.log`。原始输入前后 SHA-256 一致；C 冻结清单 448 项全匹配。
+
+### 起点查表（C 第 1 集与第 11→12 集）
+
+- 配置与线路表：`consist_preset=10kt_1plus108`（1 机车 + 108 货车，109 车，车钩自由长 12 m）、3 列；`grade_profile=shuozhou_ningwuxi_beidaniu_49km`、`route_end_m=49600`、起点固定 4300 m、决策间隔 10 步（0.1 s/步）×4 worker；线路表 50 个坡段、32 个曲线段。`GradeProfile.grade_at` 返回 ‰/1000，本表换算为‰；曲线取 `[start,end)`，重叠取更晚起点，直线/区间外为 `inf`（标量接口 `None`）。`TrainDynamics._spacing` 构造位置为车头 0、车尾 −1296 m（每车 12 m）；`TrainEnv.__init__` 在构造位置调用 `set_grade_profile`，因此构造位置全列坡度 −1.5‰、曲线直线。`set_initial`/`set_initial_speed` 不刷新坡度/曲线，`TrainFleetEnv._reset_once` 摆车后不补刷，`step_vehicles_ed_ab` 到步末才刷新。
+
+C 四个 worker 第 1 集和第 12 集首决策位置完全相同：`[4300.0, 2875.3208603898147, 1450.6417207796294] m`，首速均为 60 km/h。第 11 集末次决策前位置/速度、实际窗口步数与完程标记：w0 `[49588.708858, 48163.826716, 46733.785514]` / `[56.0017, 56.2979, 56.6962] km/h` / 末窗 8 步 / 总原始步 27288；w1 `[49589.282710, 48152.322687, 46708.791963]` / `[57.9001, 59.2225, 59.1512]` / 7 / 26917；w2 `[49599.471930, 48193.324703, 46782.468905]` / `[47.4153, 48.4358, 47.8849]` / 1 / 27211；w3 `[49592.097075, 48149.017192, 46691.459066]` / `[56.4735, 59.1104, 56.5996]` / 6 / 26486。四者 `done[-1]=true`、`route_end=true`。末次决策前位置不是终止位置；终止位置只作可证区间（末速+剩余窗 T、宽松加速度上界 2.0 m/s²；领航另受 `route_end` 约束 ≥49600 m）：w0 t1–t3 `[49600, 49601.794]`、`[48163.827, 48176.977]`、`[46733.786, 46747.025]`；w1 `[49600, 49601.031]`、`[48152.323, 48164.328]`、`[46708.792, 46720.784]`；w2 `[49600, 49600.799]`、`[48193.325, 48194.680]`、`[46782.469, 46783.809]`；w3 `[49600, 49601.869]`、`[48149.017, 48159.229]`、`[46691.459, 46701.252]`。区间跨段处保留多值：仅 w1 中列跨 48161.36 m 段界（−8.3 或 −6.5‰），w0/w2 中列 −6.5‰、w3 中列 −8.3‰；中列曲线均为 R500；尾列（t2）均为 −12‰、R500；领航（t0）均为 −1.5‰、直线。全列可能值集合见 `start_terminal_bounds.csv`（如领航全列 −6.5/−2.5/−1.5‰、曲线 500/1000/直线；中列有 −12/−10.5/−8.3/−6.5‰、曲线 500/直线；尾列 −12/−10.6‰、500/直线）。
+
+逐列车头起点查表（`start_table.csv`；四个 worker 重复同一位置/期望值，差异只在复用路径的 w1/w3 中列可能集合；“首步实际读值”四列均缺失，无积分前快照，固定评估为步后记录不得回填）：
+
+| 路径 / 列车 | 位置原始记录 (m) | 按当前位置应有值（车头） | 按重置路径推导值（车头） | 首步实际读值 | 全列应有值 vs 推导值（不匹配车数，坡度/曲线） |
+|---|---:|---|---|---|---|
+| 第1集新建 / t0 | 4300.000 | −10.2‰ / 直线 | −1.5‰ / 直线（构造位置） | 缺失 | 109 / 43（全列期望 −10.2、−6.2‰，曲线 800 或直线） |
+| 第1集新建 / t1 | 2875.321 | −6.2‰ / 直线 | −1.5‰ / 直线 | 缺失 | 109 / 89（期望 −10.0、−9.0、−6.2、−1.3‰，曲线 400 或直线） |
+| 第1集新建 / t2 | 1450.642 | −1.3‰ / R400 | −1.5‰ / 直线 | 缺失 | 76 / 40（期望 −5.0、−1.5、−1.3‰，曲线 400 或直线） |
+| 第12集复用 / t0 | 4300.000 | −10.2‰ / 直线 | −1.5‰ / 直线（上一集终止位置） | 缺失 | 109 / 43（复用全列可能 −6.5/−2.5/−1.5‰，500/1000/直线） |
+| 第12集复用 / t1 | 2875.321 | −6.2‰ / 直线 | w0,w2 −6.5‰/R500；w1 −8.3 或 −6.5‰/R500；w3 −8.3‰/R500 | 缺失 | 109 / 89（全列可能 −12/−10.5/−8.3/−6.5‰，500/直线；w3 无 −6.5‰） |
+| 第12集复用 / t2 | 1450.642 | −1.3‰ / R400 | −12‰ / R500（四个 worker 相同） | 缺失 | 109 / 40（全列可能 −12/−10.6‰，500/直线） |
+
+- 两条路径分别对照应有值：新建 3 列车车头坡度全不符（12/12 行），车头曲线仅尾列不符（4/12 行）；复用 3 列车车头坡度全不符（12/12 行），车头曲线中、尾列不符（8/12 行，领航直线相符）。即使两路径推导值相同（如领航均为 −1.5‰/直线），也与应有 −10.2‰ 不符；不能以“两路径一致”代替“与当前位置一致”。
+- 起点缺证：C 训练首步实际读到的 `grade`/`curve_radius` 无归档快照，标未判；H1 无冻结运行时副本，不能由 C 反推其首步实际值。固定评估轨迹的坡度/曲线阻力为步后记录，不能充当训练步前状态。
+
+### 前对退化：百米共同有效网格、逐米复核与区段
+
+主比较为 C15、C20 分别对自身 BC，另列 H15、H20 反例和 C05、C10 早期同现象。定义 `gap=gap_air`（前列尾−后列头）、`target=1.1×safe_gap_m`、`e=gap−target`、`|e|` 的组间差 `da=|e_run|−|e_BC|`（正=run 更差）；带符号差 `se=e_run−e_BC=dg−dt`，其中 `dg=gap_run−gap_BC`、`dt=target_run−target_BC`。网格为领航 4300–49600 m、间隔 100 m，逐点要求双方相邻原始步均有效；不跨缺测插值。百/逐米均用同一口径；1 m 网格覆盖与符号统计见 `range_direction_1m.csv`、`segment_1m_checks.csv`。
+
+百米网格分组均值 `da`（m，正=较 BC 恶化；括号为共同有效点数）：
+
+| run | 对 | 15–20 km | 20–25 km | 25–30 km | 30–35 km | 整程 |
+|---|---|---:|---:|---:|---:|---:|
+| BC | — | — | — | — | — | 基准 |
+| C15 | 前/后 | +5.467 (46) / −6.354 (44) | **+18.583 (43)** / −15.587 (41) | −0.172 (50) / −0.332 (50) | +0.210 (44) / −2.906 (41) | +2.112 / −3.225 |
+| C20 | 前/后 | +4.860 (46) / −4.633 (44) | **+15.600 (43)** / −21.467 (41) | +0.444 (50) / −0.140 (50) | +0.070 (43) / +1.961 (43) | +1.798 / −3.362 |
+| C05 | 前/后 | +4.963 (46) / −7.781 (40) | +16.347 (43) / −15.964 (42) | −0.039 (50) / +2.210 (50) | −2.718 (43) / −3.049 (43) | +1.534 / −2.858 |
+| C10 | 前/后 | +4.256 (46) / −5.591 (44) | +18.123 (43) / −19.254 (42) | −1.678 (50) / −0.851 (50) | +0.848 (44) / +3.354 (42) | +2.305 / −3.600 |
+| H15 | 前/后 | −0.997 (46) / −1.111 (45) | −3.220 (44) / −12.570 (44) | −0.553 (50) / +1.536 (50) | −0.571 (43) / +6.756 (43) | −0.837 / −1.247 |
+| H20 | 前/后 | −0.996 (45) / −3.582 (42) | −3.567 (44) / −18.899 (40) | +0.300 (50) / +0.616 (50) | −0.632 (44) / +3.828 (43) | −1.009 / −4.618 |
+
+- 覆盖/缺口（C15、C20 前对）：15–20 km 覆盖 46/50=0.92（缺 15.0、15.4、15.8、16.2 km），20–25 km 43/50=0.86（缺 20.5–20.7、20.9–21.2 km），25–30 km 50/50=1.0，30–35 km 44/50（C15）与 43/50（C20），缺测多为孤立百米点；后对 15–20、20–25 覆盖 40–45/50，同样保留缺口，不填补。1 m 网格前对覆盖率 C15：15–20 0.943、20–25 0.856、25–30 0.980、30–35 0.911；C20：0.933、0.850、0.983、0.872。1 m 分组均值 C15 前对为 +6.449、+17.416、−0.745、−0.845 m；C20 为 +5.823、+16.306、−0.355、+0.174 m。25–30 km（C20）和 30–35 km（C15）均值方向对网格/覆盖敏感，且 30–35 km 后对 C15/C20 方向相反（−2.906/+1.961），只能作为局部反向/未判，不能作稳定改进。
+
+**重点段（20–25 km）最大累计正差连续段**。C15 为 **19.1–20.4 km**（14 个百米点，`da` 和 +810.69 m、均 +57.91、最大 +123.35 m@20.4），C20 为 **19.2–20.4 km**（13 点，和 +818.56、均 +62.97、最大 +124.52 m@20.4）；段右端均被 20.5 km 缺测截断，左端为方向改变（C15 18.8–19.0 为负，19.1 转正 +0.35；C20 18.9–19.1 为负，19.2 转正 +4.27）。两段与 20–25 km 的交集均为 20.0–20.4 km 的 5 点：C15 和 +528.11、均 +105.62；C20 和 +533.72、均 +106.74。逐米复核：C15 段内 1301/1301 个共同有效 1 m 点均为正（最小 +0.349、最大 +128.016 m）；C20 段内 1201/1201 全为正（最小 +4.272、最大 +129.263 m），100 m 方向不是单点假象。同一 19.1–20.4 km 区间在前对上的其他 run 均值：C20 +58.39、H15 −1.71、H20 −2.52、C05 +56.85、C10 +54.58 m；同一 19.2–20.4 km 区间：C15 +62.33、H15 −1.81、H20 −2.60、C05 +61.53、C10 +59.09 m。缺测后另有 21.3–22.0 km 连续正差段：C15 8 点、和 +168.74；C20 8 点、和 +159.99；逐米 C15 701/701 正、C20 698/701 正（3 个反向点最小 −0.81 m）。所有连续正/负段及起止边界在 `segments_100m.csv`，未删去小段与反向段。
+
+- 15–20 km 入段已有净正差（C15 均 +5.467、C20 +4.860），但不是单边持续正差：15.1、15.2、15.5、15.7、16.1、16.3、16.6、17.2–17.6、17.8–18.1、18.3–18.5、18.8–19.0 等均有反向段，受 15.0/15.4/15.8/16.2 缺测打断；最早正段在 15.3、15.6、15.9–16.0、16.4–16.5、16.7–17.1 等短段，向前只能追到缺测或方向改变，不能把 15–20 km 均值当作一段连续恶化。持续正向从 19.1/19.2 方向改变后才出现，且此前 18.8–19.0 为小幅改善。
+
+**差距分解（C15 vs BC 前对，关键里程）**：
+
+| km | da (m) | se=dg−dt | dg | dt | gap C/BC (m) | target C/BC (m) | e C/BC (m) | dv C/BC (m/s) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 19.1 | +0.35 | +0.35 | −1.35 | −1.70 | 151.0 / 152.4 | 124.5 / 126.2 | +26.49 / +26.15 | +0.402 / +0.383 |
+| 19.4 | +21.75 | +21.75 | +0.72 | −21.03 | 159.2 / 158.5 | 108.0 / 129.1 | +51.16 / +29.41 | +0.746 / +0.371 |
+| 20.0 | +87.49 | +95.98 | +33.04 | −62.94 | 198.4 / 165.4 | 106.7 / 169.6 | +91.74 / −4.24 | +1.725 / −0.057 |
+| 20.4 | +123.35 | +138.88 | +73.31 | −65.57 | 238.8 / 165.5 | 107.7 / 173.3 | +131.11 / −7.76 | +2.062 / +0.050 |
+| 20.8（缺测后） | +21.83 | +21.83 | +95.82 | +73.99 | 253.5 / 157.7 | 229.6 / 155.6 | +23.87 / +2.04 | −1.158 / −0.121 |
+| 21.4 | +17.38 | +17.38 | +42.43 | +25.05 | 184.0 / 141.6 | 98.4 / 73.3 | +85.63 / +68.25 | +0.191 / +0.731 |
+| 22.0 | +19.83 | +19.83 | +32.73 | +12.90 | 181.4 / 148.7 | 156.8 / 143.9 | +24.62 / +4.79 | −0.565 / −0.361 |
+| 25.0 | +7.24 | +8.47 | +7.58 | −0.89 | 147.6 / 140.0 | 139.7 / 140.6 | +7.85 / −0.62 | +0.053 / +0.022 |
+
+（`dv=前车尾速−后车头速`，负=净空收缩；20.8 km 两侧缺测，只作原始锚点，不跨缺测插值。）C15 在 19.1–19.4 km 的早期差几乎全部来自目标下降（`dt=-21.0`，`dg≈+0.7`），随后 19.4–20.4 km 净空拉大与目标下降共同贡献：至 20.4 km 净空差 +73.3 m、目标差 −65.6 m，带符号误差差 +138.9 m；`|e|` 差 +123.35 m 是 C 越过零线后的绝对值口径，与带符号分解不同。20–25 km 全段均值 `da=+18.58`、`se=+19.22`、`dg=+23.60`、`dt=+4.39`，说明后半段目标差转正（目标上移）会抵消部分净空差，不能把全段简单归为单一目标或净空；20.8–21.4 km 的目标大幅移动与缺测共同使逐段解释更不稳定。C20 与 C15 同型但略早/略大：19.4、20.0、20.4 km 的 `da` 为 +21.58、+88.39、+124.52 m，对应 `dg=+0.48/+33.79/+74.54`、`dt=-21.10/-63.08/-65.50`。
+
+- 缺测区原始值（不插目标）：C15 在 20.842–21.212 km（原始步 9819–10059）`safe_gap` 无效，但原始 `gap_air` 均值 222.2 m（194.1–250.3）、`dv` 均值 −2.336 m/s；C20 20.825–21.194 km（9811–10051）gap 均值 221.6（193.5–249.8）、dv −2.341；BC 20.465–20.765 km（9622–9778）gap 162.2（158.3–165.1）、dv −0.439；BC 20.997–21.233 km（9916–10081）gap 149.2（139.3–158.0）、dv −1.130。15–20 km 缺测段原始 gap 约 164→137 m、dv 约 −0.70→−0.56 m/s（C15）；缺测原因未记录，保留未知，不填补、不用备用目标。逐区间原始 gap/dv 在 `missing_intervals.csv`。
+
+### 回到原始时间轴：动作、制动相位、保护与实际出力
+
+原始步号 0 起、t=步号×0.1 s；下列区间均来自 `control_event_intervals.csv` 与 `control_timeline_18_21km.csv`（含三列动作、执行指令、循环、保护事件、实际牵引/电制动/空气力、三列头速与尾速）。表中“空气<−50 kN”为实际空气制动力（负值）；`env_final_ab` 为环境审计指令（施加为负），两者分别列示。
+
+| run | 中列循环区间（18–21.5 km 原始步） | 中列 `env_final_ab<0` | 中列实际空气 <−50 kN | 中列 19.0–20.4 km 实际牵引 |
+|---|---|---|---|---|
+| BC | 18.98–18.99；19.02–20.85 km | 18.98–18.99 km | 20.07 km 起（步 9424） | 0（19.0–20.4 无牵引） |
+| C15 | 19.00–20.11；20.23–21.29 km | 19.00–20.11 km | 19.10 km 起（步 8922），持续到 20.42 km | 0（18.52–18.80 曾有短牵引，19.0 后为 0） |
+| C20 | 18.99–20.10；20.24–21.27 km | 18.99–20.10 km | 19.08 km 起（步 8914），持续到 20.41 km | 0（18.55–18.86 曾有短牵引，19.0 后为 0） |
+| H15 | 19.00；19.06–20.79 km | 19.00 单点 | 20.03 km 起（步 9409） | 18.5–19.0 短牵引后无 |
+| H20 | 18.99；19.05–20.78 km | 18.99 单点 | 20.02 km 起（步 9404） | 18.5–19.0 短牵引后无 |
+
+（BC 中列 `baseline_ab` 在 19.02–20.85 仍为负、`env_final_ab` 为 0；H15/H20 中列 `baseline_ab` 也有负值但 `env_final_ab` 仅单点负。审计文件无门控分支原因字段，`env_final_ab` 与 `baseline_ab` 不一致及 BC 中列实际空气力在 20.07 后上升的具体门控链未记录，保留未知；不把“请求为负”直接当实际出力。）
+
+C15 与 BC 的逐点顺序（C20 同型，主差异步号提前约 8–16 步）：
+
+- 18.8–19.0 km：两车前对 `gap` 145–150 m、`target` 124–129 m、`e` 约 +20～+24 m，`dv` 约 +0.33～+0.37 m/s；中列实际空气力均≈0，三列车头速度相近（约 64.6–66.2 km/h，中列略低 1.6 km/h）。
+- 19.0–19.1 km：C15 中列循环/`env_final_ab=-0.05` 于步 8871（19.004 km）出现，C20 于步 8863（18.988 km）；C 中列实际空气力在 19.098/19.082 km 超过 50 kN。BC 中列循环标志同样出现于 18.98–19.02，但实际空气力未起；H15/H20 实际空气力到 20.03/20.02 km 才起。
+- 19.2–19.6 km：C 中列空气力 19.2 km −185 kN、19.4 km −444 kN、19.6 km −499 kN，中列速度约 66.0→65.6 km/h；BC 中列空气力≈0、速度 66.3→68.6 km/h，领航两车均从 67.6 升至 69.8 km/h（领航先加速在两车都存在，不是 C 独有）。C 中列空气制动叠加电制动（`ed_n` 约 −443～−449 kN），慢动作 `ed_mod` 在 19.2/19.4/19.6 为 −0.0021/−0.0101/−0.0167，但 `controller_final_ed` 约 0.99、`env_final_ed` 约 0.99，实际牵引 0；因此不是“有牵引余量却未请求”，而是循环+控制器正 ED 条件下负请求未转为牵引，且实际空气制动在施加。
+- 19.4 km：C15 与 BC 净空仍接近（159.2 vs 158.5 m），但 C 目标已降到 108.0 m（BC 129.1 m），`e` 51.16 vs 29.41 m，`da=+21.75`，其中 `dt=-21.03`、`dg=+0.72`；中列速度 C 66.0 vs BC 67.4 km/h，`dv` +0.746 vs +0.371 m/s（C 中列落后更快）。
+- 20.0 km：C15 中列空气力已约 −500 kN、速度 65.2 km/h；BC 中列空气力≈0（到 20.07 km 后才超过 50 kN）、速度 71.7 km/h；领航 71.6/71.7 km/h 相同。C 净空 198.4 vs BC 165.4 m（`dg=+33.0`），目标 106.7 vs 169.6 m（`dt=-62.9`），C `e=+91.74`、BC `e=-4.24`，`da=+87.49`。
+- 20.4 km：C15 中列空气力释放到 −60 kN、`env_final_ab=0`，但中列速度仍 65.8 vs BC 72.9 km/h；净空 C 238.8 vs BC 165.5（`dg=+73.3`），目标 C 107.7 vs BC 173.3（`dt=-65.6`），`e` 131.11 vs −7.76，`da=+123.35`。BC 中列空气力此时升至约 −420 kN（20.22 km 时仅 −133 kN），但已晚于 C 的前对放大起点。
+- 20.4 km 后进入共同缺测/目标跳变区（20.5–20.7、20.9–21.2 km）；20.8 km 原始锚点 C `target` 229.6 vs BC 155.6、`gap` 253.5 vs 157.7，`da` 已降至 +21.83；21.4 km `da=+17.38`，目标差转正（+25.05），22.0 km 仍 +19.83。20–25 km 的均值是“19.1–20.4 早段放大 + 缺测后高目标/净空差”的混合，不能用单点动作解释全段。
+- 牵引机会计数（`traction_opportunity_mid.csv`）：18–20.5 km 中列“非循环且 `controller_final_ed<=0`”允许步数 BC 24、C15 60、C20 17、H15 37、H20 71；这些允许步中慢动作负请求分别为 24/60/17/37/71，环境负指令全部交付，实际牵引 >1 kN 为 22/58/17/36/64；**未请求余量（慢动作 ed>=0）均为 0**。20–25 km 未请求余量仅 BC 12、C15 6、C20 0、H15 9、H20 3 步，且 C15 的 6 步在 22.73–22.74 km、BC 12 步在 20.97–20.99 km，均不在 19.1–20.4 km 起点段；故本段没有“有牵引余量却未请求”的证据。25–30 km 未请求余量五者均 0。保护事件：19.1–20.4 km 中列 `safety_events` 为空，前对放大不是该段安全取消造成；尾列在 20.4 km 出现 `etcs_permitted`（C15/C20 及 BC 的尾列），不改变前对主结论。
+
+**控制机会判读（仅描述、不作单动作因果）**：两末点最一致的可执行差异是 C 中列在 19.1–20.1 km 处于循环制动并施加约 −500 kN 实际空气制动（慢动作负 ED 被循环/正 ED 挡住，实际牵引 0），而 BC 中列尽管有循环标志，实际空气制动到 20.07 km 后才超过 50 kN；H15/H20 也无 19.1 km 的早期实际空气力且前对不恶化。该时序早于 19.4–20.4 km 的净空/目标放大，但缺少同状态配对、逐项门控原因与 `env_final_ab`/实际力不一致的记录，不能证明“把该次制动提前/延后”单独造成或可消除前对退化；只能定位为有记录的控制差异与可检验候选，不能写成已证因果或可执行收益。
+
+### 反例、后对转移与整程代价
+
+| run | 官方 MAE (m) | 去双缺步 MAE (m) | 整程前/后对有效 \|e\| 均值 (m) | 最小净空 (m) | 车钩峰值 (kN) | 超目标断面次数 / 去重步数 | 安全事件 | AB 步 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| BC | 25.742958 | 25.931250 | 21.296 / 32.702 | 111.216 | 1384.502 | 27114 / 1976 | 15571 | 12087 |
+| C15 | 25.421618 | 25.718255 | 23.587 / 29.863 | 112.791 | 1272.976 | 20655 / 1890 | 15268 | 12317 |
+| C20 | 25.445447 | 25.750988 | 23.586 / 29.987 | 115.609 | 1245.304 | 19349 / 1671 | 15622 | 12330 |
+| C05 | 24.992702 | 25.289970 | 23.123 / 30.033 | 110.166 | 1303.407 | 19789 / 1777 | 16608 | 12272 |
+| C10 | 25.544403 | 25.830752 | 24.188 / 29.392 | 110.894 | 1246.346 | 19074 / 1753 | 15699 | 12331 |
+| H15 | 24.445282 | 24.643914 | 20.371 / 31.033 | 109.286 | 1410.576 | 27921 / 1868 | 16165 | 12075 |
+| H20 | 22.772579 | 22.943342 | 20.352 / 28.229 | 110.744 | 1303.333 | 19942 / 1660 | 16623 | 11713 |
+
+（上表前/后对有效 \|e\| 均值为原始步逐对非缺测均值，与对齐表口径不同；车钩两列按owner勘误口径：断面累计次数与按步去重步数方向可相反，已复算一致：C15 20655/1890、C20 19349/1671、H15 27921/1868、H20 19942/1660。）
+
+- **后对与后段**：C15/C20 后对在 20–25 km 明显改善（−15.587/−21.467 m），15–20 km 亦 −6.354/−4.633 m；25–30 km 后对接近零（−0.332/−0.140）；30–35 km 后对反向（C15 −2.906 改善、C20 +1.961 恶化），整程后对 −3.225/−3.362 改善。整程前对 +2.112/+1.798 恶化；官方整程 MAE 仍分别低于 BC 0.321/0.298 m，其中部分来自缺测口径（去双缺步后差 0.213/0.180 m），不能把整程改善写成前对改善。C 整程最小净空增大、车钩峰值/超目标断面次数减少，但 AB 步增加（12087→12317/12330），安全事件 C15 减、C20 增，代价方向不一致。
+- **H1 反例**：H15/H20 前对在 15–20、20–25 km 均为负（改善），与 C 两末点相反；H15 相对于 C15 后对整程反恶化 +1.785 m（30–35 km +8.841 m），且 H15 车钩峰值 1410.58 kN、超目标 27921 次/1868 步、最小净空 109.29 m、安全事件 16165 均差于 C15；H20 两对相对 C20 更好（−3.545/−1.810 m），但峰值 1303.33 kN、最小净空 110.74 m、安全事件 16623 仍差于 C20（超目标 19942 次 vs 19349，去重 1660 vs 1671 方向相反）。H1 同时具有 8.84 m 的 30–35 km 后对局部反向；这是最强反例，说明“前对退化”不是所有训练路线共有，也不能用 H1 的整程更好掩盖后对/安全代价。
+- **早集反例**：C05/C10 在 20–25 km 前对已 +16.347/+18.123 m、15–20 km +4.963/+4.256 m，方向与 C15/C20 相同，说明该前对现象在分叉（第 12 集）之前已存在；H1/C 第 5、10 集本轮复核的 x/gap/safe/头尾速度数组逐位相同（上轮已核固定整程全部共有字段一致）。因此不能把它归因于第 12 集分叉本身或某个新学习机制；保留 C 与规则快供给，不据此提出新训练或修复运行。
+
+### 验证、未判与交回边界
+
+- `verification.json` 的 `overall_ok=true`：输入文件前后 SHA-256 未变；C 冻结清单 448 项全匹配；ep1/ep12 四 worker 首决策位置一致；ep11 总原始步 27288/26917/27211/26486；H1/C 第 5、10 集关键数组逐位相同；全部固定点评测官方 MAE/峰值/最小净空/车钩峰值/断面超目标次数与 `result.json` 复算一致；owner 给定的 C/H1 车钩两口径值全部复现；六个聚焦 run 的预期方向通过；所有固定点完程、`rear_end_steps=0`；`se=dg−dt` 恒等式残差 <2e-6；分析脚本仅依赖 numpy/json/csv/hashlib，不导入环境、策略或优化器。
+- 未判/缺口：① 训练首步实际坡度/曲线快照缺失，不能确认 C（更无法确认 H1）首步积分前实际读值；两条路径推导仅由冻结源码与终点区间界定；② ep11 终止位置只给区间，未记录逐车终止位置；跨段处保留可能值，不取单一估计；③ `safe_gap_m` 缺测原因、C 中列 19.1–20.1 km 空气制动的逐项门控分支、BC 中列 `baseline_ab` 与 `env_final_ab`/实际力不一致的原因均未记录；④ 无同状态配对反演，不能作单动作因果或“可干预收益”结论；⑤ 无补跑、无改码/配置、无新训练/评估/任务/云/提交推送，保留 C 与规则快供给及既有 H1 原判。
+
+## 2026-12-30 起点与前对退化独立验收
+
+**区段定位和起点应有值通过，复用环境的精确错位数不采信，历史首步与控制因果未判。** [交回原件](../../../outputs/logs/review/stage1a_start_and_frontgap_20261230_01/)的前后清单相同，重新计算 47 个输入和 C 冻结清单 448 项均相符。已核门禁日志及退出码。以下订正[原回执](#2026-12-30-起点与前对退化核验)，不改原件。
+
+**起点。** 另行解析冻结线路表的 50 个坡段、32 个曲线段，复核四个采样进程第 1、11、12 集的决策原件。首集与第 12 集三列车头起点一致，应为 −10.2‰／直线、−6.2‰／直线、−1.3‰／半径 400 m。新建时若仍用构造位置，三列坡度分别有 109、109、76 节不符，曲线分别有 43、89、40 节不符。第 11 集四条轨迹均到达终点，领航车头至少在 49600 m，按末段为 −1.5‰；若沿用到下集，仍与 4300 m 处的 −10.2‰ 不符。这一比较不需要假设末窗加速度。
+
+- 原分析用 2.0 m/s² 估算末窗车头位置上界，未给出保证各车头服从此界的依据。中尾列终点只作条件估计。原脚本还按自由车距回推终点车身，拿起点逐车值与终点整列可能值集合比对，既缺终点逐车位置，又未逐车配对。因此复用环境的全列不符节数不能当实测或精确计数。
+- 交回脚本通过动态导入调用了冻结线路剖面的查表函数，属于离线计算；与独立解析原表的核对分开。现有训练记录没有首次积分前快照。新建和复用都可能与起点错位，不能用两者彼此一致替代查表。
+
+**前对退化。** 用各自 BC、固定初速 60 km/h、评估种子 0 的整程轨迹，按领航里程对齐，逐对仅取双方相邻步有效的点。百米网格上，20–25 km 的前对平均绝对误差相对 BC 在 C 第 5、10、15、20 集分别增加 16.347、18.123、18.583、15.600 m；逐米复核同向。后两点的后对分别减少 15.587、21.467 m。现象早于第 12 集训练分叉。以逐米网格查与重点段相交的累计正差最大连续段，第 15、20 集分别为 19096–20432 m、19111–20432 m。这只标识可见正差，不能当成物理事件精确起止。
+
+第 15 集 19.4 km 时净空比 BC 大 0.72 m，动态目标小 21.03 m；到 20.4 km 分别为 +73.31、−65.57 m。此处 C 的带符号误差为正，**BC 为负**，绝对误差差 123.35 m 不能直接按带符号差相加。20.8 km 两者目标均有效，前后各有缺测。H1 第 15 集相对 C 前对较好但后对较差，超内部目标断面数较多，去重步数却较少（1868 对 1890），安全代价不能写成各项均差。
+
+**控制时序补核。** 下表取领航经过 18.5 km 后中列第一段连续负空气制动指令。原始步从零计，步长 0.1 s。指令在单列安全保护之前记录；超过 50 kN 仅为观察实际空气制动力的标志，不是施加起点或安全门槛。
+
+| 固定点 | 指令首末步（含两端） | 指令时长（秒） | 区间内新增源安全否决步 | 实际空气制动力首次超过 50 kN 的领航里程（km） |
+|---|---|---:|---:|---:|
+| C 的 BC | 8857–8864 | 0.8 | 7 | 20.066 |
+| C 第 5 集 | 8872–9464 | 59.3 | 0 | 19.098 |
+| C 第 10 集 | 8893–9485 | 59.3 | 0 | 19.140 |
+| C 第 15 集 | 8871–9445 | 57.5 | 0 | 19.098 |
+| C 第 20 集 | 8863–9439 | 57.7 | 0 | 19.082 |
+| H1 第 15 集 | 8868–8871 | 0.4 | 缺同字段 | 20.035 |
+| H1 第 20 集 | 8863–8865 | 0.3 | 缺同字段 | 20.025 |
+
+- BC 的首次指令略早于 C，却很快缓解。BC 在步 8865 开启追距抬升并退出循环，步前中列头速约 64.884 km/h；步 8880 再入循环时充风计时仅 1.5 s，规则请求为负而环境指令为零。19.1–20.4 km 中列无保护事件仅适用于 C 的四个更新点。BC 在该段有 132 步允许速度监督、7 步紧急制动监督；步 9392 已出现监督干预，步 9424 空气制动力超过 50 kN。冻结单列环境允许保护直接下达空气制动。不能由环境指令为零推断没有制动，亦不能将所有后续力单独归给某一保护。
+- C 第 15、20 集首次指令后，追距抬升分别在步 8901、8914 开启，当时步前头速约 65.222、65.446 km/h。冻结控制器先判施加，再判缓解；两点都到头速降至 65 km/h 下方才退出该次循环。需要区分入循环前的速度变化、门控顺序和充风后果。H1 不能用 C 的快通道字段回填。原“允许牵引”统计只筛了非循环和控制器电制动条件，尚未独立核完近限速守卫及最终安全许可。
+
+**裁定。** 起点一致性优先按[最小核验方案](../../reports/windows/stage1a_branches_20261227.md#起点实测的最小范围)另批。现有证据可继续查中列进入循环前的控制变化，不能据此要求更晚制动、取消保护或改挡。保留 C 和规则快供给，不启动训练。
+
+## 2026-12-30 中列循环制动时序核验
+
+只读本地固定整程归档，离线复算；未构造或步进环境、未策略推理、未重评/训练、未改代码或配置、未注册任务、未上云、未提交或推送。输入为 C 的 `eval/bc_build_check` 与 `eval/fixed_ep05/10/15/20`，H1 的 `eval/fixed_ep15/20`，C 冻结清单与运行副本配置；H1 缺 `fast_*` 字段，只用共有字段。证据目录 `outputs/logs/review/stage1a_mid_cyclic_timing_20261230_01/`：`analyze.py`、`report.json`、`main_event_summary_all.csv`、`main_event_summary.csv`、`pre_event_windows.csv`、`pre_event_raw_steps.csv`、`pre_event_18_5_to_window.csv`、`trace_18_5_summary.csv`、`main_event_gate_steps.csv`、`all_mid_cyclic_events.csv`、`counterexamples.csv`、`h1_common_main_steps.csv`、`verification.json`（`overall_ok=true`）、`input_sha256_before/after.json`。输入前后 SHA-256 未变；C 冻结清单 448 项全匹配。
+
+### 原始步锚点与主事件
+
+主事件定义为领航过 18.5 km 后中列第一段连续 `env_final_ab<0`。原始步从零计，步长 0.1 s；`v` 为步前控制时刻速度（原始步 i 取步后归档的 i−1 值，使前后与控制器读取一致）。`b=1` 为规则快追距开启；实际触发门/释放门按冻结控制器公式与归档控制时刻 `fast_obs_detail_json` 重算，**不是直接归档字段**，但逐一对 C 五个 run 的主事件前后与再入场共 71–694 个原始步验算，循环状态预测 0 失配（`verification.json` 的 `gate_validation`）。
+
+| run | 首段 env AB 指令（步，时长） | 起点领航 km / 步前中列 km/h / 距触发门 | 首段内首次追距抬升（步，km，步前 km/h） | 实际空气力首次 <−50 kN（步，km） | 退出循环步 / 步前 km/h / 距触发门 | 下一循环（步，间隔，充风，基线/环境指令） | 主段保护 / 环境新源否决步 |
+|---|---|---|---|---|---|---|---:|
+| BC | 8857–8864（8 步，0.8 s） | 18.97578 / 65.13782 / +0.13782 | 8856 单步 b=1（18.97394，64.77365，未在循环；实际牵引 4.47 kN）；持续抬升从 8865 | 9424 / 20.06601 | 8865 / 64.88389 / −0.11611 | 8880，+15 步（1.5 s），1.5 s，−0.05 / 0 | 0 / 7 |
+| C05 | 8872–9464（593 步，59.3 s） | 19.00337 / 65.00730 / +0.00730 | 8932 / 19.11436 / 65.68649（此时触发门仍生效） | 8923 / 19.09763 | 9465 / 64.99608 / −0.00392 | 9523，+58 步（5.8 s），5.8 s，−0.05 / 0 | 0 / 0 |
+| C10 | 8893–9485（593 步，59.3 s） | 19.04597 / 65.00244 / +0.00244 | 8929 / 19.11242 / 65.42129（触发门仍生效） | 8944 / 19.14025 | 9486 / 64.99743 / −0.00257 | 9539，+53 步（5.3 s），5.3 s，−0.05 / 0 | 0 / 0 |
+| C15 | 8871–9445（575 步，57.5 s） | 19.00395 / 65.00604 / +0.00604 | 8901 / 19.05922 / 65.22183（触发门仍生效） | 8922 / 19.09811 | 9446 / 64.99468 / −0.00532 | 9507，+61 步（6.1 s），6.1 s，−0.05 / 0 | 0 / 0 |
+| C20 | 8863–9439（577 步，57.7 s） | 18.98767 / 65.00593 / +0.00593 | 8914 / 19.08177 / 65.44547（触发门仍生效） | 8914 / 19.08177 | 9440 / 64.99917 / −0.00083 | 9511，+71 步（7.1 s），7.1 s，−0.05 / 0 | 0 / 0 |
+| H1 e15（共字段） | 8868–8871（4 步，0.4 s） | 18.99767 / 65.05943 / 配置门 +0.05943 | 缺 fast 字段 | 9409 / 20.03448 | 8872 / 64.74185 / 配置门 −0.25815 | 8900，+28 步（2.8 s），2.8 s，−0.05 / 0 | 0 / 缺 |
+| H1 e20（共字段） | 8863–8865（3 步，0.3 s） | 18.98847 / 65.00224 / 配置门 +0.00224 | 缺 fast 字段 | 9404 / 20.02480 | 8866 / 64.70405 / 配置门 −0.29595 | 8898，+32 步（3.2 s），3.2 s，−0.05 / 0 | 0 / 缺 |
+
+- **门限口径**：配置 `cyclic_brake_trigger_kmh=65.0`、`cyclic_release_kmh=50.0`、`v_min=11.111 m/s`、`v_max=20.833 m/s`、`ab_min_refill_s=222 s`。实际触发门由 `min(eff_vmax,65/3.6)` 给出，实际释放门为 `min(max(min(v_min+v_min_adj,release_ceiling),50/3.6),release_ceiling)`，`release_ceiling=eff_vmax−0.5`；其中 `v_min_adj` 为归档 `fast_decoded_v_bound_min`（不是最终有效释放阈值）。步前速度距门的值保留未舍入原始数（表内为 km/h 展示到 5 位）；`coord_vmin_adj` 的记录值与由 `0.004×gap_err` 重算值在所有核验步逐位相同（最大绝对差 0）。
+- **C 主事件的门控顺序**：首段开始时中列步前头速仅高于 65 km/h 约 0.002–0.007 km/h（BC 为 0.138），规则先命中触发分支；C 四个更新点在循环中打开 `b=1` 后 `v_min_adj` 从约 0.08–0.10 m/s 抬到 8.17–8.30 m/s 以上（有效释放门从 50 km/h 升至约 69.4–69.9 km/h，随后随 gap 增大升到上限 73.2 km/h），但由于此刻步前头速仍≈65 km/h 以上，触发分支优先，循环继续；直到窗口末步前头速首次低于 65 km/h（C05 64.99608、C10 64.99743、C15 64.99468、C20 64.99917）才退出。退出时有效释放门已被抬到 73.2 km/h，步前速度距释放门为 −8.2 km/h 左右；**快追距抬升不是在这些步把车拉出循环的触发原因，真正先说“是”的是触发分支不再成立**。BC 首段则相反：在 8857 触发后，8865 步前速度已降到 64.88389（低于 65），而 8856/8865 的 b=1 把释放门抬到 68.99 km/h，故 8865 步直接释放；其首次施加只有 8 步，未被保护介入（主段保护 0 步），但 8858–8864 有 7 步环境新源安全否决，实际空气力始终约 −1 kN 量级。
+- **再请求与充风**：C05/C10/C15/C20 再入循环距退出仅 53–71 步（5.3–7.1 s），远小于 222 s 充风门；再入步 `baseline_ab=−0.05`、`env_final_ab=0`，充风计时恰为 5.3–7.1 s；此时实际残余空气力仍约 −200～−274 kN（退出时约 −500 kN，退出后 50 步仍有 −288 kN）。BC 再入间隔 15 步（1.5 s），同样基线 −0.05、环境 0、实际空气力仅约 −1 kN；BC 后续实际空气力到 9424 步才首次 <−50 kN（20.066 km），其前已出现 9392 步起的列控允许监督/后续紧急监督事件（见下），与 C 主事件“环境指令为负—实际力渐升”的路径不同。C 四个主事件段内保护事件为 0，环境新源安全否决为 0；BC 首段环境新源安全否决 7 步但保护为 0，BC 再入后的保护发生在 19.9–20.8 km 之后。
+
+### 入循环前慢决策与出力（18.5 km 回溯）
+
+入循环前最后两个完整慢决策窗和跨入循环窗（每窗 10 原始步）定义：主事件步 `s` 所在决策块起始 `bs=(s//10)*10`；三窗为 `bs−20…bs−11`、`bs−10…bs−1`、`bs…bs+9`。控制时刻状态取原始步前一步归档，快侧 `gap_control`/`target_control`/`gap_err` 取归档 `fast_obs_detail_json`（前列步后、本列步前；`fast_obs_detail_json` 中 `lead_tail_minus_self_head_m` 与 `self_head` 同口径）。
+
+- **C 四个更新点在上述三窗内实际牵引全为 0**；实际电制动各窗均值约 −450～−453 kN，窗内极差约 2–3 kN，未见牵引/制动的离散切换。慢动作每 1 s 保持、按窗变化，但都未越过空气制动 ±0.15 分支，且循环外基线 ED 仍接近 1，慢策略只能小幅减少/改变 ED 请求，不能把 ED 提高到 1 以上或借此释放；实际空气力极小（≤1.5 kN）。BC 在跨入循环窗的 8856 单步例外：该步 `baseline_ed=0`、控制器 ED=0，慢中列 `ed_mod=−0.01982` 经 0.5 系数形成 `env_final_ed=−0.00991`，实际牵引 4.47 kN（1 步、0.447 kN·s），8865 步前中列头速已在 65 km/h 下方并由 b=1 释放。该例外是 BC 而非 C 的预窗出力，且仅 1 步。
+- **18.5 km 回溯显示起点已非同一状态**（第一个领航≥18.5 km 的原始步控制时刻）：
+
+| run | 步前中列 km/h | control gap (m) | control target (m) | control gap_err (m) | 中列慢 ed / ab | 18.5 km→w-2 实际牵引步 / 冲量 (kN·s) | 事件前最后实际牵引步 / km / 该步慢 ed / 基线 ED |
+|---|---:|---:|---:|---:|---|---:|---|
+| BC | 61.058 | 142.69 | 118.45 | 24.23 | +0.01464 / +0.00062 | 17 / 8.37 | 8856 / 18.974 / −0.01982 / 0 |
+| C05 | 61.065 | 139.90 | 118.62 | 21.28 | +0.01031 / −0.00611 | 34 / 16.72 | 8832 / 18.930 / −0.00813 / 0 |
+| C10 | 60.656 | 140.74 | 116.08 | 24.66 | +0.00040 / −0.01049 | 40 / 25.78 | 8810 / 18.895 / −0.02553 / 0 |
+| C15 | 60.901 | 141.21 | 116.85 | 24.36 | −0.01456 / +0.00190 | 58 / 45.37 | 8758 / 18.799 / −0.02548 / 0 |
+| C20 | 61.020 | 140.55 | 117.80 | 22.75 | −0.00493 / +0.00283 | 17 / 8.17 | 8791 / 18.856 / −0.02604 / 0 |
+
+  18.5–18.8 km 的牵引脉冲确由慢负 `ed_mod` 在 `baseline_ed=0` 时形成（最后一步的 `controller_final_ed=0`、`env_final_ed` 约 −0.012～−0.004），但 C15 的 45.37 kN·s 与 C20 的 8.17 kN·s、BC 的 8.37 kN·s 并不相同；C15 末次脉冲在 18.799 km、C20 在 18.856 km、BC 追溯到 18.974 km。到三个决策窗起点（如表）它们的中列慢动作、速度、gap/target/gap_err 已不同；按交接单要求把回溯范围停到较晚的 18.5 km 后，仍不是同一初态，故记作**入段差异**。不能把后续循环的长短归因给三窗内某个慢动作，也不能把开机时已有的牵引脉冲当作“未执行的干预机会”。
+- **快侧请求与抬升**：C 主事件前三个窗 `fast_b` 均 0；首段内首次 `b=1` 已在触发门成立之后（C05 步8932、C10 步8929、C15 步8901、C20 步8914，分别距首段开始 60/36/30/51 步），对应的 `decoded_v_bound_min` 从约 0.08–0.10 m/s 跳到 8.17–8.30 m/s（`fast_v_req_mps` 为前列头速+0.8 m/s，夹到 v_max）。**触发分支在 b=1 之后仍持续成立的窗内**，原因是步前中列头速还略高于 65 km/h（主事件中最小触发余量 C05 +0.00026 km/h、C10 +0.0024、C15 +0.0038、C20 +0.0059；均为未舍入值量级）。BC 首段则 8856 b=1 单步后 8857–8864 b=0，8865 再 b=1 与释放同一步，因此 BC 不存在“抬升后仍持续制动”的主段，但其后 8880–9829 事件有 488 步 b=1 仍在循环。
+
+### 全中列循环事件、反例与两对后果
+
+同一批 C/BC 固定整程共 **70** 段中列 `cyclic_braking=True` 连续事件（BC 13、C05 14、C10 14、C15 14、C20 15；含 1–2 步的短事件，不设长短筛选；总循环 27020 步），全表在 `all_mid_cyclic_events.csv`（每段起止步、起止领航/中列 km、起止两对 gap/target/signed e/valid、exit 门限、保护/否决/牵引步数、post50 与 post50−end 绝对误差）。主事件之外的主要反例类别：
+
+1. **追距开启仍持续制动**：70 段中 **64** 段在循环期内至少 1 步 `fast_b=1`。C 四个主事件分别为 C05 533/593、C10 557/593、C15 545/575、C20 526/577 步 `b=1` 而循环仍为真；BC 第二段 8880–9829 为 488/950 步。它们在触发门仍成立时都无法靠抬升离开循环。最长 `b=1` 循环事件在 C/BC 全表中仍有 644 步（见 `counterexamples.csv`），不是只由约 19 km 主事件造成。
+2. **无抬升也能缓解**：**7** 段在退出步 `fast_b=0` 且 `decoded_v_bound_min` 等于协调下界（无额外抬升），仍发生释放：BC #10 `19816–20317→20318`、C05 #7 `9523–10112→10113`、C05 #11 `19810–20303→20304`、C10 #11 `19826–20363→20364`、C15 #7 `9507–10120→10121`、C15 #11 `19791–20317→20318`、C20 #11 `19794–20301→20302`。退出步前中列速度 49.972–49.991 km/h（低于基础释放门 50），实际触发门 64.57–64.83 km/h；退出时实际空气力仍约 −2471.7～−2809.0 kN。说明“无快抬升”并不等于不能缓解，且这些事件伴随仍很大的实际空气力/保护或大的 gap 状态，不能拿来证明抬升有效或无效。
+3. **指令结束但实际空气力持续**：**54** 段在退出步后至少 1 步实际空气力仍 <−50 kN。四个 C 主事件退出步实际空气力约 −499.85～−499.98 kN，退出后连续 154 步（15.4 s）仍 <−50 kN；退出后 +50 步仍约 −288.3 kN；退出到下一循环的 53–71 步全部仍 <−50 kN（下一循环起始残余 −203.1～−274.2 kN）。BC 首段（8857–8864）是反例：退出步实际力仅 −1.2 kN，1 步后即 >−50；BC 的长时间事件（如 #1、#2、#4、#6）才出现长时持续。退出后的保护事件在部分事件中存在，故不能把所有持续力都归给同一机制。
+
+**主事件两对后果（归档 post-step；目标缺测不插值；post50 为 end+50 步）**：
+
+| run | 前对 start gap/target → end gap/target → post50 gap/target | 前对 post50−end 绝对误差 (m) | 后对 start gap/target → end gap/target → post50 gap/target | 后对 post50−end 绝对误差 (m) |
+|---|---|---:|---|---:|
+| BC | 149.79/130.76 → 150.03/126.99 → 151.95/125.70 | +3.21 | 145.70/123.70 → 145.92/122.74 → 147.69/126.92 | −2.41 |
+| C05 | 148.32/128.07 → 211.41/106.42 → 221.94/106.38 | +10.57 | 143.73/121.28 → 172.47/105.44 → 174.76/127.67 | −19.94 |
+| C10 | 149.65/128.94 → 211.70/106.42 → 222.11/106.41 | +10.42 | 147.80/132.21 → 164.68/140.70 → 165.37/152.69 | −11.30 |
+| C15 | 149.09/129.38 → 208.59/106.42 → 218.92/106.33 | +10.42 | 145.56/127.90 → 162.65/133.98 → 163.58/146.44 | −11.54 |
+| C20 | 148.44/130.13 → 208.34/106.42 → 218.73/106.20 | +10.61 | 147.21/129.58 → 163.15/135.42 → 163.92/146.59 | −10.41 |
+
+（表内数值为 raw step 归档位置/safe_gap×1.1；主事件五段两对目标均有效，post50 也有效。主事件段前后两对变化与后段代价是时间相关，不能替代同状态因果。）
+
+### H1 共有字段与未判项
+
+- H1 e15/e20 只用共有字段：首段 `env_final_ab<0` 为 8868–8871 / 8863–8865，首段时长 0.4/0.3 s；首段内保护事件 0 步；退出 8872/8866 时步前中列 64.74185/64.70405 km/h，下一循环 8900/8898（间隔 2.8/3.2 s）且 `baseline_ab=−0.05`、`env_final_ab=0`、充风 2.8/3.2 s。实际空气力首次 <−50 kN 为 20.03448/20.02480 km；其后在约 19.96 km 起出现 `etcs_permitted`、随后 `etcs_ebi`（与 C/BC 共有字段可核）。H1 没有 `fast_*` 观测/请求/解码/否决字段，**其触发门/释放门有效值、首次抬升和 `b` 状态均缺失，未用 C 回填**；仅按配置门可给出距 65/50 的粗略值。
+- **未判/限制**：① 三个预窗内 C 慢动作未形成实际牵引，实际 ED 近饱和且变化平滑；更早 18.5 km 前已有牵引脉冲和不同初态，回溯到 18.5 km 仍不同，无法把它们记为同一状态下的可干预差；② 无同状态配对，不能作单动作因果或收益结论；③ 控制器未逐步保存所有门控分支原因，`baseline_ab<0` 而 `env_final_ab=0` 的具体拒因只能由充风计时/代码路径解释，逐项标记缺失；BC 再入后保护与实际力开始的时间差、后续力的归属亦未逐项分解；④ 1–2 步短循环事件未当作优化目标，仅按全清单保留；⑤ 不设置新的长短阈值，不筛选有利样本，不改变触发门/档位/保护/动作权限。
+- **交回结论**：未找到满足验收分流条件的“两个末点均有策略可改变的实际出力差先于跨门、且反例不能由入段差异/充风/保护解释”的证据。可定位到的是：入循环前 18.5 km 状态已分开；C 主段内快抬升不能越过触发优先分支，退出由头速跌破 65 km/h 触发；BC 短段由抬升在头速已低于 65 时释放并再入被充风门挡住；7 段无抬升也在 50 km/h 释放；54 段指令结束后实际空气力继续。按交接单**记录限制并停止**，保留 C 与规则快供给，不提出新的时序/学习假设或训练运行；起点实测按另批最小方案处理。
+
+## 2026-12-30 首次重置实测
+
+按 RESULT 顶部单独批准执行最小核验：在本地隔离副本核 C 冻结清单、配置及首集首条轨迹；只构造一次 C 环境、重置一次，读取构造后与重置返回时的逐车状态；未步进、未建策略或加载权重、未重评/训练、未改代码或配置、未注册任务、未上云、未提交或推送。证据目录 `outputs/logs/review/stage1a_first_reset_measure_20261230_01/`：`measurement.json`、`verification.json`（`overall_ok=true`）、`constructed_vehicles.csv`、`reset_vehicles.csv`、`analyze.py`、`summarize_saved.py`、`input_sha256_before/after.json`、`measurement_partial_first_run.json`、`analyze.out`、`summarize.out`。
+
+- **来源与配置**：C 冻结清单 448 项在原件和隔离副本均全匹配；隔离副本由冻结 runtime 的 `src/configs/scripts/run_training.py`、精确 C `experiment.yaml` 和所需速度参考表复制而成，449 个预置文件摘要均与原件一致；原件前后 SHA-256 不变。配置经正式 `parse_experiment_yaml` 读取并按 `train_runner` 注入 `start_randomization.seed=2`，与归档 `metadata.json` 的 `env_cfg` 无差异；`name=stage1a_value_s2_20261230_030554_C`、`seed=2`、`consist_preset=10kt_1plus108`、`num_trains=3`、`grade_profile=shuozhou_ningwuxi_beidaniu_49km`、`decompose=loco_ed_ab`、`follower_chase_fast_policy=true/supply=rule`、`max_steps=31500`、`route_end_m=49600`、`init_speed_kmh=60.0`。首集首条轨迹种子按冻结 `parallel_rollout` 公式 `_traj_seed(seed,0,0)=2000006`，与归档 ep01/worker0 首决策 `seed=2000006` 及首决策位置/速度一致。
+- **测量过程（一次构造、一次重置）**：在隔离副本内以 `set_seed(2)` 后 `TrainFleetEnv(cfg.env_cfg)` 构造环境，记录构造后状态；随后以 `set_seed(2000006)` 并调用一次 `env.reset(seed=2000006, options={'speed': 60/3.6})`，记录返回状态。未调用 `env.step`（脚本静态核查无 `.step(` 调用），未构建 agent/策略或加载权重。首轮脚本完成构造与重置并写出逐车 CSV 后，在写 `measurement.json` 时因 `rnd()` 未转换 numpy ndarray 序列化失败；保留错误日志和部分记录，另用只读 `summarize_saved.py` 从已写 CSV 与静态输入生成最终 JSON/摘要，**未再次构造或重置环境**。隔离副本内仅 Numba 导入生成 4 个 `__pycache__` 缓存文件，所有预置源码/配置/脚本文件摘要未变。
+- **构造后（环境 `__init__` 返回时）**：三列 327 车位置均为每列 `0, -12, ..., -1296 m`，速度均为 0 m/s；实际 `grade=-0.0015`（即 −1.5‰）、`curve_radius=inf`。按冻结线路表静态解析的 50 个坡段、32 个曲线段独立查表，构造位置逐车期望同为 −1.5‰/直线（首段前沿用首段、曲线表前为直线）；三列坡度/曲线不符数均为 **0 / 0**。
+- **重置返回时**：三列车头位置分别为 `4300.0`、`2875.3208603898147`、`1450.6417207796294 m`，车尾分别为 `3004.0`、`1579.3208603898147`、`154.6417207796294 m`，全列速度均 `16.666666666666668 m/s = 60.0 km/h`；三列车头位置/速度与归档 ep01/worker0 首决策差值均为 0。**实际逐车坡度仍全部为 −1.5‰，曲线半径仍全部为 `inf`**（即构造位置留下的值）。独立查表应有值与不符数：
+
+| 列车 | 头/尾位置 (m) | 应有坡度集合 (‰) | 实测坡度 | 坡度不符车数 | 最大坡度差 (‰) | 首个坡度差异（车号/位置/实测→应有） | 应有曲线集合 (m) | 实测曲线 | 曲线不符车数 | 首个曲线差异（车号/位置/实测→应有） |
+|---:|---|---|---|---:|---:|---|---|---|---:|---|
+| 0 | 4300.000 / 3004.000 | −10.2, −6.2 | 全 −1.5 | 109/109 | 8.7 | #0 / 4300.000 / −1.5 → −10.2 | 800, inf | 全 inf | 43/109 | #37 / 3856.000 / inf → 800 |
+| 1 | 2875.321 / 1579.321 | −6.2, −10.0, −9.0, −1.3 | 全 −1.5 | 109/109 | 8.5 | #0 / 2875.321 / −1.5 → −6.2 | 400, inf | 全 inf | 89/109 | #9 / 2767.321 / inf → 400 |
+| 2 | 1450.642 / 154.642 | −1.3, −5.0, −1.5 | 全 −1.5 | 76/109 | 3.5 | #0 / 1450.642 / −1.5 → −1.3 | 400, inf | 全 inf | 40/109 | #0 / 1450.642 / inf → 400 |
+
+  三列合计坡度不符 **294/327 车**、曲线不符 **172/327 车**；第一列前 66 车、第二列前 20 车、第三列后 33 车的期望坡度恰好也落在 −1.5‰ 段（故虽坡度值相同仍按逐车位置查表，不把“匹配”当作已覆盖）；第二列/第三列及第一列部分车辆的实际曲线仍为构造直线。`reset_vehicles.csv` 保留全部逐车实测/期望/差异标记。
+- **共用路径范围**：冻结源码静态复核显示 `TrainDynamics.set_initial`（`train.py` 458–466）与 `set_initial_speed`（468–473）只改位置/速度/加速度/空气制动状态，不刷新 `grade`/`curve_radius`；`TrainFormationEnv.reset`（`train_env.py` 370–382）调用 `set_initial_speed`，`TrainFleetEnv._reset_once`（`train_fleet_env.py` 1541–1565）摆车调用 `set_initial`，均不刷新；刷新发生在 `step_vehicles_ed_ab` 步末（`train.py` 1124–1128）。因此共用重置路径（新建环境、训练/固定评估/诊断等所有 `TrainFleetEnv.reset` 调用方，以及单列 `TrainFormationEnv.reset` 的调用方）在重置返回时可能都保留旧线路数组；本证据只实测新建环境首次重置返回，未运行复用环境、未步进、未测 H1 或策略效应，修复范围与验收须另批。
+- **交回与未判**：确认当前冻结实现的新建环境重置返回时三列逐车坡度和曲线半径与摆车位置不符，属于实现问题；不能把该实测结果当作策略学习增益或训练安全结论，不能由本单自动改代码、修复、重评、训练或放行后续实验。未判/缺口：未测复用环境、未测 H1 历史运行、未测首次积分后力与后续步（本单禁止步进）；隔离副本首次运行的 JSON 序列化错误已记录并通过只读 CSV 摘要补齐，未重复构造/重置。按 RESULT 顶部约定一次交回即停；文档门禁 `bash scripts/check_all.sh` 日志在证据目录 `check_all.log`。
+
+## 2026-12-30 中列循环制动时序独立验收
+
+**主事件时序、循环起止和停止决定通过。缓解门数值、牵引统计区间和反例分类按下文订正。** [执行方记录](#2026-12-30-中列循环制动时序核验)与[原件](../../../outputs/logs/review/stage1a_mid_cyclic_timing_20261230_01/)原样保留。前后清单相同，重算 30 个输入及 C 冻结清单 448 项均匹配。直接从 C 的行为克隆起点（BC）与四个固定整程重建 70 段中列循环，共 27020 步，逐段核对起止和两对误差变化。H1 两末点只核共有字段。全程仅静态读取和离线计算。
+
+### 何时能退出循环
+
+按冻结代码，先看车头是否达到触发门或全列最高速度是否达到编队上限。两项均未触发，才检查头速是否不高于缓解门、全列最高速度是否不高于缓解上限。两组条件均不成立则维持上一状态。
+
+- **线路限速勘误**：原分析重建运行上限时漏了按中列步前车头位置查分段限速。依据冻结版单列环境的线路查询、编队环境下发的限速余量、控制器的运行上限及循环判断，主段限速 75 km/h，扣 5 km/h 余量，再扣 0.5 m/s，缓解上限为 **68.2 km/h**。BC 和 C 四点在主段开启追距抬升及退出时，重算的缓解门均为 68.2 km/h。原报 68.99 至 73.2 km/h 不采信。五条整程共 137011 步，补入分段约束后有 20408 步的缓解门低于原算法，其中包括 32 个退出步。两种算法用上一步实录状态逐步预测循环标志均零失配，故原验证通过无法证明门值准确。门值仍为源码推算，归档没有直接读值。
+- **C 的抬升和降速各起不同作用**：四个主段内，抬升与循环并存的 533、557、545、526 步均同时满足施加和缓解条件，施加优先。首次跌破 65 km/h 时，施加条件解除，抬升仍在，头速和全列最高速度均满足缓解条件。固定当步状态仅代入原协调下界，四次缓解门都只有 50 km/h，无法在该步缓解。这是单步条件检查，不能据此外推撤去抬升后的轨迹。
+- **BC 的反例**：步 8858 头速已降至 64.975 km/h，缓解门仍为 50 km/h，循环持续；步 8865 才在抬升开启时退出。全程 70 个退出步中 63 步有抬升，其中 61 步的头速高于仅用协调下界计算的缓解门。余下 7 个未抬升的退出步头速均低于 50 km/h，且这 7 段此前都出现过抬升。不能把退出当步的状态推广到整段。
+
+### 循环、指令和实际力分别计数
+
+| 逐段判断，中列共 70 段 | 段数 | 可核范围 |
+|---|---:|---|
+| 循环期间至少一步开启追距抬升 | 64 | 其中 24 段同一步有负空气制动指令，49 段同一步实际空气制动力幅值超过 50 kN。两者有重叠 |
+| 退出后连续超过一步实际空气制动力幅值仍大于 50 kN | 54 | 14 段退出前有负指令且退出时指令结束；其余 40 段整个循环内环境指令均为零，其中 36 段记录到保护事件 |
+| 段末与其后第 50 步两对目标都有效 | 49 | 两对按各自有效性复算，缺值保留。50 kN 只作描述，50 步为 5 秒 |
+
+C 四个主段属于上述 14 段，退出后力仍连续 154 步超过 50 kN，包含后续循环。再次入循环当步幅值依次为 248.1、269.7、236.0、199.8 kN。此时充风仅 5.3–7.1 秒，规则请求为负、环境指令为零，与充风限制相符，逐项拒因未存。BC 及 H1 两点再入后首次记录到中列保护分别在步 9392、9377、9372，均早于实际力超过 50 kN 的步 9424、9409、9404。不能将后续实际力全部归给某一指令或保护。
+
+### 可干预性与停止条件
+
+取跨入循环的慢决策窗和此前两个完整窗，C 四点的中列基线电制动均为 1，实际电制动力幅值约 449–453 kN，领航和中列实际牵引均为零。BC 中列在步 8856 有 4.47 kN 的单步牵引。各自在领航到达 18.5 km 时速度、净空和目标已有差异，无法分离这一步牵引的作用。
+
+原表的冲量从 18.5 km 积到各自三个窗口开始前，末次牵引则查到入循环前。若统一按领航里程 [18.5, 18.8) km，BC、C05、C10、C15、C20 的中列牵引超过 1 kN 分别为 17、27、32、58、13 步；全部牵引冲量依次为 8.37、12.51、21.29、45.28、6.23 kN·s。C 两末点在该区间相对 BC 方向相反。C15、C20 在主段末后 5 秒，前对绝对误差分别增加 10.42、10.61 m，后对减少 11.54、10.41 m，均为各自相对段末的变化。
+
+**裁定：结束本次时序研究。** 现有记录能解释何时缓解，无法确认两个末点共有的慢策略干预机会或两对净收益。保留 C 和规则快供给，不为缩短循环改门限、档位或权限。只有新增可比入段状态下的动作、实际出力与两对后果证据，才重审该假设。下一项为[首次重置核验](../../reports/windows/stage1a_branches_20261227.md#起点实测的最小范围)，待单独批准。
+
+## 2026-12-30 首次重置独立验收
+
+**确认新建 C 环境此次摆车后线路数据错位。正式采样调用的一致性只部分通过。** [原回执](#2026-12-30-首次重置实测)与[实测证据](../../../outputs/logs/review/stage1a_first_reset_measure_20261230_01/)保留。验收方没有再构造环境。原始部分报告内的四项输入前后摘要与现件相符。冻结清单 448 项逐一核过原件及隔离副本，另核配置副本，共 449 个预置文件。副本新增四个编译缓存。首轮写汇总时数组序列化失败，逐车表已经落盘，后补汇总可以复核；不能把后补文件视为另一次独立测量。
+
+1. 重新解析冻结表的 50 个坡段、32 个曲线段，按两份逐车记录的位置逐行查表。构造后三列车头均在 0 m、车速为零，线路值全部匹配。**仅重置后**三列车头位置和速度与首决策一致。此时 327 辆车仍全部为 −1.5‰、直线。领航、中列、尾列坡度不符分别为 109、109、76 辆，曲线半径不符分别为 43、89、40 辆。172 辆曲线不符的车也都坡度不符；合计 294 辆至少一项不符。仅尾列最后 33 辆两项都匹配。原文把前两列部分直线车也写成坡度匹配，撤回该句。
+2. 冻结并行采样先设置轨迹随机流，再仅以速度选项调用重置。实测脚本第 292 行额外传入重置种子 2000006，与[原委托](../../reports/windows/stage1a_branches_20261227.md#起点实测的最小范围)有偏差。配置的起点上下界同为 4300 m，实测位置、速度及轨迹种子均对得上；这足以检验该次摆车后线路数组与位置的对应关系。随机流、首次策略输入与积分读值不能据此判同。
+3. 编队重置先重设速度，再按最终位置摆车。冻结动力学在安装剖面和步末刷新两项数组，设置初始位置后缺少同步。仅设速度并不移动位置，单列重置是否另有问题需单独取证。C 使用逐机车观测，不能照搬普通列级观测的坡度字段；部分控制器直接按位置查表。现有证据不能说明哪一路实际受影响，也不能解释历史 H1、学习增量或整程安全。
+
+**后续按[线路重置长任务](../../reports/windows/stage1a_branches_20261227.md#线路重置长任务)一次交回。** 原单次实测授权已用完。先做离线影响分析；正式调用复核、隔离修改、测试和冻结整程验证按新单的批准范围执行。
+
+## 2026-12-30 线路重置长任务
+
+按交接单顶部“线路重置长任务”A–E 本地范围推进；证据目录 `outputs/logs/review/stage1a_reset_impact_20261230_221139/`，索引 `E_index.md`。只做本地只读/隔离副本/指定冻结 C ep20 固定点诊断；未上云、未训练或优化器更新、未扩种、未切换检查点、未改主工作区实现、未提交推送。输入 525 个原件前后 SHA-256 全一致（`E_input_unchanged.json`）。
+
+- **A（只读/离线）**：A1 调用/读值表见 `A1_call_chain.md/json`；A2 逐车力差见 `A2_force_diff.csv` 与 `A2_force_summary.json`：列 0/1/2 总合力差（期望−旧）`+723065.260 / +622379.195 / +67595.274 N`，质量加权加速度差 `+0.065804993 / +0.056641718 / +0.006151736 m/s²`，未受影响 33 辆；A3 160 条 C/V 决策记录首位置/速度/种子全同且符公式，20×4 均 `route_end=true`，固定点原件齐全、共享 BC 同一 SHA，缺口与历史适用表见 `A3_history.json`；A4 C ep20 原固定评估权重 `ea2699…`、配置 `f5d606…`、入口与命令、三件及判据见 `A4_fixed_eval.json`；现行 20 集回归只有规则文字、无可执行定义/种子清单，故 D 只允许单对固定点诊断，不作 20 集验收。
+- **B（隔离复核）**：两个全新副本来自冻结清单；正式并行无 seed 重置复现错位：327 车坡度不符 294、曲线 172（构造后 0/0；固定评估同；与此前显式 seed 实测逐位一致；首决策归档一致）；观测/规则预览/快侧输入与控制器读表逐位相同，首个受污染读取是预积分路线数组（首个子步末才刷新）；一次真实积分后同对象再重置仍留旧数组（列 0 #63 坡度 1 辆），合成跨段单测 4/3 不符（合成例）。证据 `B_original_measurement.json`、`B_candidate_measurement.json` 及 `B_*_arrays.npz`。
+- **C（隔离修复/回归）**：候选仅改 `src/train_dynamics/train.py`：`set_initial` 设置新位置后调用既有 `_update_grade_from_profile()`（`C_candidate.patch`）；无新开关，保留无剖面恒坡、只改速度语义、积分顺序与步末刷新，调用方审计见 `C_report.json`。新测试原版 6/8 失败、候选 8/8 通过；16 个既有相关测试两版均 194/194 通过；门禁 `C_check_all.log` rc=0；候选同输入错位 0/0，首个差异在预积分路线力输入（观测/控制器输出逐位相同）。
+- **D（单对固定点诊断，非 20 集验收）**：固定点协议 `60 km/h、eval seed 0、--max-steps 45000`，同机串行原版先候选后、权重/配置/入口哈希锁定、新标签隔离三类目录；`D_preflight.json` 全为真，独立监护经设置读回与真实心跳 rc=0（首条预检前失败记录保留），任务与进程清理回查（`D_cleanup.json`）。原版逐位复现归档：峰值 `1245.3044820055397 kN`、步数 `27391`、端点 `49601.39500633439 m`、官方列距 `25.44544732989319 m`；候选峰值 `1344.3549579305356 kN`（`+99.05047592499591 kN`，峰值位置由尾列改为中列）、步数 `27388`、端点 `49600.41084967916 m`、官方列距 `24.308205840004682 m`（不抵消峰值差异）、去重超限步 `1800` vs `1671`。**首个未过条件 = 峰值逐位相同不成立；按现行规则不采用候选，工作区维持原版。** 实耗原版 `1066.27 s` + 候选 `950.55 s` = `2016.82 s`（33.6 min），无云费用。首差顺序、逐对指标见 `D_compare.json`、`E_earliest_difference.json`。
+- **E（收尾与成本）**：未运行 20 集/20 对回归、其他点、BC/训练重建与 H1 回填；原因记录于 `E_index.md`。若 owner 另行批准更换物理版本，需同源重建共享 BC、C/V 训练与全部固定点/正式对照，并先定义 20 集回归可执行协议；按本轮/同窗实耗估算 BC 历史拟合约 `1410 s`、BC 整程评估约 `492 s`、C/V 两窗训练合计 `17452.9 s`，固定点按 D 单次均值约 `1008.5 s`，20 集回归成本待协议定义后另估。未采用候选、不自动重训、不宣称学习增益。文档同步后 `bash scripts/check_all.sh` 回执 `E_check_all.log`。
+
+## 2026-12-31 线路重置长任务独立验收
+
+**A–E 在获批范围内完成。实现缺陷确认，隔离修复消除已测错位；峰值改变，按现行规则不采用候选。** [交回原件](../../../outputs/logs/review/stage1a_reset_impact_20261230_221139/)只读保留。D 完成一对固定点诊断，未取得可执行的 20 集协议，未运行 20 对。已有反例足以否定等价修复，不补跑。工作区动力学仍与原版相同。
+
+### 证据与修复范围
+
+- 重算 525 项输入摘要与前后清单相符。原版 448 项冻结文件均相符，候选只在设置新位置后调用既有线路刷新。两次固定评估配置、权重和采集入口摘要与锁定值一致。各自元数据的 222 项源码摘要均与相应副本相符，仅动力学主文件不同。两边提交号和物理配置版本相同，后者只摘要配置；核版本须同时查实际源码。原版复跑的结果字段、77 个轨迹数组、18 个控制审计数组均与归档 C 第 20 集逐值相同。
+- 正式轨迹播种后仅传速度重置，训练与固定评估模式均复现 294 辆坡度、172 辆曲线不符；候选均为零。逐车独立查表确认原版一次真实环境步后线路值已对齐，同对象再重置仍有领航列一辆坡度不符，候选为零。该测试不代表前一集完程后逐车残留。按步前坡度力差减曲线阻力差，三列分别为 +723.065、+622.379、+67.595 kN。原版新增测试 6 项失败、2 项通过，候选 8 项通过，既有相关测试两版各 194 项通过。
+- C、V 各 80 条训练轨迹均完程。两臂同集同进程序号的种子相同，各臂内部有 80 个不同种子。起点位置和速度相同不能证明隐藏状态相同。共享 BC 权重摘要相同；固定评估三件齐的原件为 C 侧 BC 一份及 C、V 各四份。
+- 预检前首条监护失败已留存，随后 16 条回执返回 0。两个评估进程串行，退出码均为 0，三件齐全，收尾回执无残留。两次进程历时合计 33.6 分钟，属于墙钟耗时。验收方仅做离线复算。
+
+### 冻结 C 第 20 集同机单对诊断
+
+训练种子 2，评估种子 0，初速 60 km/h，整程上限 45000 步。两版均到达终点、领航速度带内率 100%、零穿透、最小净空为正，峰值均未越过 1500 kN。峰值取车钩断面绝对值最大值，步和断面索引从零起算；以未舍入值判断差异。
+
+| 复算指标 | 原版 | 隔离候选 |
+|---|---:|---:|
+| 车钩峰值（kN） | 1245.304482 | 1344.354958 |
+| 峰值列、断面索引、原始步 | 尾列、51、17631 | 中列、38、9708 |
+| 超过内部 1000 kN 目标的断面累计次数／去重步 | 19349／1671 | 22063／1800 |
+| 完程步／最小净空（m） | 27391／115.609 | 27388／125.297 |
+| 官方列距误差（m） | 25.445447 | 24.308206 |
+| 前对／后对有效步平均绝对误差（m） | 23.585946／29.987311 | 20.984206／30.636217 |
+| 前对缺测步／后对缺测步／双缺测步 | 1470／2448／325 | 1563／2220／363 |
+
+**勘误。** 原件索引开头的峰值列次序有误，逐断面复算确认由尾列变为中列。官方误差减少 1.137 m，前对减少 2.602 m，后对增加 0.649 m。按领航里程 [4.4, 49.6) km 逐米插值，各对只取两版均有效且不跨缺口的点，前后对分别 41528、40023 点，候选减原版为 −2.696、+0.795 m。两对方向相反不只来自缺测样本变化。单种子、同一旧权重，无法据此判断新版本学习收益。
+
+1. B 用零外部动作做单步核验，直接存了步前数组、力的旁算与步后结果。积分读取顺序有冻结源码佐证，未直接记录 D 内核入口。B 在整步开始前旁算的快观测相同。D 存有跟随列快观测，前列已经步进，原始步 0 即有差异；缺完整慢观测。D 首步慢动作和记录的执行指令相同，三列速度、电制动力、两对净空与目标已不同。执行指令首次差异在步 9，慢动作在步 10。不得把步后坡度力当作首次积分快照。
+2. 领航越过 18.5 km 后中列首段负空气制动指令，原版步 8863–9439 持续 57.7 秒，候选步 8853–8854 仅 0.2 秒。候选再入循环充风 2.6 秒，步 9354 出现允许速度监督，步 9584 首见该段紧急制动监督，步 9708 中列峰值与紧急制动监督同现。不能将同现写成峰值的单一原因。20–25 km 前对共同有效里程误差减少 18.158 m，30–35 km 后对增加 5.024 m。同权重仅改初始化即出现长短翻转，旧制动形态不能单独作为策略学习的证据，也不能据此判定历史 H1 分叉原因。
+
+**裁定。** 旧版仅保留原条件下可复核的历史结论，暂停依赖该错位起点的新训练和跨版本比较。建议把修复作为独立物理版本提请裁定。若仅重建主方法，先核专家数据、BC 与 C 的同源要求；V 已关闭，只有决定重做分母对照时才计入。正式比较另核同源要求。下一项见[物理版本变更准备](../../reports/windows/stage1a_branches_20261227.md#物理版本变更准备)，仅做离线取证，不改判据或启动运行。
+
+## 2026-12-31 物理版本变更准备
+
+执行方按交接单完成四项本地静态与离线准备。[证据目录](../../../outputs/logs/review/stage1a_physics_transition_20261231_001410/)含分项表、`analyze_item3.py`、分段 CSV、决策摘要和 `verification.json`。未构造环境、未加载策略推理、未运行测试或仿真、未改实现配置、未注册任务、未训练重评、未上云、未提交推送。下列为交回记录，来源和成本以紧随其后的独立验收为准。
+
+- **项1 验收依据**：历史配方的 `--seed 0 --episodes 20` 与 `result.json` 的 `coupler_force_peak`、`violations` 无法对应当前同权重评估入口。已查范围未见完整的 20 集逐位回归产物；单集逐位先例 `bc_e0_final`。主动改版缺少已批办法。
+- **项2 依赖**：C 起点来自 R 的 BC。专家采集最先依赖旧重置。C/R 规则快供给，F 快标签及权重不进入依赖。已有 BC 三次整程均 27406 步；原 `bc_verified.json` 曾重建。列出 `--resume`、BC 原位覆盖、旧 `bc_replay_1`、`real_update_capture` 与评估入口误载风险。
+- **项3 版本影响**：重算 D 两版官方列距 25.445447→24.308206（−1.137），5 km 分组合计复原；前后对 MAE −2.602/+0.649，1 m 共同有效网格 −2.690/+0.793，两对共有效 −0.711；覆盖贡献 −0.457/−0.611/−0.069/0，缺测/双缺测见分项表；全队去重超限步 1671→1800（中 785→854、尾 948→975），峰值尾列 1245.30→中列 1344.35；19–21 km 官方贡献 −0.9625/前对 MAE −63.9 但中/尾超限 +121/+28、中列峰值 996→1344；30–35 km 官方贡献 +0.331/后对 MAE +5.34 但中/尾超限 −93/−66、峰值 −58/−89；快观测两列解码/门控不一致与门控原因缺失均 0。
+- **项4 最小重建**：七步“裁定与可执行验收协议→统一物理隔离旧资产→验证起点与首步→重建专家与自身 BC→BC 整程→C 单臂 20 集及固定点→ADR-140 判平台”，逐项前置件/产物/停点/可复用入口见分项文件。按旧物理原始墙钟 BC ~1410 s、BC 整程 492 s/次（D 单次 950–1066 s）、C 窗口 8686.9 s（已含窗内固定点不重复计）、预检 ~644 s（含回放 76.2 s）；如需捕获另加 ~3435 s；C 最小估算约 3.1–3.3 h（含捕获 4.1–4.2 h）。V 8766.0 s、其他种子约 +2.41 h/个、两种正式对照成本未知，均条件另列；20 集回归成本未知。
+- 输入摘要与门禁回执见 `verification.json` 与 `check_all.log`。未推定任何运行或改判据批准。
+
+## 2026-12-31 物理版本变更准备独立验收
+
+**离线任务验收结束。采信分段复算与从专家采集重建的结论，订正安全措辞、依赖来源和工时。** 交接更新前逐项重算交回清单的 8515 个文件与 18 项交付摘要，均匹配。前后清单仅执行流水和交接单不同；清单漏列本月进度、H1 与两份 R 原件。以下直接核原件，只能证明当前内容，不能补证其任务前状态。保留全部原始交付。
+
+**验收规则。** [历史配方](PROGRESS_2026-11.md#L364)同时写训练集数和评估字段，当前评估入口使用 `--n_seed`、`--eval_seed`，尚未找到能复核的固定权重 20 集起点序列、环境生命周期和改前结果。训练 20 集、评估 20 个权重和同权重评估 20 集不可互换。固定起点重复只能核确定性。未检到记录不能推断历史从未执行。[原版与候选](#2026-12-31-线路重置长任务独立验收)已有逐位反例，原规则下停止。当前未见主动改版的批准依据。
+
+**安全和列距。** 从[两条原始轨迹](../../../outputs/logs/review/stage1a_reset_impact_20261230_221139/D_runs/)按绝对断面力和带符号列距误差复算。两版均安全完程；峰值 1245.30 → 1344.35 kN，未越 1500 kN。超过内部 1000 kN 目标的全队去重步数 1671 → 1800。快观测中两跟随列的控制误差与 25 m 开关逐步相符，只能核记录字段。分段贡献用各自整程步数作分母，5 km 分组之和分别为 25.445447、24.308206 m。
+
+| 领航里程 | 官方误差贡献变化 | 前对 / 后对有效步平均绝对误差变化 | 全队超内部目标步 | 保护及峰值 |
+|---|---:|---:|---:|---|
+| 19–21 km | −0.9625 m | −63.89 / +17.31 m | 0 → 128 | 中列有安全事件步 117 → 421，峰值 996.4 → 1344.4 kN |
+| 30–35 km | +0.331 m | +0.98 / +5.34 m | 364 → 267 | 中列有安全事件步 1372 → 1250，尾列峰值 1245.3 → 1156.0 kN |
+
+两对有效、仅前、仅后、双缺测对官方变化的贡献依次为 −0.457、−0.611、−0.069、0 m。双缺测 325 → 363 步。按共同覆盖的整数米 4302–49600（含两端）在有效区间内插值，前后对各 41627、40122 点，变化 −2.690、+0.793 m；两对同时有效的 37636 点上，先平均带符号误差再取绝对值，变化 −0.711 m。上次网格从 4400 m 起且不含 49600 m，点数不同。两对方向相反，不能用总均值认定学习增益。
+
+**BC 来源。** [R 拟合原件](../../../outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_153930/R/)的日志明写独立采集 1 集、27394 步、451 秒，再拟合 6000 轮。采集与验证清单的数据摘要 `68067803…` 一致。与[后续 R](../../../outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500/R/)的样本文件摘要同为 `39ac957d…`，82182 行、等权，逐行比较 12 维观测未发现完全重复行；不能推出有去重流程或独立留出。两份 R 和[冻结 C](../../../outputs/logs/review/stage1a_value_s2_20261230_030554/inputs.json)的 BC 文件摘要均为 `c422d58d…`。H1 为 `ed6ce370…`，其 337 秒和相同损失不证明向 R 提供样本或权重。旧真实更新捕获与 BC 参照来自更早的早停窗，不能作为新版本输入。
+
+**预算勘误。** R 日志开始 17:59:52，拟合判定创建 19:30:49，相隔约 5457 秒，已含采集。没有把 H1 的 1410 秒推算用于排期。[子进程记录](../../../outputs/logs/review/stage1a_value_s2_20261230_030554/child_exits.jsonl)中 C 为 8721.81 秒，已含四次固定评估；旧预检约 644 秒已含回放 76.19 秒和一次 BC 整程 492.22 秒。按三次 BC 整程、每次暂取 492–1066 秒，采集拟合、三次整程和 C 小计约 4.35–4.83 小时，不再叠加整份预检。旧捕获日志跨多次尝试，启动至首个文件修改时间差 3435 秒只能作排期参考。若再按该间隔及一次回放估算，约 5.3–5.8 小时；不含实施、测试、审查和调度，非时限。
+
+**建议待批。** 仅为摆车后线路刷新设独立研究版本，保留原版与原等价回归要求。按[单臂重建方案](../../reports/windows/stage1a_branches_20261227.md#新物理版本下重建主方法-c)从专家采集开始，先判新 BC 和 C 是否可用。旧版冻结复现，不自动切换或训练。
+
+## 2026-12-31 新物理版本下重建主方法 C — 第 0 步静态准备
+
+按 RESULT 顶部“当前接续：新物理版本下重建主方法 C”只完成第 0 步只读静态核对并收尾；未获两项批准，未进入第 1–4 步；未构造环境、未改实现或配置、未运行测试/仿真、未注册任务、未训练/评估、未上云、未提交推送。证据 `outputs/logs/review/stage1a_physics_rebuild_20261231_103808/`（`step0_entry_diff_table.json/md`、`step0_resource_estimate.json`、`hash_step0_inputs.py`、`input_sha256_before/after.json`、`verification.json`、`status.json`、`check_all.log`）。
+
+- **入口差异表（R 采集/拟合→BC 整程→C 起训）**：R 走 `dual_rate_pair.py`→`run_training_stage`→`run_training.py`/`warm_start_decompose_bc`，固定 `DUAL_RATE_ARMS=('F','R')`、旧根标签 `dual_rate_e_pair_s2_*`、旧 BC `c422d58d…`/数据规范 `68067803…`/6000 轮；旧 BC 起点评估为 161840 `bc_replay_1..3` 与 value 窗 `bc_build_check`；C 准备/入口为 `stage1a_prepare*.py`/`stage1a_run.py`/`stage1a_earlystop.py`/`stage1a_value.py`/`stage1a_value_preflight.py`，硬编码旧 R 源路径、`BC_SHA=c422…`、`BASE_SHA=9cc35d…`、旧 EVIDENCE 161840、旧标签正则、双臂循环与旧 capture/bc_orig_eval 参照。逐项列出实际入口/行号、旧标签与硬编码、替换来源、失败出口、必备回执。
+- **清单补全与现值**：本月进度 `PROGRESS_2026-12.md`（`09a4078a…0ec1`）、R 两份原件（fit/full 两窗同摘要：`bc_slow_data.npz` `39ac957d…`、`bc_warmstart.pt` `c422d58d…`、82182 行、等权、6000 轮、采集 451 s、采集+拟合约 5457 s）、H1 参照（`bc_warmstart.pt` `ed6ce370…`、920160 B，仅参照不认上游）；本次快照 137 项。工作区入口源码与旧冻结 value 运行时生产文件同摘要（仍为旧物理）。
+- **重点风险**：① 旧资产误载（`--resume` 跳过 warm_start 直接载入、旧 BC/数据/捕获/参照硬编码、固定名 `os.replace` 覆盖、旧 ckpt+judge 被 adopt）；② 双臂自动启动（`dual_rate_pair` F/R 循环、`stage1a_run.arms()` C/V 或 C/E 与 `main` 两臂循环、prepare 建两臂、第二臂需 C_COMPLETE）；③ 旧预检/回执复用（`reuse_preflight` 绑定旧 preflight/capture/bc_replay、`prepare_fresh/value` 继承旧 verified_preflight/capture、非 value `check_runtime` 跳过 stage1a 监督脚本）；④ 中断续跑/重复启动（`dual_rate_pair.py resume` 同标签沿用锚点/产物、`prepare_fresh` 由 FAILED 前窗复制旧 runtime/BC/预检、旧任务与进程残留）；⑤ 监护/收尾（guard/closer 设置、心跳同 boot、STOP/ABORTED、旧 closer 硬编码旧 runtime、任务 Ready/心跳不等于开训）。逐项给阻断要求与正反验证样例。
+- **待审命令与资源**：给出新隔离、单臂采集拟合、BC 三次整程、新版本捕获回放与单臂 C 的占位命令、可复用入口及最小适配范围（不运行）。按旧物理原始回执：R 采集+拟合约 91 min、BC 整程 492.22 s/次（D 单次 950–1066 s 区间）、C 子进程 8721.81 s（含四次固定点不重复计）、旧预检约 644 s；排期约 4.35–4.83 h，含捕获/回放参考约 5.3–5.8 h（不含实施/测试/审查/调度，无墙钟停机线）。CPU 本地、4 并行、单次整程约 347 MB、C 臂约 1.82 GB，建议至少 8–10 GB 可用磁盘；内存未记录。
+- **收尾**：只读回查无训练/评估进程；旧 stage1a 计划任务均 Disabled，其他旧任务未改动；输入前后摘要与门禁见 `verification.json`/`check_all.log`；结论仅回 `RESULT.md` 当前节一次。仍待两项批准，未推定任何运行。
+
+## 2026-12-31 新版本 C 中期核对与联合动作选点
+
+静态准备后的[批准记录](../../../outputs/logs/review/stage1a_physics_rebuild_20261231_140156/owner_approval.md)覆盖隔离版本和本次 C 重建。执行方留下[预检失败及续接说明](../../../outputs/logs/review/stage1a_physics_rebuild_20261231_140156/continuation_record.md)，正式验收须核首次采样、重复启动和放行依据。核对时已见训练进程与前三个固定整程，尚无第 20 集结果。此处仅为中期读数。
+
+新 BC 与 C 实际加载的权重摘要同为 `717adc1a…`。规则专家 82170 行、等权拟合 6000 轮。按首次 BC 和第 5、10、15 集原始轨迹独立复算，官方误差依次 24.3823、25.5366、24.8915、24.7201 m。第 15 集前后对有效步误差分别为 23.6020、29.1573 m，BC 分别为 23.8540、27.6197 m。已无法满足末两点均不劣，最终标签仍依[原预注册](../../../outputs/logs/review/stage1a_physics_rebuild_20261231_140156/preregistration.md)判读。
+
+按[联合动作专项](../../reports/windows/stage1a_branches_20261227.md#中尾列联合动作交互实验)只读核新 BC 两个时点：原始步 15040、15660，中尾列请求分别约为 (−0.2303, −0.2337)、(−0.0554, −0.5480)。后者两列请求幅度差异明显，须报告实际出力和可辨性。现有轨迹不含反事实结果。已更新任务单，未执行新干预、改码或开训。

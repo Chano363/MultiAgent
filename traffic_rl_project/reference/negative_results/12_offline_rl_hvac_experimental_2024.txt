@@ -1,0 +1,1381 @@
+Experimental evaluation of offline reinforcement
+learning for HVAC control in buildings
+Jun Wang1, Linyan Li 1, Qi Liu 2,3, Yu Yang 1*
+1*School of Data Science, City University of Hong Kong, Hong Kong.
+2Anhui Province Key Laboratory of Big Data Analysis and Application,
+University of Science and Technology of China, Hefei, Anhui, China.
+3State Key Laboratory of Cognitive Intelligence, Hefei, Anhui, China.
+*Corresponding author(s). E-mail(s): yuyang@cityu.edu.hk;
+Contributing authors: jwang692-c@my.cityu.edu.hk;
+linyanli@cityu.edu.hk; qiliuql@ustc.edu.cn;
+Abstract
+Reinforcement learning (RL) techniques have been increasingly investigated for
+dynamic HVAC control in buildings. However, most studies focus on exploring
+solutions in online or off-policy scenarios without discussing in detail the imple-
+mentation feasibility or effectiveness of dealing with purely offline datasets or
+trajectories. The lack of these works limits the real-world deployment of RL-based
+HVAC controllers, especially considering the abundance of historical data. To this
+end, this paper comprehensively evaluates the strengths and limitations of state-
+of-the-art offline RL algorithms by conducting analytical and numerical studies.
+The analysis is conducted from two perspectives: algorithms and dataset charac-
+teristics. As a prerequisite, the necessity of applying offline RL algorithms is first
+confirmed in two building environments. The ability of observation history mod-
+eling to reduce violations and enhance performance is subsequently studied. Next,
+the performance of RL-based controllers under datasets with different qualitative
+and quantitative conditions is investigated, including constraint satisfaction and
+power consumption. Finally, the sensitivity of certain hyperparameters is also
+evaluated. The results indicate that datasets of a certain suboptimality level and
+relatively small scale can be utilized to effectively train a well-performed RL-
+based HVAC controller. Specifically, such controllers can reduce at most 28.5%
+violation ratios of indoor temperatures and achieve at most 12.1% power savings
+1
+arXiv:2408.07986v1  [cs.LG]  15 Aug 2024
+compared to the baseline controller. In summary, this paper presents our well-
+structured investigations and new findings when applying offline reinforcement
+learning to building HVAC systems.
+Keywords: HV AC System, Thermal Comfort, Control, Reinforcement Learning
+1 Introduction
+It is estimated that buildings account for approximately 40% of the global energy
+consumption [1], where half of it is attributed to the heating, ventilation, and air
+conditioning (HVAC) systems [2]. As a result, it is important to design effective HVAC
+controllers, which can improve both building energy efficiency and further reduce
+global carbon emissions while maintaining indoor thermal comfort at the same time.
+Currently, there are two main challenges in designing smart HVAC management
+systems. First, classic PID-based [3] or rule-based [4] HVAC controllers require a
+thorough understanding of abstract building models. However, this procedure relies
+on domain-specific knowledge from experts, making it infeasible for deployment across
+different buildings. In practice, the growing complexities of buildings, as well as varying
+control variables exacerbate this issue. Therefore, ideal HVAC control strategies might
+as well be model-free.
+Second, stochastic thermodynamics, along with volatile exogenous factors like
+weather conditions, energy pricing, and occupants’ behaviors, introduce high uncer-
+tainty into the HVAC systems. With the help of auxiliary prediction tasks, model
+predictive control (MPC) [5] methods, to some extent, alleviate the dynamics in
+decision-making through a constrained optimization problem. However, apart from
+the dependency on accurate building models, neglecting long-horizon utilities limits
+the optimality of resulting MPC strategies.
+Fortunately, as machine learning (ML) techniques develop, such a dynamic model-
+free decision-making process can be realized. The most widely adopted solutions [6]
+2
+leverage reinforcement learning (RL) algorithms, where the control strategies are
+developed through interactions with simulated building environments. Beneficial from
+long-horizon maximization of predefined reward functions, RL-based HVAC controllers
+take into account future trends while making decisions, thus being able to deal with
+situations where dramatic fluctuations occur in terms of thermal or exogenous con-
+ditions. For example, it is firmly demonstrated that off-policy model-free algorithms
+(e.g., SAC, TD3) outperform other methods in effectiveness and data-efficiency [7–9].
+However, even off-policy solutions still rely on the touch of the building environ-
+ment during training, at least a simulated one. Few existing studies recognize the
+significance of HVAC control systems from offline datasets except for [10–12]. Specifi-
+cally, other than replacing the environment model required by a supervised regression
+model [10], the remaining studies [11, 12] aim to explore environment-free HVAC
+solutions based on existing offline RL algorithms, such as BCQ and CQL.
+However, we still notice the following two challenges. First, as shown in previous
+methods, considering an auxiliary prediction task, such as indoor environment [13],
+power load [14, 15], and occupancy comfort [16, 17], is beneficial for performing HVAC
+control. Essentially, such a prediction module explicitly enables the HVAC controllers
+to memorize and extract long-term information, which is exactly the defect of cur-
+rent end-to-end RL-based frameworks. Second, without permission for further data
+collection during offline training, it is urgent to figure out the appropriate properties
+of the offline datasets that are suitable for learning HVAC controllers. Unfortunately,
+research on this line is extremely scarce.
+Consequently, based on a novel observation history module, this paper system-
+atically evaluates several state-of-the-art off-policy and offline RL algorithms for
+continuous control, with an emphasis on the intrinsic properties of datasets. The
+assessment metrics include energy savings, thermal violations, and utility gains. In
+summary, our contributions are listed as follows.
+3
+• A practical framework for end-to-end model-free offline reinforcement learning is
+proposed to solve the potential drawbacks of traditional off-policy algorithms.
+In particular, we first introduce the observation history modeling in RL-based
+HVAC control algorithms to obtain long-term information extractions. With the
+strong ability of sequential modeling, the dependence on the auxiliary prediction is
+removed. Meanwhile, the stability of thermal comfort is enhanced both for off-policy
+and offline algorithm-based controllers.
+• We first identify two critical characteristics of offline datasets, i.e., quality and
+quantity. Typically, the concept of regret ratio δτ is introduced to measure the
+optimality of fixed-horizon trajectories. Furthermore, we describe the quality of
+datasets by the distribution of δτ. To empirically generate datasets associated with
+different levels of δτ, Gaussian noises are added uniformly with an exploration
+probabilityϵ. Their relations are empirically found to be near-linear.
+• A holistic investigation in terms of the proposed characteristics of offline data for
+HVAC systems is conducted. Due to the difficulty of on-site deployment, we conduct
+all experiments in simulated building environments like previous studies [7, 8, 12, 18]
+did. Our investigation demonstrates that it is intriguingly observed that for offline
+scenarios, the existence of sub-optimal data is compulsory for training offline RL
+algorithm-based HVAC controllers. In addition, unlike off-policy RL solutions, the
+quantity requirement for acquiring an equivalent offline HVAC manager is up to a
+magnitude less than the former, given applicable datasets.
+The rest of the paper is organized as follows. Section 2 briefly introduces related
+literature on classic and RL-based HVAC controllers. Section 3 recalls basic MDP
+formulation and popular actor-critic framework. Section 4 provides theoretical expla-
+nations of the necessity and foundations of offline RL algorithms. The incorporation of
+the observation history modeling module is also included. Section 5 presents the details
+4
+of the experimental setup. Section 6 reports experiments and results with analysis.
+Finally, Section 7 concludes the paper with a discussion of future directions.
+2 Literature Review
+Roughly, HVAC system control methods can be categorized as classic methods (includ-
+ing rule-based, PID-based and MPC-based ones) and algorithm-based methods. For
+the latter, we put an emphasis on the reinforcement-learning-based (RL-based) ones
+in this paper.
+2.1 Classic HVAC Control for Buildings
+Existing deployed HVAC controllers include simple PID on/off controllers [3] and rule-
+based control [4]. These techniques approach decision-making by sensing the current
+environment and responding according to multiple pre-defined rules. These predefined
+rules rely heavily on the experiences of experts and trials. Typically, such classic
+methods can not deal with situations where dramatic fluctuations occur in terms of
+indoor or exogenous conditions. The main reason is that the future trends are not taken
+into account. As a result, a bunch of control approaches based on model predictive
+control (MPC) [5] have been developed. Other than historical data for prediction,
+domain-specific knowledge is included as well to formulate constrained optimization
+problems.
+However, similar to rule-based methods, detailed and accurate modeling of build-
+ings plays a critical role in the process, which might not be feasible for widespread
+deployment. The performance of MPC-based controllers is limited by the accuracy of
+the models. Obtaining accurate models is difficult because of the need for extensive
+intervention by domain experts for every building architecture as well as the difficul-
+ties in modeling external factors such as weather, price of electricity, occupancy, IT
+equipment loads, etc.
+5
+2.2 RL-based HVAC Control for Buildings
+Due to the increasing popularity of machine learning (ML) techniques in the com-
+munity of HVAC systems [19], control methods based on reinforcement learning (RL)
+algorithms also develop and flourish [6]. Early in the tabular case, researchers have
+already studied a Q-learning-based controller to manage discrete on/off actions [20].
+However, an inevitable obstacle to RL-based controllers is the demand for data. As
+discussed in [20], significant amounts of data for training are required in order to
+achieve a performance similar to traditional predictive methods. A straightforward
+solution involves transferring the training process within the simulated environment,
+beginning with the work of [21].
+Recently, benefiting from neural network techniques, more end-to-end HVAC con-
+trol algorithms have been proposed to outperform classical methods. Generally, these
+algorithms fall into two categories: learning discrete or continuous control policies. In
+the realm of HVAC control systems for buildings, deep Q-learning (DQN) and its vari-
+ants, such as double DQN, are preferred for discrete action spaces. Given a certain
+state, these methods directly represent the potential values for each action by a Q
+function approximated by a neural network. Consequently, such control methods are
+shown to be energy-efficient [22] and defeat rule-based [23] and PID-based [24] con-
+trollers. He et al. [18] also integrate the MPC module into the Deep RL-based control
+framework to further enhance the performance. However, such discrete models might
+encounter the curse of dimensionality when applied to continuous or multivariate con-
+trol settings [25]. To mitigate this issue, branching strategies [26] and clustering-based
+control policies [27, 28] are proposed particularly for high-dimensional discrete HVAC
+control.
+On the other hand, to directly handle continuous action spaces (e.g., tempera-
+ture setpoints), the deep deterministic policy gradient (DDPG) [29] algorithm is a
+prominent choice and widely applied in [30–32]. First, compared to discretizing the
+6
+continuous action spaces and using DQN, these continuous control methods are val-
+idated to perform better [32]. Second, unlike HVAC controllers based on on-policy
+algorithms [33, 34], off-policy methods improve data efficiency and are better suited
+for real-world applications, particularly with rule-based regularization [35]. Further-
+more, the subsequent literature [7–9] has confirmed that HVAC controllers based on
+advanced off-policy continuous algorithms, such as Soft Actor-Critic (SAC) [36] and
+Twin Delayed Deep Deterministic Policy Gradient (TD3) [37], outperform others.
+In addition, it is worth noting that to reduce the complexity of state or action
+spaces, designing HVAC controllers based on multi-agent algorithms is a promising
+direction [38–41], whether for discrete or continuous policies.
+Finally, among those data-driven approaches, [42] and [43] first recognized the
+importance of offline RL methods. They extended the fitted Q-iteration (FQI) algo-
+rithm and incorporated domain knowledge into policy postprocessing to improve
+performance in discrete on/off control tasks. However, their methods are actually
+value-based ones, where the application to continuous action spaces is difficult. More
+recently, [10] proposed to consider a supervised regression model (SRM) to rebuild
+the environment model from offline data, which essentially belongs to model-based
+approaches. A major concern with this approach is the model’s ability to general-
+ize state-action pairs that deviate significantly from the offline data. In contrast, [11]
+and [12] explore model-free methods that directly train algorithm-based controllers
+without the need for virtual models. To be specific, Liu et al. [11] consider a Kullback-
+Leibler (KL) regularization term based on batch-constrained Q-learning (BCQ) [44]
+while Zhang et al. [12] validate the effectiveness of conservative Q-learning (CQL) [45]
+as well as model-based policy evaluation for the sake of safe guarantee.
+Along the line of data-driven methods, a compelling yet unexplored issue is how the
+characteristics of offline data influence the performance of deployed algorithm-based
+controllers. Our paper aims to solve this issue.
+7
+3 Preliminary
+This section will first present the basic formulation of reinforcement learning, i.e., the
+Markov decision process (MDP), followed by a popular algorithmic framework named
+actor-critic methods.
+3.1 MDP Formulation
+Reinforcement learning (RL) is a computational approach to make decisions within
+the interactions between the environment and an agent. A basic assumption associ-
+ated with RL is that all decision goals can be described as the maximization of the
+expected cumulative reward. As a result, the Markov decision process (MDP) [46]
+is proposed to handle the conditions of uncertainty. Formally, MDP represents a
+quintuple (S,A,P,ρ,r ) where
+- S⊂ Rn is the state space composed of state s.
+- A is the action space that can be discrete, continuous, or hybrid. a∈A is a specific
+action.
+- P (s′|s,a ) is the state transition function, which describes the probability of
+achieving the next-state s′ given the state-action pair (s,a ).
+- ρ(s) is the initial distribution that describes the probability of starting an episode
+in state s.
+- r(s,a,s′) is the reward (or negative cost) function to quantify the value of taking
+action a in state s, which might also correspond to the next-state s′.
+Finally, the target is to learn a policy π :S→A that maximizes
+J(π) = Es0∼ρ,at∼π(st),st+1∼P(st+1|st,at)
+TX
+t=0
+γtr(st,at,st+1). (1)
+8
+Here, γ is the discount factor for the cumulative reward. Obviously, the distribution
+of the entire trajectory τ = (s0,a 0,r 0,s 1,··· ,sT,aT,rT ) is jointly determined by the
+initial state distribution ρ(s0), the state-transition probability P (st+1|st,at) and the
+policy π(st).
+Concerning the control of HVAC systems, RL can be utilized to represent the
+interactions between the simulated or true facility environment and algorithm-based
+controller. Generally, the state space consists of indoor conditions as well as exogenous
+factors (e.g., weather conditions and human activities), whereas the action space is
+assumed to be the continuous values for either temperature or flow rate setpoints.
+Since the basic goal of HVAC control is to reduce building energy consumption and
+improve occupant comfort conditions, the reward function has to consider both factors
+and further take a balance. The detailed design of the reward function for our HVAC
+control algorithms will be introduced in Section 5.4.
+3.2 Actor-Critic Framework
+Actor-Critic is a framework that combines the advantages of value-based and policy-
+based methods for solving RL problems. Like policy-based methods, the actor
+explicitly specifies a parameterized policy πθ, which can represent continuous action
+spaces in a more convenient way. Another critical point is to maintain a parameterized
+state-action value function Qϕ(s,a ), which estimates the expected cumulative reward
+when taking action a in state s. The main difference with the value-based methods
+lies in that the actor is updated by the direction of maximizing theQ values instead of
+rollout returns or Monte Carlo estimations. In other words, the gradient of parameters
+θ is
+∇θJθ(π) = Es∼ρπ(s)
+
+∇aQπ(s,a )|a=πθ(s)∇θπθ(s)
+
+, (2)
+where ρπ(s) is the marginal distribution of states induced by the policy π.
+9
+Meanwhile, the learning of the critic itself depends on the recursive iterations from
+the Bellman equation, which is
+Qπ (s,a ) = Es′∼P,a∼π(s) [r +γQπ (s′,a′)]. (3)
+By convention, the learning of the actor and the critic is performed by the iteration
+of policy evaluation (Eq. (3)) and policy improvement (Eq. (2)). Here, we use the
+superscript π forQπ to stress that a process is on-policy if the expectation in Eq. (3)
+is estimated with transitions that obeya∼π(s). However, in practice, due to the time
+consumption for convergence and data efficiency, there is another off-policy training
+manner, which is adopted by recent state-of-the-art RL methods.
+As shown in Figure 1a, once there exists a replay buffer storing historical transi-
+tions, those transitions that do not obeya∼π(s) can be utilized as well to estimate the
+expectation during the policy evaluation process. Next, we introduce two famous off-
+policy RL algorithms, i.e., twin delayed deep deterministic policy gradient (TD3 [37])
+and soft actor-critic (SAC [36]). At a high level, both algorithms are based on the deep
+deterministic policy gradient (DDPG [29]), which is designed for deterministic poli-
+cies. To address the issue of overestimation of Q functions, TD3 first proposes three
+critical tricks and facilitates the training. Meanwhile, SAC forms the bridge between
+stochastic policy optimization and DDPG-style approaches, by means of considering
+the entropy regularization. As a result, the fundamental objective described in Eq. (1)
+is changed as
+J(π) = Es0∼ρ,at∼π,st+1∼P
+" TX
+t=0
+γt(r(st,at,st+1) +αH(π(·| s)))
+#
+,
+where H(π(·| s)) is the state-conditioned entropy of stochastic policy π and α is the
+trade-off factor.
+10
+Algo-based
+Controller
+Environment
+ Sampling
+Rollout Buffer
+Actor
+Critic
+Update Controller
+Transitions
+(a)
+Any
+Controller
+Environment
+ Sampling
+Rollout Buffer
+Transitions
+Train Controller
+Actor
+Critic (b)
+Actor
+Critic
+Buffer
+Environment
+Model
+known area
+unknown area
+data
+model-free model-
+based (c)
+Fig. 1: Illustration of (a) the training flow of off-policy RL algorithms, (b) the training
+flow of offline RL algorithms and (c) the difference between model-free and model-
+based offline RL algorithms.
+Even in the field of HVAC systems, the excellent performance of these off-policy
+algorithms has been demonstrated [7–9]. Hence, TD3 and SAC are selected as our
+baseline methods for the comparison with the offline algorithms introduced in the next
+section.
+4 Methodology
+In this section, we will introduce the offline RL algorithms, which derive quite dif-
+ferent control policies for static datasets compared with vanilla off-policy ones. The
+divergences will be explained with an emphasis on the extrapolation error issue and
+regularization-based solutions. Then, we extend the previous offline algorithms with
+partially observable modeling.
+4.1 Offline RL
+It should be noted that the interactions with the environment are still required for the
+training process of off-policy RL algorithms to collect the rollout transitions. We pro-
+vide the following threefold issues. First of all, the demand to interact with real HVAC
+systems might harm the occupants and be costly. Secondly, despite wide application
+of simulator-based approaches, the construction of a simulated facility environment
+11
+requires the experience of experts, especially for new facilities. Thirdly, previously col-
+lected interaction data from other controllers (e.g., rule-based controllers) is wasted
+and not efficiently leveraged. Therefore, data-driven methods are critical and promising
+for optimizing algorithm-based controllers directly with the mixture of offline data.
+Therefore, RL algorithms for offline scenarios are noticed since further interactions
+with the environment are prohibited, as illustrated in Figure 1b. The exclusive training
+source is the static dataset composed of previously collected trajectories.
+Unfortunately, off-policy methods might not work for offline data. To explain this,
+we first represent the (mixed) policy that generates the offline data as a behavioral
+policy πβ, which can be estimated through log-likelihood maximization as
+πβ(a|s) =N(s,a )/
+X
+˜a
+N(s, ˜a), (4)
+where N(s, ˜a) is the frequency the state-action pair ( s, ˜a) is observed in offline data.
+During off-policy training, the replay buffer, which stores historical transitions and
+is continuously updated, actually behaves as temporary offline data. Although off-
+policy RL algorithms allow the critic to leverage transitions generated by different
+policies in the replay buffer, the distance between the target policy during training and
+the behavioral one generating historical transitions is implicitly restricted [44]. This
+is basically caused by the gradual parameter updating in addition to the exploration
+procedure when computing the target valuer+γQπ(s′,a′) in Eq. (3). In practice, such
+a strategy often limits the distance of explored data from existing one. For example,
+in DDPG-style algorithms, exploration is realized by adding noises on π(s′) from
+Gaussian distributions with limited deviation.
+12
+4.2 Main Challenge
+When it comes to offline data, such distance between the target policy during opti-
+mization and the behavioral one πβ is not guaranteed anymore. This will lead to a
+severe issue called extrapolation error . Intuitively, when the expectation of the tar-
+get value r +γQπ(s′,a′) is estimated through sampled transitions {(si,ai,ri,s′
+i)}N
+i=1,
+it is most likely to encounter a mismatched distribution of the next state-action pairs
+(s′,a′) arising from the discrepancy between π(·|s′) and πβ(·|s′). Consequently, it will
+induce an inevitable estimation error for the current state-action valuesQ(s,a ) accord-
+ing to Eq. (3). To make it even worse, such estimation error would be accumulated
+due to the recursive iterations, finally making the Q values fail to converge.
+In essence, the main reason for out-of-distribution (OOD) mismatches is still the
+incomplete data coverage of static data and the lack of online correction. To empirically
+exhibit the differences between such two classes of RL algorithms, we design two
+scenarios with different data collection strategies and analyze the results. Details can
+be referred to in Section 6.1.
+There are two main directions to relieve the distribution shift. As listed in Figure 1c,
+the first one is to reconstruct the environment model through offline data, which devel-
+ops into model-based approaches [47]. For HVAC systems, Blad et al. [10] consider
+this way and apply a supervised regression model (SRM) as the environment model.
+So far, finding a well-generalized environment model is still an open question, espe-
+cially with limited data. While the other line is to directly optimize policies without
+additional models, this paper focuses on these model-free solutions.
+4.3 Practical Algorithms
+Given an offline data D, we first specify the iteration process of model-free policy
+evaluation as
+Qk+1← arg min
+Q E
+(s,a,s′)∼D
+
+r(s,a ) +γEa′∼πk(·|s′)Qk 
+s′,a′
+−Qk(s,a )
+2
+(5)
+13
+and the policy improvement procedure as
+πk+1← arg maxπ Es∼D,¯a∼πk(·|s)
+h
+Qk+1(s, ¯a)
+i
+(6)
+separately. It is confirmed that imposing regularization terms is compulsory [48]. Under the
+actor-critic framework, such a regularization term can be realized for either Eq. (5) or Eq. (6).
+At the very beginning, methods like BCQ [44] or BEAR [49] adopt the policy constraints.
+The general idea is concluded as
+πk+1← arg maxπ Es∼D,¯a∼πk(·|s)
+h
+Qk+1(s, ¯a)
+i
+, s.t. D(π,πβ)≤ϵ. (7)
+In other words, the target policyπ is forced to avoid deviating far from the behavioral oneπθ,
+regardless of explicitly learning a conditioned variational autoencoder (CVAE) (e.g., BCQ)
+or implicitly estimating maximum mean discrepancy (MMD) (e.g., BEAR). Subsequently,
+TD3+BC [50] tests the effectiveness of a minimalistic form in performing regularization as
+πk+1← arg maxπ Es,a∼D,ˆa∼πk(·|s)
+h
+Qk+1(s, ˆa) +λ·π(a|s)
+i
+. (8)
+Alternatively, a pessimistic value function is taken into account to penalize the uncertain
+estimation of state-action pairs outside ofD. CQL [45], the current state-of-the-art algorithm,
+just stems from this insight and proposes to lower bound the estimated Q values of state-
+action pairs (s,a ) under the current policy while maximizing the values of those contained
+inD at the same time. Therefore, Eq. (6) is modified as
+Qk+1← arg min
+Q
+(
+1
+2 E
+(s,a,s′)∼D
+
+Bπk
+Qk(s,a )−Qk(s,a )
+2
++
+α·
+
+Es∼D,a∼πk(·|s)Qk(s,a )− Es∼D,a∼πβ(·|s)Qk(s,a )
+o (9)
+whereBπk
+Qk(s,a ) =r(s,a ) +γEa′∼πk(·|s′)Qk 
+s′,a′
+.
+In the following experiments, we compare the HVAC control performance based on
+methods from both two directions.
+4.4 Observation History Modeling
+In many complicated tasks like the building HVAC control, the state of the whole system can
+not be completely described and thus is only partially observable in the standard MDP. For
+14
+Dataset Action
+Optimal Action
+Fig. 2 : Illustration of modeling the observation history. Once a fully observable state
+st becomes a partially observable observation ot, considering the history sequence
+ht =o1:t would be better.
+example, many HVAC controllers [18, 42] depend on an auxiliary model to manage a forecast
+of the exogenous data like weather conditions or thermal data like cooling/heating load.
+The exact theoretical formulation of such cases is the partially observable Markov decision
+process (POMDP). However, the definition of the state-conditioned observation distribution
+functionE such that o ∼ E(· |s) is quite difficult in practice. As a result, a simplified
+version of observation-history-MDPs [51] is derived to only replace the state space S with
+the observation historiesH, as well as adding a horizon H.
+As shown in Figure 2, when action a∈A is taken given an observation history sequence
+h∈H , the agent achieves the next sequence as h′ through concatenating h and o′∼ P (·|
+τ,a ), followed by the reward r(τ,a ). Compared with extra modeling of E(·| s), transforming
+the one-step policy π(·| o) to the historical one π(·| h) helps stabilize the training process.
+Suppose observation histories can be encoded into latent low-dimensional spaces ξ :H→
+Z∈ Rd, we can further improve the efficiency of offline RL algorithms [52]. The underlying
+intuition is to only capture the necessary features for action selection.
+One practical way of implicitly learning observation histories representations is to inte-
+grate encoders with sequential memorizing ability into the end-to-end offline learning process.
+We describe one possible structure, i.e, Transformer [53] below, which forms a solid basis for
+the state-of-the-art performance in sequential modeling tasks such as decision making [54]
+and large language models (LLMs) [55, 56]. Briefly, after adding position embeddings p1:t
+on the features extracted from inputted observation sequences o1:t, multiple self-attention
+blocks are stacked, each with a self-attention (SA) layer and a point-wise feed-forward (FFN)
+layer in turns. Critical tricks like residual connections and layer normalization ensure the
+15
+successful training of such a deep structure. The whole encoding process can be concluded as
+x(0) = e = Features (o1:t) + p1:t,
+∆x(k) = SA
+
+x(k−1)
+
+= Attention
+
+x(k−1)WQ
+(k−1), x(k−1)WK
+(k−1), x(k−1)WV
+(k−1)
+
+,
+x(k) = LayerNorm
+
+x(k) + ∆x(k)
+
+,
+∆x(k) = FFN
+
+x(k)
+
+= ReLU
+
+x(k)W(1)
+(k) + b(1)
+(k)
+
+W(2)
+(k) + b(2)
+(k),
+x(k) = LayerNorm
+
+x(k) + ∆x(k)
+
+,
+(10)
+where the number of blocks stacked isk and p1:t, W∗
+(k) and b∗
+(k) are all trainable parameters.
+Note that the representation process can be further enhanced by explicitly introducing
+objectives like contrastive terms to distinguish different historical sequences. We will discuss
+this in the future work.
+5 Experiment Setup
+In this section, we use two cases to evaluate offline RL algorithms. Due to the complex
+comparison requirements and the difficulty in on-site deployment of various algorithm-based
+HVAC controllers, we rely on the simulated building models to collect offline data and evaluate
+model performance, which follows previous studies [7, 8, 12, 18]. After introducing the details
+of building environments and experimental settings, we list the research questions concerned.
+5.1 Building Environments
+Two gym [57]-like building environments are applied to serve as the evaluator and exhibit how
+the learned control policies perform after deployment. Again, the key training process of offline
+HVAC controllers does not depend on such simulators. So far, there are two main manners to
+realize runtime HVAC control based on a simulator like EnergyPlus [58]. The first approach is
+based on the software framework named building controls virtual testbed (BCVTB), whereas
+the other one relies on a high-level control method, i.e., energy management system (EMS),
+which uses the EnergyPlus Runtime Language (Erl) as the scripting language.
+16
+Fig. 3 : Overview of the MixedUse facility.
+The first case we select is the MixedUse1 facility included in the Energym [59] benchmark,
+where all building models can be controlled obeying the first manner. Specifically, MixedUse
+is a building with 13 thermal zones (with 8 controllable) used for residential and office spaces.
+The overview is shown in Figure 3. The HVAC system installed consists of two Air Handling
+Units (AHU), one dedicated exclusively to thermal zones 5, 6 and 7 (only zone 5 controllable)
+and a second one for remaining thermal zones. As a result, all controllable variables are the
+thermostat setpoint of 8 zones, as well as the fan flow setpoint and temperature setpoint of
+two AHUs.
+The second one is a two-zone DataCenter facility reformed by Moriyama et al. [60] under
+the second control manner mentioned above. Each zone has a dedicated HVAC system, which
+is connected through a “supply air” duct and a “return air” duct to exchange heat. As
+illustrated in Figure 4, each HVAC system is composed of several components connected
+sequentially, including the outdoor air system (OA System), variable volume fan (VAV Fan),
+direct evaporative cooler (DEC), indirect evaporative cooler (IEC), direct expansion cooling
+coil (DX CC), and chilled water cooling coil (CW CC). Among them, DEC, IEC, DX CC, and
+CW CC are controlled by a single shared setpoint temperature. In addition, the air volume
+supplied to each zone adjusted by the VAV Fan is also controllable.
+1https://bsl546.github.io/energym-pages/sources/mixeduse.html
+17
+Energy Management System (EMS)
+OA System
+VAV Fan
+DEC
+IEC
+DX CC
+CW CC
+West  Zone  Equipment
+Supply Air Flow
+Volume Rate
+Setpoint Temp
+Setpoint Temp
+Setpoint Temp
+Setpoint Temp
+Return Air Flow
+HVAC
+West Zone
+OA System
+VAV Fan
+DEC
+IEC
+DX CC
+CW CC
+East  Zone  Equipment
+Supply Air Flow
+Volume Rate
+Setpoint Temp
+Setpoint Temp
+Setpoint Temp
+Setpoint Temp
+Return Air Flow
+HVAC
+East Zone
+Outdoor
+Air
+Outdoor
+Air
+Zone Thermostat
+Zone Air Temp Zone Air Temp
+Setpoint Temp,
+Volume Rate
+Zone Air Temp,
+Air Flow, Load
+Zone Air Temp,
+Air Flow, Load
+Setpoint Temp,
+Volume Rate
+Fig. 4 : Control flow of the 2-Zone DataCenter facility.
+5.2 Environmental Variables
+In this subsection, we detailed the experimental settings regarding two simulator envi-
+ronments and RL-based HVAC control algorithms. Important settings can be found in
+Table 3.
+5.2.1 Observation Space
+To make it clear, Table 1 lists the variables composed of observation spaces for MixedUse
+and DataCenter. Although features including exogenous variables like weather conditions,
+indoor thermal state variables like temperatures, and HVAC-related variables like power
+consumption are all considered, it is still far from the complete description of the whole
+system. Hence, the final input variables is historical sequences of such an observation space
+18
+T able 1: Description of the observation space.
+Env Description Range Unit
+MixedUse
+Total power consumption [0, 50] kW
+HVAC power consumption [0, 50] kW
+Building power consumption [0, 10] kW
+Outdoor relative humidity [0, 100] %RH
+Outdoor temperature [-10, 40] ◦C
+Zone 4 temperature [10, 40] ◦C
+Zone 5 temperature [10, 40] ◦C
+Avg. of other 6 Zones’ temperature [10, 40] ◦C
+DataCenter
+Total power consumption [0, 200] kW
+HVAC power consumption [0, 200] kW
+Building power consumption [0, 200] kW
+Outdoor temperature [-20, 50] ◦C
+Outdoor relative humidity [0, 100] %RH
+West zone air temperature [0, 50] ◦C
+East zone air temperature [0, 50] ◦C
+Power utilization effectiveness [1, 5] -
+T able 2: Description of the action space.
+Env Description Range Unit
+MixedUse
+Zone setpoint temperature [16, 26] ◦C
+AHU 1 setpoint temperature [10, 30] ◦C
+AHU 2 setpoint temperature [10, 30] ◦C
+AHU 1 flow rate [0, 1] -
+AHU 2 flow rate [0, 1] -
+DataCenter
+West zone setpoint temperature [10, 40] ◦C
+East zone setpoint temperature [10, 40] ◦C
+West zone mass flow rate [1.75, 7] kg/s
+East zone mass flow rate [1.75, 7] kg/s
+with a fixed sequence length listed in Table 3. Moreover, to balance the units for different
+variables, a Min-Max normalization is imposed to ensure all values within unit intervals.
+5.2.2 Action Space
+All control variables of continuous action spaces in two environments are displayed in Table 2.
+Here, we provide additional annotations for the action setting of MixedUse. We share the
+setpoint temperature of all indoor controllable zones with the same value, except for Zone
+4. Since Zone 4 is the control room which has a unique thermal requirement, we fix the
+19
+temperature setpoint as 18 ◦C. The reason for this operation is two-fold. First, except for
+zone 4, the other controllable indoor zones exhibit similar thermodynamic properties. Second,
+we empirically find that compared with the control of temperature and flow rate setpoints
+regarding two AHUs, the adjustment of indoor zone setpoint temperatures is much less
+influential. At last, similar to the observation space, all action values are normalized into the
+[−1, 1] interval for stabilizing the training.
+T able 3: Parameter Settings.
+Environment MixedUse DataCenter
+Training / Testing Period 1 year
+Training weather files
+[GRC A Athens,
+GRC TC SkiathosAP,
+GRC TC LarisaAP1,
+GRC TC Trikala]
+[USA IL Chicago-OHare,
+USA CA San.Francisco,
+USA VA Sterling.Dulles,
+USA FL Tampa]
+Testing weather file GRC TC Lamia1 CHN Hong.Kong.SAR
+Observation sequence length 20 30
+Reward weights (λS,λT,λP ) (0.5, 0.1, 2× 10−5) (0.5, 0.1, 10 −5)
+Temperature target TC 23.5 22
+Temperature tolerance [Ti
+L,T i
+U] [23, 24] [21, 23]
+Discount factor γ 0.9
+Training step 10,000
+Batch size 256
+Transformer - (2, 4)(num blocks, num heads)
+Feature size 100
+Hidden size 200
+5.2.3 W eather Files
+As suggested in [60], training RL algorithms alternatively between different weather files
+helps the controller perform better with less power consumption. As such, we select different
+weather files in 4 locations for each environment, along with another one for evaluation.
+20
+5.3 Baseline Method
+We select the rule-based controller as the baseline control method. In general, the implemen-
+tation follows the benchmark [59]. As the exclusive difference, we remove the night mode for
+all rule-based controllers to align with the algorithm-based controllers.
+5.4 Reward Function
+Two prominent goals for HVAC control systems are thermal comfort for indoor zones as well
+as power consumption. Hence, the design of the reward function should also take into account
+both factors. To balance the penalty for temperature violations and the total energy cost, we
+follow the generic form described in the DataCenter [60] environment, which is exactly
+rt =rT +λP·rP, (11)
+where λP is the energy weight that is responsible for scaling energy cost rP =−Pt and
+the temperature penalty rT is the weighted summation of Gaussian-shaped and trapezoid
+penalty parts, denoted by rTg and rTt respectively, for each zone i = 1,··· ,z , i.e.,
+rT =
+zX
+i=1
+
+ri
+Tg +λT·ri
+Tt
+
+. (12)
+Here, the concrete forms of ri
+Tg and ri
+Tt are
+ri
+Tg = exp
+
+−λS
+
+Ti
+t−Ti
+C
+2
+,
+ri
+Tt = max
+
+Ti
+t−Ti
+U, 0
+
++ max
+
+Ti
+L−Ti
+t, 0
+
+,
+(13)
+with Ti
+C as the target temperature,
+h
+Ti
+L,T i
+U
+i
+as the tolerance interval and Ti
+t as the real
+temperature for zone i, in addition to a Gaussian shape weight λS. Their practical values
+refer to the comparisons in [7] and are concluded in Table 3.
+5.5 Performance Metrics
+In order to compare the performance of RL algorithm-based controllers, we select the reward
+value as the main metric. However, as discussed in the previous subsection, thermal comfort
+and power consumption are two crucial ingredients of the reward value. Therefore, for the
+21
+comparison of rule-based and algorithm-based controllers, we additionally consider two aux-
+iliary metrics, i.e., the violation ratio of the indoor temperatures in terms of the tolerance
+intervals, as well as the average power consumption during the whole year.
+5.6 Implementation Details
+The implementation of the off-policy and offline RL algorithm-based controllers relies on the
+d3rlpy [61] library. In particular, after reforming the existing environments to store observa-
+tion history sequences and fit for the Gymnasium APIs, we customize the encoder factories
+for the actor and the critic in d3rlpy. Moreover, all run time experiments were run with a
+single GeForce GTX 3090 GPU and an Intel Core i7-11700KF 3.60GHz CPU. The code is
+available at https://github.com/cityujun/hvac offline rl.
+5.7 Research Questions
+Generally, we empirically investigate the following research questions.
+RQ1 Do the normal off-policy RL algorithms manage an effective control for the offline
+scenarios?
+RQ2 Does the integration of the observation history modeling achieve better outcomes
+compared with normal methods?
+RQ3 How does the quality of offline datasets influence the performance of offline RL
+algorithms?
+RQ4 How does the scale of offline datasets affect the performance of offline RL
+algorithms?
+RQ5 How is the sensitivity of the hyperparameters of algorithm-based controllers? For
+instance, if the integration of the observation history modeling really works, how
+does the performance gain change as the length of observation history increases?
+22
+6 Results and Discussions
+In this section, we present the results and in-depth analysis of the above research questions
+in turn.
+6.1 Comparisons on Off-policy and Offline Algorithms
+To answer RQ1, we design two scenarios where offline data is generated quite differently,
+denoted by Final Buffer and Trained respectively. Then, through the comparisons of off-
+policy and offline RL controllers for HVAC systems, we aim to validate the necessity of offline
+RL algorithms for purely data-driven HVAC controllers.
+• Scenario 1 (Final Buffer) We first train an off-policy algorithm-based (e.g., SAC) con-
+troller from scratch for 3 million steps. During this process, sufficient exploration is allowed
+with N (0, 0.1) Gaussian noises at each step. We store all rollout transitions that the
+controller interacts with the environment.
+• Scenario 2 (Trained) A well-trained off-policy algorithm-based (e.g., SAC) controller
+is employed to interact with the environment for 3 million steps, and all transitions are
+stored. In this process, the same noise is imposed uniformly distributed at only 10% of the
+total steps.
+As such, in the first scenario, due to sufficient exploration, the collected dataset contains a
+diverse set of states and actions, leading to a considerable coverage of the entire state-action
+space. For the second scenario, the trained SAC agent performs as an expert. Meanwhile, the
+collected offline data is of higher quality but has limited state-action space coverage.
+0.2 0.4 0.6 0.8 1.0
+training step 1e4
+1.0
+0.5
+0.0
+0.5
+1.0
+episode reward
+1e4
+(a) Scenario 1 in MixedUse
+0.2 0.4 0.6 0.8 1.0
+training step 1e4
+3
+2
+1
+0
+1
+2
+episode reward
+1e4
+(b) Scenario 1 in DataCenter
+0.2 0.4 0.6 0.8 1.0
+training step 1e4
+1.5
+1.0
+0.5
+0.0
+0.5
+1.0
+episode reward
+1e4
+(c) Scenario 2 in MixedUse
+0.2 0.4 0.6 0.8 1.0
+training step 1e4
+3.0
+2.5
+2.0
+1.5
+1.0
+0.5
+0.0
+episode reward
+1e5
+(d) Scenario 2 in DataCenter
+TD3 SAC TD3+BC BCQ CQL
+Fig. 5 : Comparisons of off-policy and offline RL algorithms in two different scenarios.
+23
+From the results in Figure 5, it is clearly observed that with sufficient coverage (i.e., Sce-
+nario 1), both off-policy and offline RL algorithm-based HVAC controllers can achieve great
+performance finally in MixedUse and DataCenter. However, offline RL algorithms (CQL,
+BCQ and TD3+BC) still display obvious advantages in learning efficiency. Beneficial to the
+existence of regularization terms, they are not allowed to learn policies deviating from the
+behavioral ones contained in offline data.
+More importantly, when it comes to high-quality data with insufficient coverage (i.e., Sce-
+nario 2), the state-of-the-art off-policy algorithm-based controllers (TD3 and SAC) perform
+quite worse, which aligns with our expectations. Without online interactions with the envi-
+ronment, their actors are freely optimized against the critic, leading to policy evaluation and
+policy improvement that are both out of control. By contrast, HVAC controllers relying on
+offline RL algorithms (CQL, BCQ, and TD3+BC) still exhibit a compelling performance,
+which explicitly confirms the significance of mitigating extrapolation errors during training
+controllers in terms of offline data.
+Finally, among all offline RL algorithms, CQL-based HVAC controllers tend to achieve the
+best reward performance. Therefore, we select CQL as the backbone offline RL algorithm for
+the remaining experiments. The reason that TD3+BC performs relatively worse (even when
+we impose a higher penalty weight to encourage imitation), might be the L2 regularization
+is not compatible with our environmental settings.
+6.2 Effect of Observation History Modeling
+To investigate the effect of our innovative modeling for observation history sequences, we
+implement both off-policy and offline algorithm-based controllers with and without such a
+component.
+In Table 4, we report the main performance metrics considered in terms of the off-policy
+algorithm-based controllers. Note that CQL-based controllers trained from offline data gen-
+erated by SAC or TD3 policies display results similar to those of SAC or TD3. First of all,
+compared with the baseline rule-based controllers, deploying RL algorithm-based controllers
+can definitely result in more rewarding actions. However, in MixedUse, simply applying
+24
+T able 4: The performance of rule-based and off-policy algorithm-based HVAC con-
+troller.
+Weather
+Location
+Rule-based Off-Policy w/o history Off-Policy w/ history
+A.R. T.V. A.P. A.R. T.V. A.P. A.R. T.V. A.P.
+MixedUse
+A Athens 0.33 24.1% 13.27 0.54 34.1% 15.56 0.60 18.3% 11.81
+TC SkiathosAP 0.30 26.5% 14.20 0.42 41.0% 16.38 0.57 19.7% 12.76
+TC LarisaAP1 0.17 26.3% 16.62 0.31 40.4% 18.53 0.44 20.4% 14.65
+TC Trikala 0.00 38.0% 19.79 0.07 48.0% 21.24 0.14 34.1% 17.91
+TC Lamia1 0.07 35.0% 17.50 0.21 46.0% 18.99 0.33 28.0% 15.38
+DataCenter
+IL 0.13 42.5% 117.4 0.29 29.9% 107.1 0.60 2.62% 126.4
+CA 0.18 41.1% 113.9 0.56 15.9% 108.0 0.67 2.60% 121.0
+VA 0.10 43.9% 119.2 0.34 26.8% 108.3 0.59 2.67% 128.0
+FL -0.02 32.6% 135.4 0.53 7.03% 127.0 0.47 2.41% 142.5
+HK -0.02 30.9% 136.8 0.57 4.13% 127.6 0.47 2.36% 143.9
+A.R. means the average reward of each step within an episode, T.V. means the averaged
+violation ratio of the indoor zone temperatures in terms of the tolerance interval, and
+A.P. means the average value of total power consumed (kW). The bold numbers indicate
+the best performance.
+such controllers without considering observation histories might not ultimately lead to sat-
+isfactory outcomes since more power is consumed with higher violation ratios regarding the
+temperature tolerance intervals.
+Fortunately, by incorporating observation history sequences, RL algorithm-based HVAC
+controllers generally outperform other controllers in gaining better rewards and lower tem-
+perature violations in both facilities. For example, in DataCenter, when compared with the
+rule-based controller, the average violation ratio of indoor temperatures drops from 30.9% to
+2.36%, while experiencing only a 5% increase in power consumption in terms of HK weather
+file. The reason why the decline in thermal comfort conditions results in extra energy usage
+may be the significant climatic differences between training and evaluation locations. As a
+comparison, for the MixedUse facility where all weather files associate locations in Greece,
+not only does the temperature violation enjoy an absolute decrease of 7%, but the electricity
+usage is reduced by about 12.1% in terms of the evaluation weather file.
+In fact, we further find that these policies can control indoor zone temperatures more
+steadily, which is beneficial from the touch of observation tendencies. Specifically, we plot the
+yearly distribution of indoor temperatures in terms of two representative zones (i.e., Zone
+25
+At Sk Lar Tr Lam At Sk Lar Tr Lam At Sk Lar Tr Lam At Sk Lar Tr Lam At Sk Lar Tr Lam
+Controller and weather data
+15.0
+17.5
+20.0
+22.5
+25.0
+27.5
+Zone Temperature ( C)
+Rule-based Off-policy w/o history Off-policy w/ history Offline w/o history Offline w/ history
+Zone 2
+Zone 5
+(a) MixedUse
+IL CA V A FL HK IL CA V A FL HK IL CA V A FL HK IL CA V A FL HK IL CA V A FL HK
+Controller and weather data
+18
+20
+22
+24
+26
+28
+Zone Temperature ( C)
+Rule-based Off-policy w/o history Off-policy w/ history Offline w/o history Offline w/ history
+West Zone
+East Zone
+(b) DataCenter
+Fig. 6 : The box plots of indoor temperatures regarding various controllers. Basically,
+applying RL algorithms as well as the observation history modeling can achieve the
+most steady indoor temperatures.
+2 and Zone 5) of MixedUse and west/east zones of DataCenter in Figure 6a and Figure 6b
+separately. It is clearly observed that with the onservation history module, the indoor tem-
+peratures enjoy a lower fluctuation, which helps improve the occupants’ thermal comfort,
+especially in DataCenter.
+Consequently, we will include this module by default in the expert control algorithm for
+subsequent experiments.
+6.3 Investigation on the Quality of Offline Data
+Before addressing Research Question 3 (RQ3), a description of the quality of the collected
+offline data should be formally provided. Drawing on the regret concept from online algo-
+rithms, we assess the quality of trajectories with fixed-horizon in D by comparing the actual
+26
+0.1 0.2 0.3 0.4 0.5
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+(0, 0.1)
+(0, 0.2)
+(0, 0.3)
+(a) Range of δτ in MixedUse
+0.1 0.2 0.3 0.4 0.5
+0.22
+0.24
+0.26
+0.28
+0.30
+0.32
+(0, 0.1)
+(0, 0.2)
+(0, 0.3)
+ (b) Step reward in MixedUse
+0.1 0.2 0.3 0.4 0.5
+14.5
+15.0
+15.5
+16.0
+16.5
+(0, 0.1)
+(0, 0.2)
+(0, 0.3)
+ (c) Average total power (kW)
+in MixedUse
+0.1 0.2 0.3 0.4 0.5
+0.0
+0.5
+1.0
+1.5
+2.0
+ (0, 0.1)
+(0, 0.2)
+(0, 0.3)
+(d) Range ofδτ in DataCenter
+0.1 0.2 0.3 0.4 0.5
+0.25
+0.30
+0.35
+0.40
+0.45
+(0, 0.1)
+(0, 0.2)
+(0, 0.3)
+ (e) Step reward in DataCenter
+0.1 0.2 0.3 0.4 0.5
+139
+140
+141
+142
+143
+144
+(0, 0.1)
+(0, 0.2)
+(0, 0.3)
+ (f) Average total power (kW)
+in DataCenter
+Fig. 7: Through applying different exploration ratioϵ and normally distributed noises
+with different variance, we investigate the quality of generated offline data by means of
+defined regret ratioδτ, the step reward in an episode that the offline trained algorithm-
+based controller can gain, along with the average power totally consumed.
+trajectory reward rτ with the (estimated) optimal value ropt from a well-trained HVAC con-
+troller. To facilitate comparisons across various building environments, we use a normalized
+ratio value
+δτ = ropt−rτ
+ropt
+(14)
+to standardize the value scale. Intuitively, a smaller δτ close to 0 indicates a more success-
+ful trajectory. Thus, the entire quality of the offline data D can be characterized by the
+distribution properties of δτ values, such as [infτδτ, supτδτ ].
+To empirically obtain datasets with varying δτ , we introduce an exploration probability
+ϵ. By uniformly adding Gaussian noise to the outputs of expert policies at each timestep, we
+generate suboptimal datasets without drastically altering the state’s marginal distribution.
+Therefore, through the control of ϵ, we actually manipulate the deviation degree from expert
+policies, thus changing the distribution of collected trajectories.
+27
+The quantitative results for differentϵ values and Gaussian noises across two buildings are
+reported in Figure 7. The first column of Figure 7 displays the range of δτ in the generated
+datasets. It is important to note that weather files have a greater impact on δτ than the
+randomness introduced by exploration probability ϵ. In general, as ϵ values and Gaussian
+noise variances increase, the regret ratios of the trajectories rise almost linearly, exhibiting
+greater variances. Comparatively, regret ratios in DataCenter grow faster than in MixedUse,
+with less fluctuation across different weather files. The longer horizon setting in DataCenter
+(6 runtime control per hour) may explain the significantly higher regret ratios.
+Secondly, we separately train CQL-based controllers using generated offline datasets. To
+precisely reflect on the abilities of these controllers, an online evaluation process is followed
+to assess the average step reward in the whole episode. Ignoring the offline policy selection
+strategy [62], our goal is to explore the ground-truth assessment before deployment. Therefore,
+all training epochs are evaluated to obtain the best outcome. The results are summarized in
+the middle column of Figure 7. In DataCenter, with the sharply decreased quality of datasets,
+the optimal reward performance is reached when ϵ = 0.2 forN (0, 0.1) noise, and ϵ = 0.1 for
+N (0, 0.2) noise. However, due to the increased lower bounds of δτ forN (0, 0.3) noises, the
+initial ϵ value (i.e., 0.05) is the best choice. A similar trend is observed in MixedUse. Given
+the slower increase of δτ ’s upper and lower bounds compared to DataCenter, the optimal
+reward occurs when ϵ ranges from 0.3 to 0.5 for different Gaussian noises.
+Last but not least, we also present the yearly average electricity expenses for the entire
+facility and the HVAC system in the third column of Figure 7. Roughly, these expenses
+follow the trend of the reward values as the ϵ value increases. This suggests that selected
+reward weights (λS,λT,λP ) can appropriately balance the occupants’ thermal comfort and
+electricity saving requirement. Another observation is that the energy consumption of CQL-
+based controllers is similar to that of off-policy SAC-based controllers, indicating their energy
+efficiency in MixedUse compared to the baseline of 17.50 kW from rule-based controllers.
+Surprisingly, a high-level conclusion from Figure 7 reveals that offline datasets with tra-
+jectories having small δτ values near 0 are less suitable for training RL algorithm-based
+controllers, which might conflict with our intuition. In contrast, a mixture of suboptimal tra-
+jectories is beneficial to the reward performance in terms of offline-trained HVAC policies. As
+28
+discussed in [63], the power of offline RL algorithms lies in their ability to stitch trajectories
+from suboptimal data, unlike supervised methods that depend on the most frequent actions.
+Therefore, trajectories with δτ values properly greater than 0 can balance the diversity of
+transitions and the “quality” of gathered datasets.
+0.2 0.3 0.5 1.0 2.0 3
+data scale (106)
+0.20
+0.22
+0.24
+0.26
+0.28
+0.30
+0.32step reward
+12.0
+12.5
+13.0
+13.5
+14.0
+14.5
+15.0
+total power (kW)
+(a) MixedUse
+0.2 0.3 0.5 1.0 2.0 3
+data scale (106)
+0.38
+0.40
+0.42
+0.44
+0.46step reward
+136
+138
+140
+142
+144
+total power (kW)
+ (b) DataCenter
+Fig. 8: Comparisons of the scale of gathered datasets for offline training of CQL-based
+HVAC controllers.
+6.4 Investigation on the Quantity of Offline Data
+Next, we examine another key factor that could remarkably influence the deployment of
+algorithm-based controllers, i.e., the quantity demand for offline datasets. Off-policy train-
+ing manner is known to require a large number of transitions. For example, as detailed in
+Section 6.1, the scale of 10 6 is necessary for convergence when we train the SAC-based con-
+troller in the final buffer scenario. Therefore, we reduce the size of the gathered datasets
+incrementally to observe performance degradation while keeping the exploration probabil-
+ity ϵ as well as the variance of Gaussian noises constant. Specifically, we set ( ϵ,σ )—with σ
+representingN (0,σ )—to (0.5, 0.2) for MixedUse and (0.2, 0.1) for DataCenter.
+The performance of step reward values in addition to the energy consumption is shown in
+Figure 8. It can be found that reducing the size of offline datasets from 10 6 to 105 would not
+evidently affect the control performance of HVAC controllers. Considering that an episode
+includes more than 104 transitions over a year, only a few episodes are necessary for algorithm-
+based controllers to achieve satisfactory performance. As illustrated by the orange dashed
+29
+lines, the energy demand exhibits a relatively steady tendency for policies with similar reward
+performance, aligning with the findings in Section 6.3.
+10 20 30 40 50
+length of observation history
+0.20
+0.22
+0.24
+0.26
+0.28
+0.30
+0.32
+0.34step reward
+12.0
+12.5
+13.0
+13.5
+14.0
+14.5
+15.0
+total power (kW)
+(a) MixedUse
+10 20 30 40 50
+length of observation history
+0.40
+0.42
+0.44
+0.46step reward
+139
+140
+141
+142
+143
+144
+total power (kW)
+ (b) DataCenter
+Fig. 9 : Comparisons of the sequence length of observation history for offline training
+of CQL-based HVAC controllers.
+6.5 Investigation on the Length of Observation History
+We also observed that certain hyperparameters significantly impact the performance of RL
+algorithm-based controllers. Specifically, we highlight the crucial role of sequence length in
+modeling the observation histories, which actually induces a trade-off between model capac-
+ity and efficiency. In other words, extending the observation horizon offers more historical
+information for decision-making at the cost of a higher computational requirement.
+As in Section 6.4, we demonstrate the performance in terms of step reward values and
+energy consumption in Figure 9. We found that increasing the sequence length of the obser-
+vation horizon up to 50 does not significantly benefit the reward performance as anticipated.
+Therefore, we deduce that the chosen sequence lengths (20 for MixedUse and 30 for Data-
+Center) sufficiently capture past trends. Conversely, longer sequence lengths may introduce
+unnecessary noise into the current HVAC control decisions.
+7 Conclusion
+Algorithm-based HVAC controllers are crucial for smart building HVAC systems, particularly
+those using reinforcement learning methods. This paper systematically investigates offline RL
+30
+algorithm-based HVAC controllers to explore pure data-driven solutions without relying on
+expert experience. Firstly, we concentrate on the end-to-end learning framework, integrating
+the benefits of observation history modeling. Secondly, we quantitatively analyze the relation-
+ship between the collected datasets and the control policies trained offline. As a result, our
+findings first reveal that in the field of building HVAC systems, datasets with suitable ran-
+domness on expert decisions are more favorable for training a data-driven control strategy,
+along with a much lower size demand for the datasets compared with off-policy methods.
+In the future, an interesting direction is to understand the impact of a mixture of datasets
+with various defined properties on the resulting control strategies. In addition, it is also
+crucial to explore a better integration manner of the observation history module. For example,
+introducing the contrastive term in order to put an emphasis on the transition with higher
+rewards could further enhance the representation ability of sequential models as well as the
+training efficiency of HVAC controllers.
+References
+[1] P´ erez-Lombard, L., Ortiz, J., Pout, C.: A review on buildings energy consumption
+information. Energy and buildings 40(3), 394–398 (2008)
+[2] Oldewurtel, F., Sturzenegger, D., Morari, M.: Importance of occupancy informa-
+tion for building climate control. Applied energy 101, 521–532 (2013)
+[3] Kasahara, M., Matsuba, T., Kuzuu, Y., Yamazaki, T., et al. : Design and tuning
+of robust pid controller for hvac systems. AsHRAE Transactions 105, 154 (1999)
+[4] Wang, S., Ma, Z.: Supervisory and optimal control of building hvac systems: A
+review. Hvac&R Research 14(1), 3–32 (2008)
+[5] Afram, A., Janabi-Sharifi, F.: Theory and applications of hvac control systems–a
+review of model predictive control (mpc). Building and Environment 72, 343–355
+(2014)
+31
+[6] Yu, L., Qin, S., Zhang, M., Shen, C., Jiang, T., Guan, X.: A review of deep
+reinforcement learning for smart building energy management. IEEE Internet of
+Things Journal 8(15), 12046–12063 (2021)
+[7] Biemann, M., Scheller, F., Liu, X., Huang, L.: Experimental evaluation of
+model-free reinforcement learning algorithms for continuous hvac control. Applied
+Energy 298, 117164 (2021)
+[8] Mahbod, M.H.B., Chng, C.B., Lee, P.S., Chui, C.K.: Energy saving evaluation of
+an energy efficient data center using a model-free reinforcement learning approach.
+Applied Energy 322, 119392 (2022)
+[9] Zhang, Q., Zeng, W., Lin, Q., Chng, C.-B., Chui, C.-K., Lee, P.-S.: Deep reinforce-
+ment learning towards real-world dynamic thermal management of data centers.
+Applied Energy 333, 120561 (2023)
+[10] Blad, C., Bøgh, S., Kallesøe, C.S.: Data-driven offline reinforcement learning for
+hvac-systems. Energy 261, 125290 (2022)
+[11] Liu, H.-Y., Balaji, B., Gao, S., Gupta, R., Hong, D.: Safe hvac control via batch
+reinforcement learning. In: 2022 ACM/IEEE 13th International Conference on
+Cyber-Physical Systems (ICCPS), pp. 181–192 (2022). IEEE
+[12] Zhang, C., Kuppannagari, S.R., Prasanna, V.K.: Safe building hvac control via
+batch reinforcement learning. IEEE Transactions on Sustainable Computing7(4),
+923–934 (2022)
+[13] Zhu, H.-C., Ren, C., Cao, S.-J.: Fast prediction for multi-parameters (concentra-
+tion, temperature and humidity) of indoor environment towards the online control
+of hvac system. In: Building Simulation, vol. 14, pp. 649–665 (2021). Springer
+32
+[14] Fan, C., Ding, Y.: Cooling load prediction and optimal operation of hvac systems
+using a multiple nonlinear regression model. Energy and Buildings 197, 7–17
+(2019)
+[15] Liu, Y., Zhao, X., Qin, S.J.: Dynamically engineered multi-modal feature learning
+for predictions of office building cooling loads. Applied Energy355, 122183 (2024)
+[16] Dong, J., Winstead, C., Nutaro, J., Kuruganti, T.: Occupancy-based hvac control
+with short-term occupancy prediction algorithms for energy-efficient buildings.
+Energies 11(9), 2427 (2018)
+[17] Zhang, W., Cui, G., Wang, Y., Zheng, C., Zhu, Q.: A human comfort predic-
+tion method for indoor personnel based on time-series analysis. In: Building
+Simulation, vol. 16, pp. 1187–1201 (2023). Springer
+[18] He, K., Fu, Q., Lu, Y., Wang, Y., Luo, J., Wu, H., Chen, J.: Predictive control
+optimization of chiller plants based on deep reinforcement learning. Journal of
+Building Engineering, 107158 (2023)
+[19] Chen, Z., Xu, P., Feng, F., Qiao, Y., Luo, W.: Data mining algorithm and frame-
+work for identifying hvac control strategies in large commercial buildings. In:
+Building Simulation, vol. 14, pp. 63–74 (2021). Springer
+[20] Henze, G.P., Schoenmann, J.: Evaluation of reinforcement learning control for
+thermal energy storage systems. HVAC&R Research 9(3), 259–275 (2003)
+[21] Liu, S., Henze, G.P.: Experimental analysis of simulated reinforcement learning
+control for active and passive building thermal storage inventory: Part 2: Results
+and analysis. Energy and buildings 38(2), 148–161 (2006)
+[22] Gupta, A., Badr, Y., Negahban, A., Qiu, R.G.: Energy-efficient heating control for
+33
+smart buildings with deep reinforcement learning. Journal of Building Engineering
+34, 101739 (2021)
+[23] Wei, T., Wang, Y., Zhu, Q.: Deep reinforcement learning for building hvac control.
+In: Proceedings of the 54th Annual Design Automation Conference 2017, pp. 1–6
+(2017)
+[24] Yuan, X., Pan, Y., Yang, J., Wang, W., Huang, Z.: Study on the application of
+reinforcement learning in the operation optimization of hvac system. In: Building
+Simulation, vol. 14, pp. 75–87 (2021). Springer
+[25] Wei, T., Ren, S., Zhu, Q.: Deep reinforcement learning for joint datacenter
+and hvac load control in distributed mixed-use buildings. IEEE Transactions on
+Sustainable Computing 6(3), 370–384 (2019)
+[26] Lei, Y., Zhan, S., Ono, E., Peng, Y., Zhang, Z., Hasama, T., Chong, A.: A practical
+deep reinforcement learning framework for multivariate occupant-centric control
+in buildings. Applied Energy 324, 119742 (2022)
+[27] Homod, R.Z., Yaseen, Z.M., Hussein, A.K., Almusaed, A., Alawi, O.A., Falah,
+M.W., Abdelrazek, A.H., Ahmed, W., Eltaweel, M.: Deep clustering of coopera-
+tive multi-agent reinforcement learning to optimize multi chiller hvac systems for
+smart buildings energy management. Journal of Building Engineering 65, 105689
+(2023)
+[28] He, K., Fu, Q., Lu, Y., Ma, J., Zheng, Y., Wang, Y., Chen, J.: Efficient model-free
+control of chiller plants via cluster-based deep reinforcement learning. Journal of
+Building Engineering, 108345 (2023)
+[29] Lillicrap, T.P., Hunt, J.J., Pritzel, A., Heess, N., Erez, T., Tassa, Y., Silver, D.,
+Wierstra, D.: Continuous control with deep reinforcement learning. arXiv preprint
+34
+arXiv:1509.02971 (2015)
+[30] Li, Y., Wen, Y., Tao, D., Guan, K.: Transforming cooling optimization for green
+data center via deep reinforcement learning. IEEE transactions on cybernetics
+50(5), 2002–2013 (2019)
+[31] Gao, G., Li, J., Wen, Y.: Deepcomfort: Energy-efficient thermal comfort control
+in buildings via reinforcement learning. IEEE Internet of Things Journal 7(9),
+8472–8484 (2020)
+[32] Du, Y., Zandi, H., Kotevska, O., Kurte, K., Munk, J., Amasyali, K., Mckee,
+E., Li, F.: Intelligent multi-zone residential hvac control strategy based on deep
+reinforcement learning. Applied Energy 281, 116117 (2021)
+[33] Zhang, C., Kuppannagari, S.R., Kannan, R., Prasanna, V.K.: Building hvac
+scheduling using reinforcement learning via neural network based model approx-
+imation. In: Proceedings of the 6th ACM International Conference on Systems
+for Energy-efficient Buildings, Cities, and Transportation, pp. 287–296 (2019)
+[34] Azuatalam, D., Lee, W.-L., Nijs, F., Liebman, A.: Reinforcement learning for
+whole-building hvac control and demand response. Energy and AI 2, 100020
+(2020)
+[35] Liu, H.-Y., Balaji, B., Gupta, R., Hong, D.: Rule-based policy regularization for
+reinforcement learning-based building control. In: Proceedings of the 14th ACM
+International Conference on Future Energy Systems, pp. 242–265 (2023)
+[36] Haarnoja, T., Zhou, A., Abbeel, P., Levine, S.: Soft actor-critic: Off-policy
+maximum entropy deep reinforcement learning with a stochastic actor. In:
+International Conference on Machine Learning, pp. 1861–1870 (2018). PMLR
+35
+[37] Fujimoto, S., Hoof, H., Meger, D.: Addressing function approximation error
+in actor-critic methods. In: International Conference on Machine Learning, pp.
+1587–1596 (2018). PMLR
+[38] Kazmi, H., Suykens, J., Balint, A., Driesen, J.: Multi-agent reinforcement learning
+for modeling and control of thermostatically controlled loads. Applied energy
+238, 1022–1035 (2019)
+[39] Yu, L., Sun, Y., Xu, Z., Shen, C., Yue, D., Jiang, T., Guan, X.: Multi-agent
+deep reinforcement learning for hvac control in commercial buildings. IEEE
+Transactions on Smart Grid 12(1), 407–419 (2020)
+[40] Blad, C., Bøgh, S., Kallesøe, C.: A multi-agent reinforcement learning approach
+to price and comfort optimization in hvac-systems. Energies 14(22), 7491 (2021)
+[41] Blad, C., Bøgh, S., Kallesøe, C., Raftery, P.: A laboratory test of an offline-trained
+multi-agent reinforcement learning algorithm for heating systems. Applied Energy
+337, 120807 (2023)
+[42] Costanzo, G.T., Iacovella, S., Ruelens, F., Leurs, T., Claessens, B.J.: Experi-
+mental analysis of data-driven control for a building heating system. Sustainable
+Energy, Grids and Networks 6, 81–90 (2016)
+[43] Ruelens, F., Claessens, B.J., Vandael, S., De Schutter, B., Babuˇ ska, R., Belmans,
+R.: Residential demand response of thermostatically controlled loads using batch
+reinforcement learning. IEEE Transactions on Smart Grid8(5), 2149–2159 (2016)
+[44] Fujimoto, S., Meger, D., Precup, D.: Off-policy deep reinforcement learning with-
+out exploration. In: International Conference on Machine Learning, pp. 2052–2062
+(2019). PMLR
+36
+[45] Kumar, A., Zhou, A., Tucker, G., Levine, S.: Conservative q-learning for offline
+reinforcement learning. Advances in Neural Information Processing Systems 33,
+1179–1191 (2020)
+[46] Sutton, R.S., Barto, A.G.: Reinforcement Learning: An Introduction. MIT press,
+??? (2018)
+[47] Kidambi, R., Rajeswaran, A., Netrapalli, P., Joachims, T.: Morel: Model-based
+offline reinforcement learning. Advances in neural information processing systems
+33, 21810–21823 (2020)
+[48] Levine, S., Kumar, A., Tucker, G., Fu, J.: Offline reinforcement learning: Tuto-
+rial, review, and perspectives on open problems. arXiv preprint arXiv:2005.01643
+(2020)
+[49] Kumar, A., Fu, J., Soh, M., Tucker, G., Levine, S.: Stabilizing off-policy q-learning
+via bootstrapping error reduction. Advances in Neural Information Processing
+Systems 32 (2019)
+[50] Fujimoto, S., Gu, S.S.: A minimalist approach to offline reinforcement learning.
+Advances in neural information processing systems 34, 20132–20145 (2021)
+[51] Timmer, S., Riedmiller, M.: Reinforcement learning with history lists. PhD thesis,
+University of Osnabr¨ uck, Germany (2009)
+[52] Hong, J., Dragan, A., Levine, S.: Offline RL with observation histories: Analyzing
+and improving sample complexity. In: The Twelfth International Conference on
+Learning Representations (2024)
+[53] Vaswani, A., Shazeer, N., Parmar, N., Uszkoreit, J., Jones, L., Gomez, A.N.,
+Kaiser,  L., Polosukhin, I.: Attention is all you need. Advances in neural
+37
+information processing systems 30 (2017)
+[54] Chen, L., Lu, K., Rajeswaran, A., Lee, K., Grover, A., Laskin, M., Abbeel,
+P., Srinivas, A., Mordatch, I.: Decision transformer: Reinforcement learning
+via sequence modeling. Advances in neural information processing systems 34,
+15084–15097 (2021)
+[55] Radford, A., Narasimhan, K., Salimans, T., Sutskever, I., et al.: Improving
+language understanding by generative pre-training (2018)
+[56] Touvron, H., Lavril, T., Izacard, G., Martinet, X., Lachaux, M.-A., Lacroix, T.,
+Rozi` ere, B., Goyal, N., Hambro, E., Azhar, F., et al.: Llama: Open and efficient
+foundation language models. arXiv preprint arXiv:2302.13971 (2023)
+[57] Brockman, G., Cheung, V., Pettersson, L., Schneider, J., Schulman, J., Tang, J.,
+Zaremba, W.: Openai gym. arXiv preprint arXiv:1606.01540 (2016)
+[58] Crawley, D.B., Lawrie, L.K., Winkelmann, F.C., Buhl, W.F., Huang, Y.J.,
+Pedersen, C.O., Strand, R.K., Liesen, R.J., Fisher, D.E., Witte, M.J.,et al.: Ener-
+gyplus: creating a new-generation building energy simulation program. Energy
+and buildings 33(4), 319–331 (2001)
+[59] Scharnhorst, P., Schubnel, B., Fern´ andez Bandera, C., Salom, J., Taddeo, P.,
+Boegli, M., Gorecki, T., Stauffer, Y., Peppas, A., Politi, C.: Energym: A building
+model library for controller benchmarking. Applied Sciences 11(8), 3518 (2021)
+[60] Moriyama, T., De Magistris, G., Tatsubori, M., Pham, T.-H., Munawar, A.,
+Tachibana, R.: Reinforcement learning testbed for power-consumption optimiza-
+tion. In: Methods and Applications for Modeling and Simulation of Complex
+Systems: 18th Asia Simulation Conference, AsiaSim 2018, Kyoto, Japan, October
+27–29, 2018, Proceedings 18, pp. 45–59 (2018). Springer
+38
+[61] Seno, T., Imai, M.: d3rlpy: An offline deep reinforcement learning library. The
+Journal of Machine Learning Research 23(1), 14205–14224 (2022)
+[62] Paine, T.L., Paduraru, C., Michi, A., Gulcehre, C., Zolna, K., Novikov, A., Wang,
+Z., Freitas, N.: Hyperparameter selection for offline reinforcement learning. arXiv
+preprint arXiv:2007.09055 (2020)
+[63] Kumar, A., Hong, J., Singh, A., Levine, S.: When should we prefer offline rein-
+forcement learning over behavioral cloning? arXiv preprint arXiv:2204.05618
+(2022)
+39

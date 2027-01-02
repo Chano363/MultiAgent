@@ -111,7 +111,7 @@ python -m pytest tests/test_coupler_reward_overlimit.py tests/test_per_agent_cri
 
 ## §8 相关文档
 
-- `docs/RESEARCH_POSITIONING.md` §1.3/§1.3.1：RL 落位与编队目标 SSOT
+- [研究定位](../RESEARCH_POSITIONING.md) §1.3：当前多智能体强化学习框架与编队目标；历史版本见 [RESEARCH_POSITIONING_HISTORY](../RESEARCH_POSITIONING_HISTORY.md)
 - `docs/logs/decisions/DECISIONS.md`：ADR-009/013/014/018/021
 - `docs/logs/diagnostics/DIAGNOSTICS_2026-10.md`：四改造落地与路线覆盖修复
 - `TRAIN_DYNAMICS_KNOWLEDGE_BASE.md`：底层物理

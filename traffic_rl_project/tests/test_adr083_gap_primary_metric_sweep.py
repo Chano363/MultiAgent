@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DIAG = ROOT / "docs" / "logs" / "diagnostics" / "DIAGNOSTICS_2026-11.md"
 PIPELINE = ROOT / "docs" / "PROJECT_PIPELINE.md"
 DECISIONS = ROOT / "docs" / "logs" / "decisions" / "DECISIONS.md"
+DECISIONS_DIR = DECISIONS.parent
 
 SEC = "§19.51"
 
@@ -30,6 +31,16 @@ SEC = "§19.51"
 def _text(path: Path) -> str:
     assert path.exists(), f"缺文件：{path}"
     return path.read_text(encoding="utf-8")
+
+
+def _decisions_pages():
+    pages = sorted(DECISIONS_DIR.glob("DECISIONS*.md"))
+    assert pages, f"缺决策分卷：{DECISIONS_DIR}"
+    return pages
+
+
+def _decisions_text() -> str:
+    return "\n".join(_text(p) for p in _decisions_pages())
 
 
 def _section(doc: str) -> str:
@@ -85,7 +96,7 @@ def test_section_zero_machine_time_and_n_boundary():
 def test_pipeline_and_decisions_have_1951():
     """计划与决策台账都必须有 §19.51 的条目（防止只写在诊断里、正本缺失）。"""
     assert SEC in _text(PIPELINE), f"PROJECT_PIPELINE.md 缺 {SEC} 条目"
-    assert SEC in _text(DECISIONS), f"DECISIONS.md 缺 {SEC} 条目"
+    assert SEC in _decisions_text(), f"决策分卷缺 {SEC} 条目"
 
 
 def test_no_unqualified_best_result_claim():
@@ -153,9 +164,10 @@ def test_schema_stratification_recorded():
 
 def test_two_intervention_surfaces_both_listed():
     """第 11 投有两个干预面（回 ed_ab schema / 在 notch_incr 内补通道），都须列出。"""
-    for path in (DIAG, DECISIONS, PIPELINE):
+    for path in (DIAG, PIPELINE):
         t = _text(path)
         assert "两个干预面" in t or "干预面" in t, f"{path.name} 缺干预面表述"
+    assert "两个干预面" in _decisions_text() or "干预面" in _decisions_text(), "决策分卷缺干预面表述"
     sec = _section(_text(DIAG))
     assert "loco_ed_ab_base12" in sec
     assert "ab_chase_gap_guard" in sec
@@ -176,7 +188,7 @@ def test_unique_wording_corrected_in_1952():
 
     # 关键文档不得再出现"唯一…同向"表述——**限 speed_band_sum 语境**
     # （§19.41 在**峰值口径**下说 `gap_eff` 是"唯一同向"是正确的，不在修正范围）
-    for path in (DIAG, DECISIONS, PIPELINE):
+    for path in (DIAG, PIPELINE, *_decisions_pages()):
         t = _text(path)
         for m in re.finditer(r"唯一[^。\n]{0,40}同向", t):
             seg = t[max(0, m.start() - 160): m.end() + 80]

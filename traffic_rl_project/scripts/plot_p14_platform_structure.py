@@ -16,7 +16,7 @@ plt.rcParams["font.family"] = "Microsoft YaHei"
 plt.rcParams["axes.unicode_minus"] = False
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PPT = os.path.join(BASE, "ppt_talk", "midterm_20261018")
+PPT = os.path.join(BASE, "docs", "reports", "ppt_talk", "midterm_20261018")
 OUT = os.path.join(PPT, "images", "示意底稿")
 
 NAVY = "#2F4A7A"

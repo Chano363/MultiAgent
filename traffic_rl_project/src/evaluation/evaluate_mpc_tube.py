@@ -29,12 +29,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from src.train_dynamics.train import TrainDynamics                       # noqa: E402
 from src.train_dynamics.braking import AirBrakeNotch                     # noqa: E402
 from src.train_dynamics.grade_profile import PROFILES                    # noqa: E402
+from src.train_dynamics.etcs_braking import (                            # noqa: E402
+    EbdTarget, EtcsBrakingCurve, G_RAIL, braking_build_up_from_train)
 from src.environments.train_env import CONSIST_PRESETS                   # noqa: E402
 from src.mpc_baseline.params import (DT_MPC, M_LOCO, M_WAGON_GROUP,      # noqa: E402
                                      D_DES, V_INIT, GAP_T_ADJ, GAP_V_ADJ,
                                      ED_MAX, ED_AIR_CAP, R_CYCLE, KAPPA,
                                      V_MIN_RELEASE, V_STATIC)
 from src.mpc_baseline.tube_mpc import TubeMPC                            # noqa: E402
+from src.safety_layer import SafetyLayer                                 # noqa: E402
 from src.metadata import build_metadata                                  # noqa: E402
 
 DT_DYN = 0.1
@@ -48,6 +51,7 @@ S_END = 49600.0               # m  终点（route_end_m，ADR-068）
 A_EB = 0.15                   # m/s² 列间安全包络紧急制动率（zba v2）
 MIN_GAP_AIR = 150.0           # m   安全包络静态最小间隔（zba v2）
 V_CAP_MPS = 75.0 / 3.6        # m/s 绝对速度上限（ADR-068 口径，参考封顶）
+GAP_EFF_MARGIN = 1.1          # RL 同源 d_eff = 1.1 × d_safe（ADR-061）
 
 
 def zero_coupler():
@@ -87,10 +91,15 @@ def v_ref_at(s_m, tbl_s, tbl_v):
     return float(np.interp(s_m, tbl_s, tbl_v))
 
 
-def safety_envelope(dyn, lead_dyn):
-    """ETCS 式列间安全包络（zba v2）：v_allow = sqrt(v_lead² + 2·a_eb·净空)。"""
+def safety_envelope(dyn, lead_dyn, d_eff=None):
+    """ETCS 式列间安全包络（zba v2）：v_allow = sqrt(v_lead² + 2·a_eb·净空)。
+
+    ``d_eff`` 给定时用 RL 同源的动态目标净空（1.1×d_safe）；否则沿用 zba v2
+    的静态 ``MIN_GAP_AIR``（历史 fixed 口径，零回归）。
+    """
     gap_air = lead_dyn.pos[-1] - dyn.pos[0]      # 前车尾 → 本车头
-    clearance = max(gap_air - MIN_GAP_AIR, 0.0)
+    target = MIN_GAP_AIR if d_eff is None else max(float(d_eff), 0.0)
+    clearance = max(gap_air - target, 0.0)
     return float(np.sqrt(max(lead_dyn.vel[0], 0.0) ** 2 + 2.0 * A_EB * clearance))
 
 
@@ -142,6 +151,12 @@ def main():
     ap.add_argument("--max_steps", type=int, default=31500)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--atp", action="store_true")
+    ap.add_argument("--dynamic-gap", action="store_true",
+                    help="track the RL-native dynamic d_eff (1.1*d_safe) in the "
+                         "gap correction and the safety envelope instead of fixed D_DES/150 m")
+    ap.add_argument("--safety-layer", action="store_true",
+                    help="apply the RL ATP SafetyLayer (ETCS/coupler/gap/speed) "
+                         "to the MPC commands; this is the same safety filter as the RL env")
     args = ap.parse_args()
     if args.atp:
         raise SystemExit("--atp 尚未接入执行链，禁止用它产出 ATP 指标")
@@ -161,6 +176,38 @@ def main():
             for i in range(N_TRAINS)]
     mpcs = [TubeMPC(idx=i) for i in range(N_TRAINS)]
     train_len0 = float(dyns[0].pos[0] - dyns[0].pos[-1])
+    curve = None
+    if args.dynamic_gap or args.safety_layer:
+        build_up = braking_build_up_from_train(train_len0, 250.0)
+        steepest_down = min(seg.grade_permille for seg in profile.segments)
+        curve = EtcsBrakingCurve(
+            speed_profile=[(40.0 / 3.6, 0.426), (60.0 / 3.6, 0.401),
+                           (80.0 / 3.6, 0.382)],
+            k_dry=1.0,
+            brake_build_up_s=build_up,
+            assumed_accel_during_buildup=G_RAIL * abs(steepest_down) / 1000.0,
+            grade_at=profile.grade_at,
+        )
+    safety_layers = None
+    if args.safety_layer:
+        safety_layers = [
+            SafetyLayer(
+                num_vehicles=dyns[i].num_vehicles,
+                max_speed_mps=V_CAP_MPS,
+                coupler_force_limit_n=1.0e6,
+                coupler_force_limit_emergency_n=2.25e6,
+                coupler_override="release",
+                min_gap_m=0.1,
+                train_length_m=train_len0,
+                ab_wave_speed_mps=200.0,
+                ebi_stop_hold_mps=0.5,
+            )
+            for i in range(N_TRAINS)
+        ]
+        for _sl in safety_layers:
+            _sl.reset()
+    safety_events = 0
+    atp_events = 0
     intra0 = [dyns[i].pos[0] - grp_mean(dyns[i], GA, "pos") for i in range(3)]
     v_lead_prev = [d.vel[0] for d in dyns]
     v_ga_prev = [grp_mean(d, GA) for d in dyns]
@@ -180,6 +227,22 @@ def main():
         cmds = []
         for i in range(N_TRAINS):
             dyn = dyns[i]
+            d_eff_dyn = None
+            d_des_dyn = D_DES
+            if i > 0 and args.dynamic_gap and curve is not None:
+                head = float(dyn.pos[0])
+                lead_tail = float(dyns[i - 1].pos[-1])
+                if lead_tail <= head:
+                    d_eff_dyn = 0.0
+                else:
+                    d = curve.braking_distance(
+                        float(dyn.vel[0]), head,
+                        EbdTarget(position_m=lead_tail,
+                                  speed_mps=float(dyns[i - 1].vel[0]),
+                                  kind="gap"))
+                    d_eff_dyn = (GAP_EFF_MARGIN * float(d)) if np.isfinite(d) \
+                        else (D_DES - train_len0)
+                d_des_dyn = train_len0 + float(d_eff_dyn)
             if i == 0:
                 s_ref = v_ref_at(dyn.pos[0], tbl_s, tbl_v)
                 v_ref = s_ref
@@ -187,11 +250,11 @@ def main():
             else:
                 gap_now = dyns[i - 1].pos[0] - dyn.pos[0]
                 v_lead = max(float(dyns[i - 1].vel[0]), 0.0)
-                corr = float(np.clip((gap_now - D_DES) / GAP_T_ADJ,
+                corr = float(np.clip((gap_now - d_des_dyn) / GAP_T_ADJ,
                                      -GAP_V_ADJ, GAP_V_ADJ))
                 v_ref = min(v_ref_at(dyn.pos[0], tbl_s, tbl_v), v_lead + corr)
                 a_ref = float((v_lead - v_lead_prev[i - 1]) / DT_MPC)
-            v_allow = (safety_envelope(dyn, dyns[i - 1]) if i > 0
+            v_allow = (safety_envelope(dyn, dyns[i - 1], d_eff_dyn) if i > 0
                        else np.inf)
             if v_ref > v_allow:
                 v_ref = v_allow
@@ -236,6 +299,38 @@ def main():
                 ed = float(np.clip(abs(u_n) / max(f_ed, 1.0), 0.0, ed_cap))
                 thr = 0.0
             thr, ed = speed_guard(dyn, v_ref, thr, ed)
+            if safety_layers is not None:
+                pos = dyn.pos
+                gaps = np.full(dyn.num_vehicles, 0.1)
+                if dyn.num_vehicles > 1:
+                    gaps[1:] = pos[:-1] - pos[1:]
+                ab_state = dyn.air_brake_state()
+                emergency = any(x == AirBrakeNotch.EMERGENCY for x in ab_state)
+                snap = {
+                    "vel": dyn.vel.copy(),
+                    "coupler_forces": dyn.coupler_interface_forces_per_vehicle(),
+                    "coupler_forces_signed":
+                        dyn.coupler_interface_forces_per_vehicle_signed(),
+                    "gaps": gaps,
+                    "emergency": emergency,
+                    "dt": DT_DYN,
+                    "head_position_m": float(pos[0]),
+                    "etcs_curve": curve,
+                    "etcs_targets": (
+                        [EbdTarget(position_m=float(dyns[i - 1].pos[-1]),
+                                   speed_mps=float(dyns[i - 1].vel[0]),
+                                   kind="gap")]
+                        if i > 0 else []),
+                }
+                a = np.zeros(dyn.num_vehicles)
+                a[0] = float(thr) - float(ed)
+                a = safety_layers[i].protect(a, snap)
+                thr = float(max(a[0], 0.0))
+                ed = float(max(-a[0], 0.0))
+                safety_events += len(safety_layers[i].last_events)
+                atp_events += sum(
+                    1 for _e in safety_layers[i].last_events
+                    if "etcs" in str(_e.get("rule", "")).lower())
             cmds.append((dyn, thr, ed, b_app))
             row_i = dict(t=k * DT_MPC + DT_MPC, s_head=dyn.pos[0],
                          v_head=dyn.vel[0], v_ga=v_ga, thr=thr, ed=ed,
@@ -324,6 +419,10 @@ def main():
         seed=args.seed,
         entry="src/evaluation/evaluate_mpc_tube.py",
         extra={"max_steps": n_steps, "actual_steps": T,
+               "dynamic_gap": bool(args.dynamic_gap),
+               "safety_layer": bool(args.safety_layer),
+               "safety_events": int(safety_events),
+               "atp_events": int(atp_events),
                "solve_ms_mean": float(np.mean(solve_ms)),
                "solve_success_rate": float(np.mean(solve_ok)),
                "solve_attempts_mean": float(np.mean(solve_attempts)),
@@ -332,6 +431,7 @@ def main():
         "metadata": meta,
         "summary": {
             "steps": T,
+            "dynamic_gap": bool(args.dynamic_gap),
             "peak_coupler_kN": float(np.max(per_train_peak)),
             "per_train_peak_kN": per_train_peak.tolist(),
             "coupler_reporting": ("mt2_physical_diagnostic_not_mpc_claim"
@@ -353,8 +453,12 @@ def main():
             "ab_agent_ratio": (b_mat > 0.0).mean(axis=0).tolist(),
             "mean_ed": float(np.mean(matrix("ed"))),
             "cycle_brake_train_steps": int(np.sum(b_mat > 0.0)),
-            "atp_interventions": None,
-            "atp_metric_note": "not_available_in_independent_tube_mpc_entry",
+            "atp_interventions": (int(atp_events) if args.safety_layer else None),
+            "atp_metric_note": ("same_safety_layer_etcs_events"
+                                if args.safety_layer else
+                                "not_available_in_independent_tube_mpc_entry"),
+            "safety_layer": bool(args.safety_layer),
+            "safety_events": int(safety_events),
             "solve_ms_mean": float(np.mean(solve_ms)),
             "solve_success_rate": float(np.mean(solve_ok)),
             "solve_attempts_mean": float(np.mean(solve_attempts)),

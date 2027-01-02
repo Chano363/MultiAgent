@@ -1,0 +1,3402 @@
+Published as a conference paper at ICLR 2020
+A C LOSER LOOK AT DEEP POLICY GRADIENTS
+Andrew Ilyas1*, Logan Engstrom1*, Shibani Santurkar1, Dimitris Tsipras1,
+Firdaus Janoos2, Larry Rudolph1,2, and Aleksander M ˛ adry1
+1MIT 2Two Sigma
+{ailyas,engstrom,shibani,tsipras,madry}@mit.edu
+rudolph@csail.mit.edu, firdaus.janoos@twosigma.com
+ABSTRACT
+We study how the behavior of deep policy gradient algorithms reﬂects the con-
+ceptual framework motivating their development. To this end, we propose a ﬁne-
+grained analysis of state-of-the-art methods based on key elements of this frame-
+work: gradient estimation, value prediction, and optimization landscapes. Our re-
+sults show that the behavior of deep policy gradient algorithms often deviates from
+what their motivating framework would predict: the surrogate objective does not
+match the true reward landscape, learned value estimators fail to ﬁt the true value
+function, and gradient estimates poorly correlate with the “true” gradient. The
+mismatch between predicted and empirical behavior we uncover highlights our
+poor understanding of current methods, and indicates the need to move beyond
+current benchmark-centric evaluation methods.
+1 I NTRODUCTION
+Deep reinforcement learning (RL) is behind some of the most publicized achievements of modern
+machine learning (Silver et al., 2017; OpenAI, 2018; Dayarathna et al., 2016; OpenAI et al., 2018).
+In fact, to many, this framework embodies the promise of the real-world impact of machine learning.
+However, the deep RL toolkit has not yet attained the same level of engineering stability as, for
+example, the current deep (supervised) learning framework. Indeed, recent studies demonstrate that
+state-of-the-art deep RL algorithms suffer from oversensitivity to hyperparameter choices, lack of
+consistency, and poor reproducibility (Henderson et al., 2017).
+This state of affairs suggests that it might be necessary to re-examine the conceptual underpinnings
+of deep RL methodology. More precisely, the overarching question that motivates this work is:
+To what degree does current practice in deep RL reﬂect the principles informing its development?
+Our speciﬁc focus is on deep policy gradient methods, a widely used class of deep RL algorithms.
+Our goal is to explore the extent to which state-of-the-art implementations of these methods succeed
+at realizing the key primitives of the general policy gradient framework.
+Our contributions. We take a broader look at policy gradient algorithms and their relation to their
+underlying framework. With this perspective in mind, we perform a ﬁne-grained examination of key
+RL primitives as they manifest in practice. Concretely, we study:
+• Gradient Estimation: we ﬁnd that even when agents improve in reward, their gradient
+estimates used in parameter updates poorly correlate with the “true” gradient. We addition-
+ally show that gradient estimate quality decays with training progress and task complexity.
+Finally, we demonstrate that varying the sample regime yields training dynamics that are
+unexplained by the motivating framework and run contrary to supervised learning intuition.
+• Value Prediction: our experiments indicate that value networks successfully solve the
+supervised learning task they are trained on, but do not ﬁt the true value function. Addi-
+tionally, employing a value network as a baseline function only marginally decreases the
+*Equal contribution. Work done in part while interning at Two Sigma.
+1
+arXiv:1811.02553v4  [cs.LG]  25 May 2020
+Published as a conference paper at ICLR 2020
+variance of gradient estimates compared to using true value as a baseline (but still dramat-
+ically increases agent’s performance compared to using no baseline at all).
+• Optimization Landscapes: we show that the optimization landscape induced by modern
+policy gradient algorithms is often not reﬂective of the underlying true reward landscape,
+and that the latter is frequently poorly behaved in the relevant sample regime.
+Overall, our results demonstrate that the motivating theoretical framework for deep RL algorithms
+is often unpredictive of phenomena arising in practice. This suggests that building reliable deep RL
+algorithms requires moving past benchmark-centric evaluations to a multi-faceted understanding of
+their often unintuitive behavior. We conclude (in Section 3) by discussing several areas where such
+understanding is most critically needed.
+2 E XAMINING THE PRIMITIVES OF DEEP POLICY GRADIENT ALGORITHMS
+In this section, we investigate the degree to which our theoretical understanding of RL applies to
+modern methods. We consider key primitives of policy gradient algorithms: gradient estimation,
+value prediction and reward ﬁtting. In what follows, we perform a ﬁne-grained analysis of state-of-
+the-art policy gradient algorithms (PPO and TRPO) through the lens of these primitives—detailed
+preliminaries, background, and notation can be found in Appendix A.1.
+2.1 G RADIENT ESTIMATE QUALITY
+A central premise of policy gradient methods is that stochastic gradient ascent on a suitable objective
+function yields a good policy. These algorithms use as a primitive the gradient of that objective
+function:
+ˆg =∇θE(st,at)∼π0
+[πθ(at|st)
+π0(at|st)
+ˆAπ0 (st,at)
+]
+= E(st,at)∼π0
+[∇θπθ(at|st)
+π0(at|st)
+ˆAπ0 (st,at)
+]
+, (1)
+where in the above we use standard RL notation (see Appendix A.1 for more details). An underlying
+assumption behind these methods is that we have access to a reasonable estimate of this quantity.
+This assumption effectively translates into an assumption that we can accurately estimate the expec-
+tation above using an empirical mean of ﬁnite (typically∼ 103) samples. Evidently (since the agent
+attains a high reward) these estimates are sufﬁcient to consistently improve reward—we are thus
+interested in the relative quality of these gradient estimates in practice, and the effect of gradient
+quality on optimization.
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 0
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 150
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 300
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 450
+TRPO
+PPO
+Figure 1: Empirical variance of the estimated gradient (c.f. (1)) as a function of the number of state-
+action pairs used in estimation in the MuJoCo Humanoid task. We measure the average pairwise
+cosine similarity between ten repeated gradient measurements taken from the same policy, with the
+95% conﬁdence intervals (shaded). For each algorithm, we perform multiple trials with the same
+hyperparameter conﬁgurations but different random seeds, shown as repeated lines in the ﬁgure.
+The vertical line (at x = 2 K) indicates the sample regime used for gradient estimation in standard
+implementations of policy gradient methods. In general, it seems that obtaining tightly concentrated
+gradient estimates would require signiﬁcantly more samples than are used in practice, particularly
+after the ﬁrst few timesteps. For other tasks – such as Walker2d-v2 and Hopper-v2 – the plots (seen
+in Appendix Figure 9) have similar trends, except that gradient variance is slightly lower. Conﬁdence
+intervals calculated with 500 sample bootstrapping.
+2
+Published as a conference paper at ICLR 2020
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 0
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 150
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 300
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 450
+TRPO
+PPO
+Figure 2: Convergence of gradient estimates (c.f. (1)) to the “true” expected gradient in the MuJoCo
+Humanoid task. We measure the mean cosine similarity between the “true” gradient approximated
+using ten million state-action pairs, and ten gradient estimates which use increasing numbers of
+state-action pairs (with 95% conﬁdence intervals). For each algorithm, we perform multiple trials
+with the same hyperparameter conﬁgurations but different random seeds. The vertical line (at x =
+2K) indicates the sample regime used for gradient estimation in standard implementations of policy
+gradient methods. Observe that although it is possible to empirically estimate the true gradient,
+this requires several-fold more samples than are used commonly in practical applications of these
+algorithms. See additionally that the estimation task becomes more difﬁcult further into training.
+For other tasks – such as Walker2d-v2 and Hopper-v2 – the plots (seen in Appendix Figure 10) have
+similar trends, except that gradient estimation is slightly better. Conﬁdence intervals calculated with
+500 sample bootstrapping.
+How accurate are the gradient estimates we compute? To answer this question, we examine two
+of the most natural measures of estimate quality: the empirical variance and the convergence to the
+“true” gradient. To evaluate the former, we measure the average pairwise cosine similarity between
+estimates of the gradient computed from the same policy with independent rollouts (Figure 1). We
+evaluate the latter by ﬁrst forming an estimate of the true gradient with a large number of state-action
+pairs. We then examine the convergence of gradient estimates to this “true” gradient (which we once
+again measure using cosine similarity) as we increase the number of samples (Figure 2).
+We observe thatdeep policy gradient methods operate with relatively poor estimates of the gradient,
+especially as task complexity increases and as training progresses (contrast Humanoid-v2, a “hard”
+task, to other tasks and contrast successive checkpoints in Figures 1 and 2). This is in spite of the
+fact that our agents continually improve throughout training, and attain nowhere near the maximum
+reward possible on each task. In fact, we sometimes observe a zero or even negative correlation in
+the relevant sample regime1.
+While these results might be reminiscent of the well-studied “noisy gradients” problem in supervised
+learning (Robbins & Monro, 1951; d’Aspremont, 2008; Kawaguchi, 2016; Safran & Shamir, 2018;
+Livni et al., 2014; Keskar et al., 2016; Hochreiter & Schmidhuber, 1997), we have very little un-
+derstanding of how gradient quality affects optimization in the substantially different reinforcement
+learning setting. For example:
+• The sample regime in which RL algorithms operate seems to have a profound impact on
+the robustness and stability of agent training—in particular, many of the sensitivity issues
+reported by Henderson et al. (2017) are claimed to disappear (Sutskever, 2018) in higher-
+sample regimes. Understanding the implications of working in this sample regime, and
+more generally the impact of sample complexity on training stability remains to be pre-
+cisely understood.
+• Agent policy networks are trained concurrently withvalue networks (discussed more in the
+following section) meant to reduce the variance of gradient estimates. Under our conceptual
+framework, we might expect these networks to help gradient estimates more as training
+progresses, contrary to what we observe in Figure 1. The value network also makes the
+now two-player optimization landscape and training dynamics even more difﬁcult to grasp,
+as such interactions are poorly understood.
+1Deep policy gradient algorithms use gradients indirectly to compute steps—in Appendix A.4 we show that
+our results also hold true for these computed steps.
+3
+Published as a conference paper at ICLR 2020
+• The relevant measure of sample complexity for many settings (number of state-action pairs)
+can differ drastically from the number of independent samples used at each training itera-
+tion (the number of complete trajectories). The latter quantity (a) tends to be much lower
+than the number of state-action pairs, and (b) decreases across iterations during training.
+All the above factors make it unclear to what degree our intuition from classical settings transfer to
+the deep RL regime. And the policy gradient framework, as of now, provides little predictive power
+regarding the variance of gradient estimates and its impact on reward optimization.
+Our results indicate that despite having a rigorous theoretical framework for RL, we lack a precise
+understanding of the structure of the reward landscape and optimization process.
+2.2 V ALUE PREDICTION
+Our ﬁndings from the previous section motivate a deeper look into gradient estimation. After all,
+the policy gradient in its original formulation (Sutton et al., 1999) is known to be hard to estimate,
+and thus algorithms employ a variety of variance reduction methods. The most popular of these
+techniques is a baseline function. Concretely, an equivalent form of the policy gradient is given by:
+ˆgθ = Eτ∼πθ
+
+ ∑
+(st,at)∈τ
+∇θ logπθ(at|st)· (Qπθ (st,at)−b(st))
+
+ (2)
+whereb(st) is some ﬁxed function of the state st. A canonical choice of baseline function is the
+value functionVπ(s), the expected return from a given state (more details and motivation in A.1):
+Vπθ (st) = Eπθ [Rt|st]. (3)
+Indeed, ﬁtting a value-estimating function (Schulman et al., 2015c; Sutton & Barto, 2018) (a neural
+network, in the deep RL setting) and using it as a baseline function is precisely the approach taken
+by most deep policy gradient methods. Concretely, one trains a value networkVπ
+θt such that:
+θt = min
+θ
+E
+[(
+Vπ
+θ (st)− (Vπ
+θt−1 (st) +At)
+)2]
+(4)
+whereVπ
+θt−1 (st) are estimates given by the last value function, andAt is the advantage of the policy,
+i.e. the returns minus the estimated values. (Typically, At is estimated using generalized advantage
+estimation, as described in (Schulman et al., 2015c).) Our ﬁndings in the previous section prompt
+us to take a closer look at the value network and its impact on the variance of gradient estimates.
+0 100 200 300 400 500
+# Iterations
+2 7
+2 5
+2 3
+2 1
+GAE MRE
+TRPO
+PPO
+0 100 200 300 400 500
+# Iterations
+2 4
+2 3
+2 2
+2 1
+20
+Returns MRE TRPO
+PPO
+(a)
+Figure 3: Quality of value prediction in terms of mean relative error (MRE) on heldout state-action
+pairs for agents trained to solve the MuJoCo Walker2d-v2 task. We observe in (left) that the agents
+do indeed succeed at solving the supervised learning task they are trained for—the MRE on the
+GAE-based value loss (Vold +AGAE)2 (c.f. (4)) is small. On the other hand, in ( right) we see that
+the returns MRE is still quite high—the learned value function is off by about 50% with respect to
+the underlying true value function. Similar plots for other MuJoCo tasks are in Appendix A.5.
+4
+Published as a conference paper at ICLR 2020
+0 2000 4000 6000 8000 10000
+# State-Action Pairs
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25Avg. pairwise cos sim
+# Iteration: 150
+Baselines:
+Zero
+Vt
+V *
+0 2000 4000 6000 8000 10000
+# State-Action Pairs
+0.00
+0.05
+0.10
+0.15
+0.20Avg. pairwise cos sim
+# Iteration: 300
+Baselines:
+Zero
+Vt
+V *
+0 2000 4000 6000 8000 10000
+# State-Action Pairs
+0.00
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+0.14Avg. pairwise cos sim
+# Iteration: 450
+Baselines:
+Zero
+Vt
+V *
+(a) Walker2d-v2
+0 2000 4000 6000 8000 10000
+# State-Action Pairs
+0.0
+0.1
+0.2
+0.3Avg. pairwise cos sim
+# Iteration: 150
+Baselines:
+Zero
+Vt
+V *
+0 2000 4000 6000 8000 10000
+# State-Action Pairs
+0.00
+0.05
+0.10
+0.15
+0.20Avg. pairwise cos sim
+# Iteration: 300
+Baselines:
+Zero
+Vt
+V *
+0 2000 4000 6000 8000 10000
+# State-Action Pairs
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35Avg. pairwise cos sim
+# Iteration: 450
+Baselines:
+Zero
+Vt
+V *
+(b) Hopper-v2
+Figure 4: Efﬁcacy of the value network as a variance reducing baseline for Walker2d-v2 (top) and
+Hopper-v2 (bottom) agents. We measure the empirical variance of the gradient (c.f. (1)) as a function
+of the number of state-action pairs used in estimation, for different choices of baseline functions:
+the value network (used by the agent in training), the “true” value function (ﬁt to the returns us-
+ing 5· 106 state-action pairs sampled from the current policy) and the “zero” value function (i.e.
+replacing advantages with returns). We observe that using the true value function leads to a signif-
+icantly lower-variance estimate of the gradient compared to the value network. In turn, employing
+the value network yields a noticeable variance reduction compared to the zero baseline function,
+even though this difference may appear rather small in the small-sample regime ( 2K). Conﬁdence
+intervals calculated with 10 sample bootstrapping.
+Value prediction as a supervised learning problem. We ﬁrst analyze the value network through
+the lens of the supervised learning problem it solves. After all, (4) describes an empirical risk
+minimization, where a loss is minimized over a set of sampled(st,at). So, how doesVπ
+θ perform as
+a solution to (4)? And in turn, how does (4) perform as a proxy for learning the true value function?
+Our results (Figure 3a) show that the value network does succeed at both ﬁtting the given loss func-
+tion and generalizing to unseen data, showing low and stable mean relative error (MRE). However,
+the signiﬁcant drop in performance as shown in Figure 3 indicates that the supervised learning prob-
+lem induced by (4) does not lead toVπ
+θ learning the underlying true value function.
+Does the value network lead to a reduction in variance? Though evaluating the Vπ
+θ baseline
+function as a value predictor as we did above is informative, in the end the sole purpose of the
+value function is to reduce variance. So: how does using our value function actually impact the
+variance of our gradient estimates? To answer this question, we compare the variance reduction
+that results from employing our value network against both a “true” value function and a trivial
+“zero” baseline function (i.e. simply replacing advantages with returns). Our results, captured in
+Figure 4, show that the “true” value function yields a much lower-variance estimate of the gradient.
+This is especially true in the sample regime in which we operate. We note, however, that despite
+not effectively predicting the true value function or inducing the same degree of variance reduction,
+the value network does help to some degree (compared to the “zero” baseline). Additionally, the
+seemingly marginal increase in gradient correlation provided by the value network (compared to
+the “true” baseline function) turns out to result in a signiﬁcant improvement in agent performance.
+(Indeed, agents trained without a baseline reach almost an order of magnitude worse reward.)
+Our ﬁndings suggest that we still need a better understanding of the role of the value network in
+agent training, and raise several questions that we discuss in Section 3.
+5
+Published as a conference paper at ICLR 2020
+2.3 E XPLORING THE OPTIMIZATION LANDSCAPE
+Another key assumption of policy gradient algorithms is that ﬁrst-order updates (w.r.t. policy pa-
+rameters) actually yield better policies. It is thus natural to examine how valid this assumption is.
+The true rewards landscape. We begin by examining the landscape of agent reward with respect
+to the policy parameters. Indeed, even if deep policy gradient methods do not optimize for the true
+reward directly (e.g. if they use a surrogate objective), the ultimate goal of any policy gradient al-
+gorithm is to navigate this landscape. First, Figure 5 shows that while estimating the true reward
+landscape with a high number of samples yields a relatively smooth reward landscape (perhaps sug-
+gesting viability of direct reward optimization), estimating the true reward landscape in the typical,
+low sample regime results in a landscape that appears jagged and poorly-behaved. The low-sample
+regime thus gives rise to a certain kind of barrier to direct reward optimization. Indeed, applying
+our algorithms in this regime makes it impossible to distinguish between good and bad points in the
+landscape, even though the true underlying landscape is fairly well-behaved.
+The surrogate objective landscape. The untamed nature of the rewards landscape has led to the
+development of alternate approaches to reward maximization. Recall that an important element of
+many modern policy gradient methods is the maximization of a surrogate objective function in place
+of the true rewards (the exact mechanism behind the surrogate objective is detailed in Appendix A.1,
+and particularly in (14)). The surrogate objective, based on relaxing the policy improvement theorem
+of Kakade and Langford (Kakade & Langford, 2002), can be viewed as a simpliﬁcation of the reward
+maximization objective.
+As a purported approximation of the true returns, one would expect that the surrogate objective
+landscape approximates the true reward landscape fairly well. That is, parameters corresponding to
+good surrogate objective will also correspond to good true reward.
+Figure 6 shows that in the early stages of training, the optimization landscapes of the true reward
+and surrogate objective are indeed approximately aligned. However, as training progresses, the
+surrogate objective becomes much less predictive of the true reward in the relevant sample regime. In
+particular, we often observe that directions thatincrease the surrogate objective lead to adecrease of
+the true reward (see Figures 6, 7). In a higher-sample regime (using several orders of magnitude more
+samples), we ﬁnd that PPO and TRPO turn out to behave rather differently. In the case of TRPO,
+the update direction following the surrogate objective matches the true reward much more closely.
+However, for PPO we consistently observe landscapes where the step direction leads to lower true
+reward, even in the high-sample regime. This suggests that even when estimated accurately enough,
+2,000 state-action pairs 20,000 state-action pairs 100,000 state-action pairs
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+400
+420
+440
+460
+480
+500
+520
+(~21 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+410
+420
+430
+440
+450
+460
+(~235 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+410
+420
+430
+440
+(~1187 trajectories)
+Figure 5: True reward landscape concentration for TRPO on Humanoid-v2. We visualize the land-
+scape at a training iteration 150 while varying the number of trajectories used in reward estimation
+(each subplot), both in the direction of the step taken and a random direction. Moving one unit along
+the “step direction” axis corresponds to moving one full step in parameter space. In the random di-
+rection one unit corresponds to moving along a random norm 2 Gaussian vector in the parameter
+space. In practice, the norm of the step is typically an order of magnitude lower than the random
+direction. While the landscape is very noisy in the low-sample regime, large numbers of samples
+reveal a well-behaved underlying landscape. See Figures 20, 19 of the Appendix for additional plots.
+6
+Published as a conference paper at ICLR 2020
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+108
+110
+112
+114
+116
+118
+120
+122
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+0.06
+0.07
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+120
+140
+160
+180
+200
+220
+240Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+440
+450
+460
+470
+480
+490
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+455
+460
+465
+470
+475
+Figure 6: True reward and surrogate objective landscapes for TRPO on the Humanoid-v2 MuJoCo
+task. We visualize the landscapes in the direction of the update step and a random direction (as in
+Figure 5). The surrogate objective corresponds to the actual function optimized by the algorithm at
+each step. We estimate true reward with106 state-action pairs per point. We compare the landscapes
+at different points in training and with varying numbers of state-action pairs used in the update step.
+Early in training the true and surrogate landscapes align fairly well in both sample regimes, but later
+become misaligned in the low-sample regime. More landscapes in Appendix Figures 13-18.
+the surrogate objective might not be an accurate proxy for the true reward. (Recall from Section 2.1
+that this is a sample regime where weare able to estimate the true gradient of the reward fairly well.)
+3 T OWARDS STRONGER FOUNDATIONS FOR DEEP RL
+Deep reinforcement learning (RL) algorithms have shown great practical promise, and are rooted
+in a well-grounded theoretical framework. However, our results indicate that this framework often
+fails to provide insight into the practical performance of these algorithms. This disconnect impedes
+our understanding of why these algorithms succeed (or fail), and is a major barrier to addressing key
+challenges facing deep RL such as brittleness and poor reproducibility.
+To close this gap, we need to either develop methods that adhere more closely to theory, or build
+theory that can capture what makes existing policy gradient methods successful. In both cases, the
+ﬁrst step is to precisely pinpoint where theory and practice diverge. To this end, we analyze and
+consolidate our ﬁndings from the previous section.
+Gradient estimation. Our analysis in Section 2.1 shows that the quality of gradient estimates that
+deep policy gradient algorithms use is rather poor. Indeed, even when agents improve, such gradient
+estimates often poorly correlate with the true gradient (c.f. Figure 2). We also note that gradient cor-
+relation decreases as training progresses and task complexity increases. While this certainly does not
+preclude the estimates from conveying useful signal, the exact underpinnings of this phenomenon
+in deep RL still elude us. In particular, in Section 2.1 we outline a few keys ways in which the
+deep RL setting is quite unique and difﬁcult to understand from an optimization perspective, both
+theoretically and in practice Overall, understanding the impact of gradient estimate quality on deep
+RL algorithms is challenging and largely unexplored.
+Value prediction. The ﬁndings presented in Section 2.2 identify two key issues. First, while the
+value network successfully solves the supervised learning task it is trained on, it does not accurately
+model the “true” value function. Second, employing the value network as a baseline does decrease
+the gradient variance (compared to the trivial (“zero”) baseline). However, this decrease is rather
+marginal compared to the variance reduction offered by the “true” value function.
+It is natural to wonder whether this failure in modeling the value function is inevitable. For example,
+how does the loss function used to train the value network impact value prediction and variance
+reduction? More broadly, we lack an understanding of the precise role of the value network in
+7
+Published as a conference paper at ICLR 2020
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+110
+115
+120
+125
+130
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+110
+120
+130
+140
+150
+160
+170Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+460
+480
+500
+520
+540
+560
+580
+600
+620
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.002
+0.004
+0.006
+0.008
+0.010
+0.012
+0.014
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+530
+540
+550
+560
+570
+580
+590
+600
+610
+Figure 7: True reward and surrogate objective landscapes for PPO on the Humanoid-v2 MuJoCo
+task. See Figure 6 for a description. We observe that early in training the true and surrogate land-
+scapes align well. However, later increasing the surrogate objective leads to lower true reward.
+training. Can we empirically quantify the relationship between variance reduction and performance?
+And does the value network play a broader role than just variance reduction?
+Optimization landscape. We have also seen, in Section 2.3, that the optimization landscape in-
+duced by modern policy gradient algorithms, the surrogate objective, is often not reﬂective of the
+underlying true reward landscape. We thus need a deeper understanding of why current methods
+succeed despite these issues, and, more broadly, how to better navigate the true reward landscape.
+4 R ELATED WORK
+The idea of using gradient estimates to update neural network-based RL agents dates back at least
+to the REINFORCE (Williams, 1992) algorithm. Later, Sutton (Sutton et al., 1999) established a
+unifying framework casting these algorithms as instances of the policy gradient class of algorithms.
+Our work focuses on proximal policy optimization (PPO) (Schulman et al., 2017) and trust region
+policy optimization (TRPO) (Schulman et al., 2015a), which are two of the most prominent policy
+gradient algorithms used in deep RL, drawing inspiration from works on related algorithms, such
+as (Peters et al., 2010) and Kakade (2001).
+Many recent works document the brittleness of deep RL algorithms (Henderson et al., 2018; 2017;
+Islam et al., 2017). (Rajeswaran et al., 2017) and (Mania et al., 2018) demonstrate that on many
+benchmark tasks, state-of-the-art performance can be attained by augmented randomized search
+approaches. McCandlish et al. (2018) investigates gradient noise in large-batch settings, and Ahmed
+et al. (2018) investigates the role ofentropy regularization(which we do not study) on optimization.
+5 C ONCLUSION
+In this work, we analyze the degree to which key primitives of deep policy gradient algorithms
+follow their conceptual underpinnings. Our experiments show that these primitives often do not
+conform to the expected behavior: gradient estimates poorly correlate with the true gradient, better
+gradient estimates can require lower learning rates and can induce degenerate agent behavior, value
+networks reduce gradient estimation variance to a signiﬁcantly smaller extent than the true value,
+and the underlying optimization landscape can be misleading.
+This demonstrates that there is a signiﬁcant gap between the theory inspiring current algorithms and
+the actual mechanisms driving their performance. Overall, our ﬁndings suggest that developing a
+deep RL toolkit that is truly robust and reliable will require moving beyond the current benchmark-
+driven evaluation model to a more ﬁne-grained understanding of deep RL algorithms.
+8
+Published as a conference paper at ICLR 2020
+6 A CKNOWLEDGEMENTS
+Work supported in part by the NSF grants CCF-1553428, CNS-1815221, the Google PhD Fellow-
+ship, the Open Phil AI Fellowship, and the Microsoft Corporation.
+REFERENCES
+Zafarali Ahmed, Nicolas Le Roux, Mohammad Norouzi, and Dale Schuurmans. Understanding the
+impact of entropy on policy optimization, 2018.
+Alexandre d’Aspremont. Smooth optimization with approximate gradient. SIAM Journal on Opti-
+mization, 19:1171–1183, 2008.
+Miyuru Dayarathna, Yonggang Wen, and Rui Fan. Data center energy consumption modeling: A
+survey. IEEE Communications Surveys & Tutorials, 18(1):732–794, 2016.
+Peter Henderson, Riashat Islam, Philip Bachman, Joelle Pineau, Doina Precup, and David Meger.
+Deep reinforcement learning that matters. arXiv preprint arXiv:1709.06560, 2017.
+Peter Henderson, Joshua Romoff, and Joelle Pineau. Where did my optimum go?: An empirical
+analysis of gradient descent optimization in policy gradient methods, 2018.
+Sepp Hochreiter and Jürgen Schmidhuber. Flat minima. Neural Computation, 9:1–42, 1997.
+Riashat Islam, Peter Henderson, Maziar Gomrokchi, and Doina Precup. Reproducibility of bench-
+marked deep reinforcement learning tasks for continuous control. In ICML Reproducibility in
+Machine Learning Workshop, 2017.
+Sham M. Kakade. A natural policy gradient. In NIPS, 2001.
+Sham M. Kakade and John Langford. Approximately optimal approximate reinforcement learning.
+In ICML, 2002.
+Kenji Kawaguchi. Deep learning without poor local minima. In NIPS, 2016.
+Nitish Shirish Keskar, Dheevatsa Mudigere, Jorge Nocedal, Mikhail Smelyanskiy, and Ping Tak Pe-
+ter Tang. On large-batch training for deep learning: Generalization gap and sharp minima.CoRR,
+abs/1609.04836, 2016.
+Roi Livni, Shai Shalev-Shwartz, and Ohad Shamir. On the computational efﬁciency of training
+neural networks. In NIPS, 2014.
+Horia Mania, Aurelia Guy, and Benjamin Recht. Simple random search provides a competitive
+approach to reinforcement learning. CoRR, abs/1803.07055, 2018.
+Sam McCandlish, Jared Kaplan, Dario Amodei, and OpenAI Dota Team. An empirical model of
+large-batch training, 2018.
+OpenAI. Openai ﬁve. https://blog.openai.com/openai-five/, 2018.
+OpenAI, :, Marcin Andrychowicz, Bowen Baker, Maciek Chociej, Rafal Jozefowicz, Bob McGrew,
+Jakub Pachocki, Arthur Petron, Matthias Plappert, Glenn Powell, Alex Ray, Jonas Schneider, Szy-
+mon Sidor, Josh Tobin, Peter Welinder, Lilian Weng, and Wojciech Zaremba. Learning dexterous
+in-hand manipulation, 2018.
+Jan Peters, Katharina Mülling, and Yasemin Altun. Relative entropy policy search. In AAAI, 2010.
+Aravind Rajeswaran, Kendall Lowrey, Emanuel Todorov, and Sham M. Kakade. Towards general-
+ization and simplicity in continuous control. In NIPS, 2017.
+Herbert Robbins and Sutton Monro. A stochastic approximation method. Ann. Math. Statist., 22(3):
+400–407, 09 1951. doi: 10.1214/aoms/1177729586. URL https://doi.org/10.1214/
+aoms/1177729586.
+9
+Published as a conference paper at ICLR 2020
+Itay Safran and Ohad Shamir. Spurious local minima are common in two-layer relu neural networks.
+In ICML, 2018.
+John Schulman, Sergey Levine, Pieter Abbeel, Michael Jordan, and Philipp Moritz. Trust region
+policy optimization. In International Conference on Machine Learning, pp. 1889–1897, 2015a.
+John Schulman, Philipp Moritz, Sergey Levine, Michael Jordan, and Pieter Abbeel. High-
+dimensional continuous control using generalized advantage estimation. arXiv preprint
+arXiv:1506.02438, 2015b.
+John Schulman, Philipp Moritz, Sergey Levine, Michael I. Jordan, and Pieter Abbeel. High-
+dimensional continuous control using generalized advantage estimation. CoRR, abs/1506.02438,
+2015c.
+John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347, 2017.
+David Silver, Julian Schrittwieser, Karen Simonyan, Ioannis Antonoglou, Aja Huang, Arthur Guez,
+Thomas Hubert, Lucas Baker, Matthew Lai, Adrian Bolton, et al. Mastering the game of go
+without human knowledge. Nature, 550(7676):354, 2017.
+Ilya Sutskever. Keynote talk. NVIDIA NTECH, 2018. URL https://www.youtube.com/
+watch?v=w3ues-NayAs&t=467s.
+Richard S Sutton and Andrew G Barto. Reinforcement learning: An introduction. MIT press, 2018.
+Richard S. Sutton, David A. McAllester, Satinder P. Singh, and Yishay Mansour. Policy gradient
+methods for reinforcement learning with function approximation. In NIPS, 1999.
+Ronald J. Williams. Simple statistical gradient-following algorithms for connectionist reinforcement
+learning. Machine Learning, 8:229–256, 1992.
+10
+Published as a conference paper at ICLR 2020
+A A PPENDIX
+A.1 B ACKGROUND
+In the reinforcement learning (RL) setting, an agent interacts with a stateful environment with the
+goal of maximizing cumulative reward. Formally, we model the environment as a (possibly random-
+ized) function mapping its current states and an actiona supplied by the agent to a new states′ and
+a resulting rewardr. The choice of actions of the agent is governed by the its policyπ. This policy
+is a function mapping environment states to a distribution over the actions to take. The objective of
+an RL algorithm is to ﬁnd a policy π which maximizes the expected cumulative reward, where the
+expectation is taken over both environment randomness and the (randomized) action choices.
+Preliminaries and notation. For a given policy π, we denote by π(a|s) the probability that this
+policy assigns to taking action a when the environment is in the state s. We use r(s,a ) to denote
+the reward that the agent earns for playing action a in response to the state s. A trajectory τ =
+{(at,st) : t∈{ 1...T }} is a sequence of state-action pairs that constitutes a valid transcript of
+interactions of the agent with the environment. (Here, at (resp. st) corresponds to the action taken
+by the agent (resp. state of the environment) in the t-th round of interaction.) We then deﬁne π(τ )
+to be the probability that the trajectory τ is executed if the agent follows policy π (provided the
+initial state of the environment iss1). Similarly,r(τ ) =∑
+tr(st,at) denotes the cumulative reward
+earned by the agent when following this trajectory, where st (resp. at) denote the t-th state (resp.
+action) in the trajectoryτ. In the RL setting, however, we often choose to maximize the discounted
+cumulative reward of a policyR :=R1, whereRt is deﬁned as
+Rt(τ ) =
+∞∑
+t′=t
+γ(t′−t)rt′ .
+and 0 < γ <1 is a “discount factor”. The discount factor ensures that the cumulative reward of
+a policy is well-deﬁned even for an inﬁnite time horizon, and it also incentivizes achieving reward
+earlier.
+Policy gradient methods. A widely used class of RL algorithms that will be the focus of our
+analysis is the class of so-called policy gradient methods. The central idea behind these algorithms
+is to ﬁrst parameterize the policy πθ using a parameter vector θ. (In the deep RL context, πθ is
+expressed by a neural network with weightsθ.) Then, we perform stochastic gradient ascent on the
+cumulative reward with respect toθ. In other words, we want to apply the stochastic ascent approach
+to our problem:
+max
+θ
+Eτ∼πθ [r(τ )], (5)
+whereτ∼πθ represents trajectories (rollouts) sampled from the distribution induced by the policy
+πθ. This approach relies on the key observation (Sutton et al., 1999) that under mild conditions, the
+gradient of our objective can be written as:
+∇θEτ∼πθ [r(τ )] = Eτ∼πθ [∇θ log(πθ(τ ))r(τ )], (6)
+and the latter quantity can be estimated directly by sampling trajectories according to the policyπθ.
+When we use the discounted variant of the cumulative reward and note that the action of the policy
+at timet cannot affect its performance at earlier times, we can express our gradient estimate as:
+ˆgθ = Eτ∼πθ
+
+ ∑
+(st,at)∈τ
+∇θ logπθ(at|st)·Qπθ (st,at)
+
+ , (7)
+whereQπθ (st,at) represents the expected returns after taking actionat from statest:
+Qπθ (st,at) = Eπθ [Rt|at,st]. (8)
+11
+Published as a conference paper at ICLR 2020
+Value estimation and advantage. Unfortunately, the variance of the expectation in (7) can be (and
+often is) very large, which makes getting an accurate estimate of this expectation quite challenging.
+To alleviate this issue, a number of variance reduction techniques have been developed. One of the
+most popular such techniques is the use of a so-called baseline function, wherein a state-dependent
+value is subtracted fromQπθ. Thus, instead of estimating (7) directly, we use:
+ˆgθ = Eτ∼πθ
+
+ ∑
+(st,at)∈τ
+∇θ logπθ(at|st)· (Qπθ (st,at)−b(st))
+
+, (9)
+whereb(·) is a baseline function of our choice.
+A natural choice of the baseline function is the value function, i.e.
+Vπθ (st) = Eπθ [Rt|st]. (10)
+When we use the value function as our baseline, the resulting gradient estimation problem becomes:
+ˆgθ = Eτ∼πθ
+
+ ∑
+(st,at)∈τ
+∇θ logπθ(at|st)·Aπθ (st,at)
+
+, (11)
+where
+Aπθ (st,at) = Qπθ (st,at)−Vπθ (st) (12)
+is referred to as the advantage of performing action at. Different methods of estimating Vπθ have
+been proposed, with techniques ranging from moving averages to the use of neural network predic-
+tors Schulman et al. (2015b).
+Surrogate Objective. So far, our focus has been on extracting a good estimate of the gradient
+with respect to the policy parameters θ. However, it turns out that directly optimizing the cumula-
+tive rewards can be challenging. Thus, a modiﬁcation used by modern policy gradient algorithms
+is to optimize a “surrogate objective” instead. We will focus on maximizing the following local
+approximation of the true reward Schulman et al. (2015a):
+max
+θ
+E(st,at)∼π
+[πθ(at|st)
+π(at|st) Aπ(st,at)
+] (
+= Eπθ [Aπ]
+)
+, (13)
+or the normalized advantage variant proposed to reduce variance Schulman et al. (2017):
+max
+θ
+E(st,at)∼π
+[πθ(at|st)
+π(at|st)
+ˆAπ(st,at)
+]
+(14)
+where
+ˆAπ = Aπ−µ(Aπ)
+σ(Aπ) (15)
+andπ is the current policy.
+Trust region methods. The surrogate objective function, although easier to optimize, comes at a
+cost: the gradient of the surrogate objective is only predictive of the policy gradient locally (at the
+current policy). Thus, to ensure that our update steps we derive based on the surrogate objective are
+predictive, they need to be conﬁned to a “trust region” around the current policy. The resulting trust
+region methods (Kakade, 2001; Schulman et al., 2015a; 2017) try to constrain the local variation of
+the parameters in policy-space by restricting the distributional distance between successive policies.
+A popular method in this class is trust region policy optimization (TRPO) Schulman et al. (2015a),
+which constrains the KL divergence between successive policies on the optimization trajectory, lead-
+ing to the following problem:
+max
+θ
+E(st,at)∼π
+[πθ(at|st)
+π(at|st)
+ˆAπ(st,at)
+]
+s.t. DKL (πθ(·| s)||π(·| s))≤δ, ∀s. (16)
+In practice, this objective is maximized using a second-order approximation of the KL divergence
+and natural gradient descent, while replacing the worst-case KL constraints over all possible states
+with an approximation of the mean KL based on the states observed in the current trajectory.
+12
+Published as a conference paper at ICLR 2020
+Proximal policy optimization. In practice, the TRPO algorithm can be computationally costly—
+the step direction is estimated with nonlinear conjugate gradients, which requires the computation
+of multiple Hessian-vector products. To address this issue, Schulman et al. Schulman et al. (2017)
+propose proximal policy optimization (PPO), which utilizes a different objective and does not com-
+pute a projection. Concretely, PPO proposes replacing the KL-constrained objective (16) of TRPO
+by clipping the objective function directly as:
+max
+θ
+E(st,at)∼π
+[
+min
+(
+clip (ρt, 1−ε, 1 +ε) ˆAπ(st,at), ρtˆAπ(st,at)
+)]
+(17)
+where
+ρt = πθ(at|st)
+π(at|st) (18)
+In addition to being simpler, PPO is intended to be faster and more sample-efﬁcient than
+TRPO (Schulman et al., 2017).
+13
+Published as a conference paper at ICLR 2020
+A.2 E XPERIMENTAL SETUP
+We use the following parameters for PPO and TRPO based on a hyperparameter grid search:
+Table 1: Hyperparameters for PPO and TRPO algorithms.
+Humanoid-v2 Walker2d-v2 Hopper-v2
+PPO TRPO PPO TRPO PPO TRPO
+Timesteps per iteration 2048 2048 2048 2048 2048 2048
+Discount factor (γ) 0.99 0.99 0.99 0.99 0.99 0.99
+GAE discount (λ) 0.95 0.95 0.95 0.95 0.95 0.95
+Value network LR 0.0001 0.0003 0.0003 0.0003 0.0002 0.0002
+Value net num. epochs 10 10 10 10 10 10
+Policy net hidden layers [64, 64] [64, 64] [64, 64] [64, 64] [64, 64] [64, 64]
+Value net hidden layers [64, 64] [64, 64] [64, 64] [64, 64] [64, 64] [64, 64]
+KL constraint (δ) N/A 0.07 N/A 0.04 N/A 0.13
+Fisher est. fraction N/A 0.1 N/A 0.1 N/A 0.1
+Conjugate grad. steps N/A 10 N/A 10 N/A 10
+CG damping N/A 0.1 N/A 0.1 N/A 0.1
+Backtracking steps N/A 10 N/A 10 N/A 10
+Policy LR (Adam) 0.00025 N/A 0.0004 N/A 0.00045 N/A
+Policy epochs 10 N/A 10 N/A 10 N/A
+PPO Clippingε 0.2 N/A 0.2 N/A 0.2 N/A
+Entropy coeff. 0.0 0.0 0.0 0.0 0.0 0.0
+Reward clipping [-10, 10] – [-10, 10] – [-10, 10] –
+Reward normalization On Off On Off On Off
+State clipping [-10, 10] – [-10, 10] – [-10, 10] –
+All error bars we plot are 95% conﬁdence intervals, obtained via bootstrapped sampling.
+14
+Published as a conference paper at ICLR 2020
+A.3 S TANDARD REWARD PLOTS
+0 100 200 300 400 500
+# Iteration
+0
+500
+1000
+1500
+2000
+2500
+3000Mean Reward
+TRPO
+PPO
+(a) Hopper-v2
+0 100 200 300 400 500
+# Iteration
+0
+1000
+2000
+3000Mean Reward
+TRPO
+PPO
+(b) Walker2d-v2
+0 100 200 300 400 500
+# Iteration
+200
+400
+600
+800
+1000Mean Reward
+TRPO
+PPO
+(c) Humanoid-v2
+Figure 8: Mean reward for the studied policy gradient algorithms on standard MuJoCo benchmark
+tasks. For each algorithm, we perform 24 random trials using the best performing hyperparameter
+conﬁguration, with 10 of the random agents shown here.
+15
+Published as a conference paper at ICLR 2020
+A.4 Q UALITY OF GRADIENT ESTIMATION
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 0
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 150
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 300
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 450
+TRPO
+PPO
+(a) Walker2d-v2
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 0
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 150
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 300
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. pairwise cos sim
+# Iteration: 450
+TRPO
+PPO
+(b) Hopper-v2
+Figure 9: Empirical variance of the gradient (c.f. (1)) as a function of the number of state-action
+pairs used in estimation for policy gradient methods. We obtain multiple gradient estimates using
+a given number of state-action pairs from the policy at a particular iteration. We then measure the
+average pairwise cosine similarity between these repeated gradient measurements, along with the
+95% conﬁdence intervals (shaded). Each of the colored lines (for a speciﬁc algorithm) represents
+a particular trained agent (we perform multiple trials with the same hyperparameter conﬁgurations
+but different random seeds). The dotted vertical black line (at 2K) indicates the sample regime used
+for gradient estimation in standard practical implementations of policy gradient methods.
+16
+Published as a conference paper at ICLR 2020
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 0
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 150
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 300
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 450
+TRPO
+PPO
+(a) Walker2d-v2
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 0
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 150
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 300
+TRPO
+PPO
+102 103 104 105 106
+# State-Action Pairs
+0.5
+0.0
+0.5
+1.0
+Avg. cos sim with true grad
+# Iteration: 450
+TRPO
+PPO
+(b) Hopper-v2
+Figure 10: Convergence of gradient estimates to the “true” expected gradient (c.f. (1)). We measure
+the cosine similarity between the true gradient (approximated using around 1M samples) and gradi-
+ent estimates, as a function of number of state-action pairs used to obtain the later. For a particular
+policy and state-action pair count, we obtain multiple estimates of this cosine similarity and then
+report the average, along with the 95% conﬁdence intervals (shaded). Each of the colored lines (for
+a speciﬁc algorithm) represents a particular trained agent (we perform multiple trials with the same
+hyperparameter conﬁgurations but different random seeds). The dotted vertical black line (at 2K)
+indicates the sample regime used for gradient estimation in standard practical implementations of
+policy gradient methods.
+17
+Published as a conference paper at ICLR 2020
+A.5 V ALUE PREDICTION
+0 100 200 300 400 500
+# Iterations
+2 11
+2 8
+2 5
+2 2
+GAE MRE
+TRPO
+PPO
+0 100 200 300 400 500
+# Iterations
+2 7
+2 5
+2 3
+2 1
+21
+Returns MRE TRPO
+PPO
+(a) Hopper-v2
+0 100 200 300 400 500
+# Iterations
+2 11
+2 8
+2 5
+2 2
+GAE MRE
+TRPO
+PPO
+0 100 200 300 400 500
+# Iterations
+2 7
+2 5
+2 3
+2 1
+21
+Returns MRE TRPO
+PPO
+(b) Walker2d-v2
+0 100 200 300 400 500
+# Iterations
+2 7
+2 5
+2 3
+2 1
+GAE MRE
+TRPO
+PPO
+0 100 200 300 400 500
+# Iterations
+2 3
+2 1
+21
+Returns MRE
+TRPO
+PPO
+(c) Humanoid-v2
+Figure 11: Quality of value prediction in terms of mean relative error (MRE) on train state-action
+pairs for agents trained to solve the MuJoCo tasks. We see in that the agents do indeed succeed at
+solving the supervised learning task they are trained for – the train MRE on the GAE-based value
+loss (Vold +AGAE)2 (c.f. (4)) is small (left column). We observe that the returns MRE is quite small
+as well (right column).
+18
+Published as a conference paper at ICLR 2020
+0 100 200 300 400 500
+# Iterations
+2 11
+2 8
+2 5
+2 2
+GAE MRE
+TRPO
+PPO
+0 100 200 300 400 500
+# Iterations
+2 7
+2 5
+2 3
+2 1
+21
+Returns MRE TRPO
+PPO
+(a) Hopper-v2
+0 100 200 300 400 500
+# Iterations
+2 5
+2 4
+2 3
+2 2
+2 1
+GAE MRE
+TRPO
+PPO
+0 100 200 300 400 500
+# Iterations
+2 3
+2 2
+2 1
+20
+21
+Returns MRE
+TRPO
+PPO
+(b) Humanoid-v2
+Figure 12: Quality of value prediction in terms of mean relative error (MRE) on heldout state-action
+pairs for agents trained to solve MuJoCo tasks. We see in that the agents do indeed succeed at
+solving the supervised learning task they are trained for – the validation MRE on the GAE-based
+value loss (Vold +AGAE)2 (c.f. (4)) is small (left column). On the other hand, we see that the
+returns MRE is still quite high – the learned value function is off by about 50% with respect to the
+underlying true value function (right column).
+19
+Published as a conference paper at ICLR 2020
+A.6 O PTIMIZATION LANDSCAPE
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+110
+115
+120
+125
+130
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+110
+120
+130
+140
+150
+160
+170Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+485
+490
+495
+500
+505
+510
+515
+520
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.002
+0.004
+0.006
+0.008
+0.010
+0.012
+0.014
+0.016
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+460.0
+462.5
+465.0
+467.5
+470.0
+472.5
+475.0
+477.5
+480.0Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+460
+480
+500
+520
+540
+560
+580
+600
+620
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.002
+0.004
+0.006
+0.008
+0.010
+0.012
+0.014
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+530
+540
+550
+560
+570
+580
+590
+600
+610Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+560
+580
+600
+620
+640
+660
+680
+700
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0000
+0.0005
+0.0010
+0.0015
+0.0020
+0.0025
+0.0030
+0.0035
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+535
+540
+545
+550
+555
+560
+565
+570
+Figure 13: Humanoid-v2 – PPO reward landscapes.
+20
+Published as a conference paper at ICLR 2020
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+108
+110
+112
+114
+116
+118
+120
+122
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+0.06
+0.07
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+120
+140
+160
+180
+200
+220
+240Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+415
+420
+425
+430
+435
+440
+445
+450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+410
+420
+430
+440Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+440
+450
+460
+470
+480
+490
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+455
+460
+465
+470
+475Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.1
+0.2
+0.3
+0.4
+0.5
+0.6
+0.7
+0.8
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+440
+460
+480
+500
+520
+540
+560
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+530
+535
+540
+545
+550
+555
+560
+565
+Figure 14: Humanoid-v2 – TRPO reward landscapes.
+21
+Published as a conference paper at ICLR 2020
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0
+2
+4
+6
+8
+10
+12
+14
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150
+0.175
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0
+5
+10
+15
+20
+25
+30
+35Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+600
+650
+700
+750
+800
+850
+900
+950
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+0.006
+0.007
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+290
+300
+310
+320
+330
+340Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+0.14
+0.16
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+1000
+1500
+2000
+2500
+3000
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.002
+0.004
+0.006
+0.008
+0.010
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+580
+600
+620
+640
+660
+680
+700Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+0.06
+0.07
+0.08
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+500
+1000
+1500
+2000
+2500
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.001
+0.002
+0.003
+0.004
+0.005
+0.006
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+480
+500
+520
+540
+560
+580
+600
+Figure 15: Walker2d-v2 – PPO reward landscapes.
+22
+Published as a conference paper at ICLR 2020
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+0.35
+0.40
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0
+20
+40
+60
+80
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.05
+0.10
+0.15
+0.20
+0.25
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0
+20
+40
+60
+80
+100
+120Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150
+0.175
+0.200
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+500
+600
+700
+800
+900
+1000
+1100
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+400
+500
+600
+700
+800
+900
+1000Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150
+0.175
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+800
+1000
+1200
+1400
+1600
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.005
+0.010
+0.015
+0.020
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+550
+600
+650
+700
+750
+800
+850
+900Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.05
+0.10
+0.15
+0.20
+0.25
+0.30
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+1000
+1500
+2000
+2500
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.005
+0.000
+0.005
+0.010
+0.015
+0.020
+0.025
+0.030
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+600
+700
+800
+900
+1000
+1100
+Figure 16: Walker2d-v2 – TRPO reward landscapes.
+23
+Published as a conference paper at ICLR 2020
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.01
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+15
+20
+25
+30
+35
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.005
+0.010
+0.015
+0.020
+0.025
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+10
+20
+30
+40
+50
+60
+70
+80Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.025
+0.050
+0.075
+0.100
+0.125
+0.150
+0.175
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+400
+600
+800
+1000
+1200
+1400
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.002
+0.004
+0.006
+0.008
+0.010
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+100
+120
+140
+160
+180
+200
+220Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.02
+0.04
+0.06
+0.08
+0.10
+0.12
+0.14
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+500
+750
+1000
+1250
+1500
+1750
+2000
+2250
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.005
+0.010
+0.015
+0.020
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+150.0
+152.5
+155.0
+157.5
+160.0
+162.5
+165.0Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.02
+0.04
+0.06
+0.08
+0.10
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+600
+800
+1000
+1200
+1400
+1600
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0000
+0.0002
+0.0004
+0.0006
+0.0008
+0.0010
+0.0012
+0.0014
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+100
+200
+300
+400
+500
+600
+700
+800
+900
+Figure 17: Hopper-v2 – PPO reward landscapes.
+24
+Published as a conference paper at ICLR 2020
+Few state-action pairs (2,000) Many state-action pairs (106)
+Surrogate True reward Surrogate True reward
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.05
+0.10
+0.15
+0.20
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+20
+30
+40
+50
+60
+70
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.05
+0.10
+0.15
+0.20
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+15
+20
+25
+30
+35
+40
+45
+50
+55Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.01
+0.02
+0.03
+0.04
+0.05
+0.06
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+500
+750
+1000
+1250
+1500
+1750
+2000
+2250
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.005
+0.010
+0.015
+0.020
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+250
+500
+750
+1000
+1250
+1500
+1750
+2000Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.02
+0.04
+0.06
+0.08
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+800
+1000
+1200
+1400
+1600
+1800
+2000
+2200
+2400
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.0000
+0.0025
+0.0050
+0.0075
+0.0100
+0.0125
+0.0150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+700
+800
+900
+1000
+1100Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.00
+0.02
+0.04
+0.06
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+1000
+1500
+2000
+2500
+3000
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+0.000
+0.002
+0.004
+0.006
+0.008
+0.010
+0.012
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+1500
+1750
+2000
+2250
+2500
+2750
+3000
+3250
+Figure 18: Hopper-v2 – TRPO reward landscapes.
+25
+Published as a conference paper at ICLR 2020
+2,000 state-action pairs 20,000 state-action pairs 100,000 state-action pairs
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+120
+140
+160
+180
+200
+220
+240
+(~61 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+120
+140
+160
+180
+200
+220
+240
+(~616 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+120
+140
+160
+180
+200
+220
+240
+(~3131 trajectories)Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+400
+420
+440
+460
+480
+500
+520
+(~21 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+410
+420
+430
+440
+450
+460
+(~235 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+410
+420
+430
+440
+(~1187 trajectories)Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+420
+440
+460
+480
+500
+520
+540
+(~20 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+460
+465
+470
+475
+480
+485
+490
+495
+500
+(~215 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+455
+460
+465
+470
+475
+(~1102 trajectories)Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+500
+550
+600
+650
+700
+(~16 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+540
+550
+560
+570
+580
+590
+(~186 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+530
+535
+540
+545
+550
+555
+560
+565
+(~979 trajectories)
+Figure 19: Humanoid-v2 TRPO landscape concentration (see Figure 5 for a description).
+26
+Published as a conference paper at ICLR 2020
+2,000 state-action pairs 20,000 state-action pairs 100,000 state-action pairs
+Step 0
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+110
+120
+130
+140
+150
+160
+170
+180
+190
+(~73 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+110
+120
+130
+140
+150
+160
+170
+(~735 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+110
+120
+130
+140
+150
+160
+170
+(~3911 trajectories)Step 150
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+420
+440
+460
+480
+500
+520
+540
+(~19 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+455
+460
+465
+470
+475
+480
+485
+490
+495
+(~209 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+460.0
+462.5
+465.0
+467.5
+470.0
+472.5
+475.0
+477.5
+480.0
+(~1062 trajectories)Step 300
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+540
+560
+580
+600
+620
+640
+660
+680
+(~17 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+530
+540
+550
+560
+570
+580
+590
+600
+610
+(~193 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+530
+540
+550
+560
+570
+580
+590
+600
+610
+(~990 trajectories)Step 450
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+500
+520
+540
+560
+580
+600
+620
+640
+(~16 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+540
+550
+560
+570
+(~182 trajectories)
+Gradient direction0.0 0.5 1.0 1.5 2.0 2.5 3.0
+Random direction
+0.0
+0.5
+1.0
+1.5
+2.0
+2.5
+3.0
+535
+540
+545
+550
+555
+560
+565
+570
+(~938 trajectories)
+Figure 20: Humanoid-v2 PPO landscape concentration (see Figure 5 for a description).
+27

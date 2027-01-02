@@ -29,13 +29,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIAG = ROOT / "docs/logs/diagnostics/DIAGNOSTICS_2026-11.md"
-DEC = ROOT / "docs/logs/decisions/DECISIONS.md"
+DECISIONS_DIR = ROOT / "docs/logs/decisions"
 RULES = ROOT / "docs/rules/EXECUTION_RULES.md"
 
 
 def _read(p: Path) -> str:
     assert p.exists(), f"缺文件：{p}"
     return p.read_text(encoding="utf-8")
+
+
+def _decisions_text() -> str:
+    pages = sorted(DECISIONS_DIR.glob("DECISIONS*.md"))
+    assert pages, f"缺决策分卷：{DECISIONS_DIR}"
+    return "\n".join(_read(p) for p in pages)
 
 
 def test_1948_section_exists_in_diagnostics():
@@ -47,7 +53,7 @@ def test_1948_section_exists_in_diagnostics():
 
 
 def test_1948_downgrade_clause_in_decisions():
-    dec = _read(DEC)
+    dec = _decisions_text()
     assert "§19.48" in dec
     idx = dec.find("§19.48")
     assert idx > 0

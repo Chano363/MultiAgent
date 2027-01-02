@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIAG = ROOT / "docs" / "logs" / "diagnostics" / "DIAGNOSTICS_2026-11.md"
-DECISIONS = ROOT / "docs" / "logs" / "decisions" / "DECISIONS.md"
+DECISIONS_DIR = ROOT / "docs" / "logs" / "decisions"
 PIPELINE = ROOT / "docs" / "PROJECT_PIPELINE.md"
 PROBE = ROOT / "scripts" / "probes" / "probe_torch_isa_path.py"
 PROBE_JSON = (ROOT / "outputs" / "logs" / "adr083_float_probe" / "torch_isa_path_probe.json")
@@ -23,6 +23,12 @@ AMP_JSON = (ROOT / "outputs" / "logs" / "adr083_float_probe" / "amplification_pr
 
 def _text(p):
     return p.read_text(encoding="utf-8")
+
+
+def _decisions_text() -> str:
+    pages = sorted(DECISIONS_DIR.glob("DECISIONS*.md"))
+    assert pages, f"缺决策分卷：{DECISIONS_DIR}"
+    return "\n".join(_text(p) for p in pages)
 
 
 def test_diag_has_19_53():
@@ -71,9 +77,10 @@ def test_diag_records_four_ulps_and_new_bound():
 
 
 def test_magnitude_bound_is_tightened_to_20_8():
-    for p in (DIAG, DECISIONS, PIPELINE):
+    for p in (DIAG, PIPELINE):
         t = _text(p)
         assert "20.8%" in t, f"{p.name} 缺少收紧后的浮点噪声下界 −20.8%"
+    assert "20.8%" in _decisions_text(), "决策分卷缺少收紧后的浮点噪声下界 −20.8%"
 
 
 def test_amplification_term_is_downgraded():
@@ -102,5 +109,5 @@ def test_probe_script_has_no_cloud_calls():
 
 
 def test_decisions_and_pipeline_have_19_53():
-    assert "§19.53" in _text(DECISIONS)
+    assert "§19.53" in _decisions_text()
     assert "§19.53" in _text(PIPELINE)

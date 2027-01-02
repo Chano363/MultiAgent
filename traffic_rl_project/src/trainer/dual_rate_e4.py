@@ -2373,6 +2373,14 @@ def dual_rate_entry_guard(cfg, env=None, entry='guard'):
         from src.trainer.online_diag_probe import validate_probe_entry
         validate_probe_entry(cfg, entry=entry)
         return 'update', True, False
+    # Stage 1a has a separate C/E contract; the historical F/R contract has
+    # different arm semantics and a cumulative wall cap.  Do not apply it.
+    from src.trainer.stage1a_earlystop import is_stage1a, validate_training
+    if is_stage1a(cfg):
+        if stage not in ('', 'update'):
+            raise ValueError('stage1a only permits the update stage')
+        validate_training(cfg)
+        return 'update', False, False
     if not _looks_dual_cfg(cfg):
         return stage, False, False
     root, arm = validate_dual_config_contract(cfg)

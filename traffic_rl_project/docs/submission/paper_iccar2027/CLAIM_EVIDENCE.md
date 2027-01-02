@@ -1,4 +1,6 @@
-# Paper claim ledger — ICCAR 2027 manuscript
+# Paper claim ledger — ICCAR 2027 manuscript（历史稿）
+
+> 本台账绑定旧 ICCAR 稿，只用于该稿的追溯，不约束或代表现行研究路线；现行研究定位见[研究定位](../../RESEARCH_POSITIONING.md)。
 
 **Purpose.** Every quantitative or comparative sentence in `main.tex` must point to an
 archived artefact and, if it is comparative, to the *strongest non-method baseline*
@@ -1005,3 +1007,15 @@ Audit sessions (resumable by session id from the subagent tool): same-family gen
 
 - Q1：两阶段均 B0/B1 MATCH、R0/R1 UNTRACEABLE（审查者未读到 ep15 原始行，保留原判）；复算者指出两次历史归档版本字段不同，确认，只作历史选种线索。主审另核原文 `per_seed[0]`：BC 第 338/224 行、ep15 第 330/216 行；两文件 SHA256 与报告相符，四格均在预注册容差内。两条 checkpoint 同属 `w20_s2b_20261130`，训练种子 2、评估种子 0、固定 60。详见 `adjudicated_numbers.csv`。
 - A1 确认并补表：原送审表缺口径。B0/R0 是列距逐步绝对误差均值（m），B1/R1 是单程回报总和（分）。A2 误报：跨单位相除不是前后变化；源字段不同，无数百倍跳变。A3 确认事后选种，五对明细见 `PROGRESS_2026-12.md` 自有 BC 段，只作探索。A4 部分确认，按有效对数分层，A→B 仅解释整个列距项，B→C 仅解释该背景下参考项，第四臂缺失限制交互推断。A5 确认：本次全新 BC 只在三臂内部核对，历史值不作分母。未解决 CRITICAL 数为零。
+
+## Cross-agent prereg — 双频 seed2 开窗前校准与设计审查（2026-12-23，未执行）
+
+对象：本页 2026-12-05 云端预算方案 Q1 五条历史主张用于校准；另用 ADR-134 对应的无结果设计包审查 F/R 实验。材料严格隔离。本节不产生论文主张。
+
+1. 哪些步数、用时、核时和费用字段能由原始归档、方案和历史价格逐格复核？由 `archive-verifier` 两阶段核来源和数值，按原始精度复算，末位显示取整容差为半个显示单位。
+2. 哪些陈述混同上限和实测、遗漏成本或缺同协议支持？`paper-reviewer` 仅看中性原稿片段与证据表，`claim-adversary` 仅看主张、数字与实验清单；两者独立。答案、旧审稿报告和日志叙事不得入包。
+3. 通过校准后，独立 `methodologist` 只看设计：两种比较能否回答各自问题，判据、共同覆盖、早停、初始化及累计预算有无结果选择风险？可推翻结论的设计缺陷未关闭不放行。
+
+各角色优先 `opencode-go/qwen3.8-flash`，仅用现有免增费额度；不可用可换同档已配免增费模型，启动前在对应证据记录（`docs/logs/progress/PROGRESS_2026-12.md` 或该批证据目录）冻结实际 provider/model、预估 tokens、时间、预算、角色和包摘要，事后按 session 核对。每批 paper ≤3 次、claims ≤4 次（含两阶段、对抗和通过后方法审查），含重排；合计 ≤120000 tokens、墙钟 ≤120 分钟、人工裁决 ≤60 分钟、增量费用 0。允许一次独立预注册的技术无效批次替换，仅限未见答案的权限、格式或基础设施故障；有效评分失败不得重抽。
+
+预先逐项固定可见性、真值及计分映射。三角色合并按五项去重，至少命中 3/5；不可见不能算命中，若全组无法覆盖五项先补材料，不缩分母。按可核查的独立发现去重计误报，≤1 条且占全部已裁决发现 ≤20%；归档角色正式核对数值格 `UNTRACEABLE` 占比严格 <10%，封包前固定格表，不加无关格稀释。零分母、记录缺失、泄题或超限均不通过。方法审查须单独记录，校准不得代替。

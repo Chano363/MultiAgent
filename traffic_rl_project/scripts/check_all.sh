@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.." || exit 2
 # 注意：check_env_cfg_effectiveness.py（扫全配置有已知 WARN，退出码 1 属历史态）
 # 与 check_start_conditions.py（必须 --experiment 参数）是**专项检查**，不是收尾守卫，
 # 不纳入本门禁——否则每次收尾必 FAIL，门禁会被绕过（大厂经验："常被绕过的钩子不该是钩子"）。
-GUARDS="check_agents_links.py check_claim_ledger.py check_outputs_layout.py check_pipeline_status.py check_doc_hygiene.py check_root_temp_scripts.py check_team_paths.py"
+GUARDS="check_agents_links.py check_claim_ledger.py check_outputs_layout.py check_pipeline_status.py check_decisions_pages.py check_doc_hygiene.py check_root_temp_scripts.py check_team_paths.py"
 
 if [ "${1:-}" = "--list" ]; then
     printf '%s\n' $GUARDS

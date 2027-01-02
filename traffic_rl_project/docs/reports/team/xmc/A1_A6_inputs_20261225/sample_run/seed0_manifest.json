@@ -1,0 +1,197 @@
+{
+  "designated_by": "负责人交接包（2026-12-25）",
+  "purpose": "A3 历史结果样表指定样例（仅演示，不混入正式表）",
+  "designated_run": "w7edab20_20261128（seed 0；论文 2026-12-12 稿 Table 2 的来源运行）",
+  "designation_basis": "A3 要'从自身 BC 到各检查点逐行列值、单位、差值方向及来源，保留失败点'；本运行在同一配置下同时有自身 BC、ep5/ep15/ep20 fixed-60 评估及训练历史，且其 ep15 行就是当前正式主表 seed 0 行（25.74 m / 1253.3 kN）。",
+  "config": "traffic_rl_project/configs/experiments/formation_ed_ab_3train_1plus108_w7edab20.yaml",
+  "config_sha256": "bfe3cbd01c7e4b1f2183554d1fc7c7dd0cd0a6c73ddc17488e5a75c62d2965b2",
+  "training_seed": 0,
+  "eval_seed": 0,
+  "protocol": "fixed-60；官方 49.6 km 剖面；起点 4300 m；init_speed=60 km/h；max_steps=31500；decision_interval=10；n_seed=1",
+  "training_history": {
+    "csv": "outputs/results/formation_10kt_1plus108/w7edab20_20261128/train_history_dec_ad2_cp_seed0.csv",
+    "json": "outputs/results/formation_10kt_1plus108/w7edab20_20261128/train_history_dec_ad2_cp_seed0.json",
+    "metadata": "outputs/results/formation_10kt_1plus108/w7edab20_20261128/metadata.json",
+    "log": "outputs/logs/w7edab20_20261129.log",
+    "metadata_git_commit": "d163394b0422debef8c92393fb74798bc099b561"
+  },
+  "own_bc_and_checkpoints": [
+    {
+      "label": "BC (自身 BC)",
+      "eval_json": "eval_decompose_decompose_m1_ms31500_w20_bc_fixed.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/bc_warmstart.pt",
+      "trajectory": null,
+      "eval_json_sha256": "cd296c992d74b0789501c5bc00a1d91763719badc1544d472f1310f559a70dec",
+      "values": {
+        "gap_err_mean_abs_m": 23.840688336940257,
+        "peak_coupler_kN": 1296.8262441363663,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 114.89345771083754,
+        "viol": 27538.0
+      },
+      "args_checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/bc_warmstart.pt"
+    },
+    {
+      "label": "fixed_ep05",
+      "eval_json": "eval_decompose_decompose_m1_ms31500_w20ep5fixed_s0.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep5_dec_ad2_cp_seed0.pt",
+      "trajectory": "trajectory_decompose_M1_rl_ms31500_w20ep5fixed_s0_r0.npz",
+      "eval_json_sha256": "2216bdaefd5df60a6a9cd15af8686a37a30d2d86300b383a6223eabcdb2b48ef",
+      "values": {
+        "gap_err_mean_abs_m": 25.681998744367085,
+        "peak_coupler_kN": 1285.4031753012703,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 115.31215742139466,
+        "viol": 20274.0
+      },
+      "args_checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep5_dec_ad2_cp_seed0.pt",
+      "trajectory_exists": true,
+      "trajectory_sha256": "7bdb68d58c1ac9ca7deae7591a4cf922e3b5ff33f08c8a4f5118a5b3aafa3aba"
+    },
+    {
+      "label": "fixed_ep15",
+      "eval_json": "eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep15_dec_ad2_cp_seed0.pt",
+      "trajectory": "trajectory_decompose_M1_rl_ms31500_w20ep15fixed_s0_r0.npz",
+      "eval_json_sha256": "202e277aa22b9459fc2eacd027937e6790dd06464b0af5486d1bb65f3a2cd3f6",
+      "values": {
+        "gap_err_mean_abs_m": 25.742725272497303,
+        "peak_coupler_kN": 1253.278591477449,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 110.24178796867636,
+        "viol": 19634.0
+      },
+      "args_checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep15_dec_ad2_cp_seed0.pt",
+      "trajectory_exists": true,
+      "trajectory_sha256": "111629977957a28a8bd359fb2b5446ea87db91aa6986748f11eb82e2a027983e"
+    },
+    {
+      "label": "fixed_ep20",
+      "eval_json": "eval_decompose_decompose_m1_ms31500_w20ep20fixed_s0.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_last_ep20_dec_ad2_cp_seed0_seed0.pt",
+      "trajectory": "trajectory_decompose_M1_rl_ms31500_w20ep20fixed_s0_r0.npz",
+      "eval_json_sha256": "39c909736a4a4c15aefa5a68cbdd4a4dcc2b1273a685ca04056a87fb4330feed",
+      "values": {
+        "gap_err_mean_abs_m": 25.913167802946216,
+        "peak_coupler_kN": 1354.6327871417059,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 115.88074135474017,
+        "viol": 23836.0
+      },
+      "args_checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_last_ep20_dec_ad2_cp_seed0_seed0.pt",
+      "trajectory_exists": true,
+      "trajectory_sha256": "bb99d9894a1b4b1359d4e29a698f94575baa63671ff59156bcabef8530e48ae3"
+    }
+  ],
+  "missing_points": [
+    {
+      "label": "fixed_ep10",
+      "status": "NO_FIXED_EVAL_JSON_IN_ARCHIVE",
+      "note": "checkpoint outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep10_dec_ad2_cp_seed0.pt 存在，但 outputs/results/decompose/ 中无对应 w20ep10fixed_s0.json；历史样表应写 NA+原因，不得填 0 或补跑。"
+    }
+  ],
+  "rule_baseline_m0": {
+    "eval_json": "outputs/results/decompose/eval_decompose_decompose_m0_ms31500_w20_m0_fixed.json",
+    "values": {
+      "gap_err_mean_abs_m": 24.54109534857079,
+      "peak_coupler_kN": 1294.1788518455714,
+      "band_rate": 1.0,
+      "rear_end_steps": 0.0,
+      "gap_min_m": 114.89358346494919
+    }
+  },
+  "paper_table2_five_seed_sources": [
+    {
+      "seed": 0,
+      "eval": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w7edab20_20261128/mappo_fleet_ep15_dec_ad2_cp_seed0.pt",
+      "values": {
+        "gap_err_mean_abs_m": 25.742725272497303,
+        "peak_coupler_kN": 1253.278591477449,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 110.24178796867636
+      }
+    },
+    {
+      "seed": 1,
+      "eval": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20_s1b_ep15_fixed.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w20_s1b_20261130/mappo_fleet_ep15_dec_ad2_cp_seed1.pt",
+      "values": {
+        "gap_err_mean_abs_m": 24.349145829868213,
+        "peak_coupler_kN": 1369.5815962089794,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 114.1090628658385
+      }
+    },
+    {
+      "seed": 2,
+      "eval": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20_s2b_ep15_fixed.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w20_s2b_20261130/mappo_fleet_ep15_dec_ad2_cp_seed2.pt",
+      "values": {
+        "gap_err_mean_abs_m": 25.195536743843665,
+        "peak_coupler_kN": 1366.4244878983172,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 111.02431564349536
+      }
+    },
+    {
+      "seed": 3,
+      "eval": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20_5seed_s3_fixed.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w20_5seed_20261204/s3/mappo_fleet_ep15_dec_ad2_cp_seed3.pt",
+      "values": {
+        "gap_err_mean_abs_m": 25.500300687413333,
+        "peak_coupler_kN": 1291.3807697422626,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 116.53512031920764
+      }
+    },
+    {
+      "seed": 4,
+      "eval": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20_5seed_s4_fixed.json",
+      "checkpoint": "outputs/checkpoints/formation_10kt_1plus108/w20_5seed_20261204/s4/mappo_fleet_ep15_dec_ad2_cp_seed4.pt",
+      "values": {
+        "gap_err_mean_abs_m": 25.082991025716957,
+        "peak_coupler_kN": 1296.0986218205778,
+        "band_rate": 1.0,
+        "rear_end_steps": 0.0,
+        "gap_min_m": 116.20349209686901
+      }
+    }
+  ],
+  "provenance_warning": "上述 17 份旧结果 JSON 的 metadata.git_commit 均为 d163394（历史 .git_commit 残留），REPRODUCIBILITY.md 记实际 HEAD 为 9fe8a9d；CLAIM_EVIDENCE.md 记当前 HEAD 9d41db7 且不得当同代码证据。旧数字只能作历史样例，不能当新同条件对照。",
+  "figures_raw_data": {
+    "training_curve.pdf": {
+      "source_csv": "outputs/results/formation_10kt_1plus108/w7edab20_20261128/train_history_dec_ad2_cp_seed0.csv",
+      "source_json": "outputs/results/formation_10kt_1plus108/w7edab20_20261128/train_history_dec_ad2_cp_seed0.json",
+      "eval_diamonds": [
+        "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep5fixed_s0.json",
+        "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
+        "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep20fixed_s0.json"
+      ]
+    },
+    "runtime_formation.pdf": {
+      "eval_json": "outputs/results/decompose/eval_decompose_decompose_m1_ms31500_w20ep15fixed_s0.json",
+      "trajectory_npz": "outputs/results/decompose/trajectory_decompose_M1_rl_ms31500_w20ep15fixed_s0_r0.npz",
+      "derived_summary": "outputs/logs/local/paper_d2_d3_rl_seed0.json",
+      "raw_stats": "outputs/logs/local/paper_numbers_20261210.json"
+    },
+    "plotting_script": "仓库内未检索到生成这两个 PDF 的脚本；现有 outputs/figures/training/make_ppt_figures.py 只生成 PPT 用历史图。"
+  },
+  "newer_dual_rate_archive_supplementary": {
+    "tag": "dual_rate_e_pair_s2_20261223_234500",
+    "path_windows": "D:\\Code\\MultiAgent_dual_rate_followup_run\\traffic_rl_project\\outputs\\checkpoints\\formation_10kt_1plus108\\dual_rate_e_pair_s2_20261223_234500",
+    "path_wsl": "/mnt/d/Code/MultiAgent_dual_rate_followup_run/traffic_rl_project/outputs/checkpoints/formation_10kt_1plus108/dual_rate_e_pair_s2_20261223_234500",
+    "note": "F/R 两臂、bc+fixed_ep05/10/15/20 十套评估齐全、FINISHED（draft_only）；体积约 3.8 GB，不复制进交接包，按路径只读引用。",
+    "source_commit": "f167c8186783de09b78256914b42f6d107ef3062",
+    "extension_tag": "dual_rate_e_pair_s2_20261225_014000",
+    "extension_note": "T26 attempt3 在源标签基础上延到 ep40（fixed_ep25/30/35/40），commit 034c608ffb1035c7fd26c12efec7d52aba09ed9f；配置相比源标签只改 name/episodes/三目录。"
+  }
+}

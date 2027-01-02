@@ -35,7 +35,7 @@ def test_direct_mapping_and_binary_ab():
         _env(), np.array([[-1.0, -1.0], [0.0, 0.0], [1.0, -1.0]]),
         v_max=V_MAX, v_min=V_MIN,
     )
-    assert out[:, 0] == pytest.approx([0.0, 0.5, 1.0])
+    assert out[:, 0] == pytest.approx([-1.0, 0.0, 1.0])
     assert out[0, 1] == ctrl.AB_NOTCH_LEVELS[2]
     assert out[1, 1] == 0.0
     assert out[2, 1] == ctrl.AB_NOTCH_LEVELS[2]
@@ -115,3 +115,64 @@ def test_direct_experiment_config_is_wired():
     )
     assert cfg.env_cfg["action_mode"] == "direct_ed_ab"
     assert cfg.bc_episodes == 0
+
+
+def test_direct_three_level_ab_mapping():
+    ctrl = MultiLocoController(num_vehicles=1, loco_indices=[0])
+    ctrl.direct_ab_levels = 3
+    assert ctrl._direct_ab_from_action(0.5) == pytest.approx(0.0)
+    assert ctrl._direct_ab_from_action(-0.1) == pytest.approx(ctrl.AB_NOTCH_LEVELS[2])
+    assert ctrl._direct_ab_from_action(-0.5) == pytest.approx(ctrl.AB_NOTCH_LEVELS[3])
+    # EMERGENCY is downgraded to SERVICE.
+    assert ctrl._direct_ab_from_action(-1.0) == pytest.approx(ctrl.AB_NOTCH_LEVELS[3])
+
+
+def test_direct_three_level_near_limit_service():
+    ctrl = MultiLocoController(num_vehicles=1, loco_indices=[0])
+    ctrl.direct_ab_levels = 3
+    out = ctrl.get_action_direct_ed_ab(
+        _env(vel=76.0 / 3.6), np.array([[0.0, 1.0]]), v_max=V_MAX, v_min=V_MIN,
+    )
+    assert out[0, 1] == pytest.approx(ctrl.AB_NOTCH_LEVELS[3])
+
+
+def test_direct_four_level_ab_mapping():
+    ctrl = MultiLocoController(num_vehicles=1, loco_indices=[0])
+    ctrl.direct_ab_levels = 4
+    assert ctrl._direct_ab_from_action(0.5) == pytest.approx(ctrl.AB_NOTCH_LEVELS[0])
+    assert ctrl._direct_ab_from_action(-0.05) == pytest.approx(ctrl.AB_NOTCH_LEVELS[1])
+    assert ctrl._direct_ab_from_action(-0.15) == pytest.approx(ctrl.AB_NOTCH_LEVELS[2])
+    assert ctrl._direct_ab_from_action(-0.55) == pytest.approx(ctrl.AB_NOTCH_LEVELS[3])
+    assert ctrl._direct_ab_from_action(-1.0) == pytest.approx(ctrl.AB_NOTCH_LEVELS[3])
+
+
+def test_direct_bc_target_mapping():
+    from src.trainer.specs.fleet_spec import direct_ab_target_from_rule
+
+    assert direct_ab_target_from_rule(0.0) == pytest.approx(0.5)
+    assert direct_ab_target_from_rule(-0.05) == pytest.approx(-0.05)  # CYCLIC
+    assert direct_ab_target_from_rule(-0.20) == pytest.approx(-0.15)
+    assert direct_ab_target_from_rule(-0.40) == pytest.approx(-0.55)
+
+
+@pytest.mark.parametrize("cfg_name,bc_episodes,warm_start", [
+    ("formation_ed_ab_3train_1plus108_stage2_direct_bc.yaml", 1, True),
+    ("formation_ed_ab_3train_1plus108_stage2_direct_scratch.yaml", 0, False),
+])
+def test_stage2_direct_configs(cfg_name, bc_episodes, warm_start):
+    cfg = parse_experiment_yaml("configs/experiments/" + cfg_name)
+    assert cfg.env_cfg["action_mode"] == "direct_ed_ab"
+    assert cfg.env_cfg["direct_ab_levels"] == 4
+    assert cfg.bc_episodes == bc_episodes
+    assert cfg.warm_start is warm_start
+
+
+@pytest.mark.parametrize("cfg_name,bc_episodes,warm_start", [
+    ("formation_ed_ab_3train_1plus108_stage2_residual_bc.yaml", 1, True),
+    ("formation_ed_ab_3train_1plus108_stage2_residual_scratch.yaml", 0, False),
+])
+def test_stage2_residual_configs(cfg_name, bc_episodes, warm_start):
+    cfg = parse_experiment_yaml("configs/experiments/" + cfg_name)
+    assert cfg.env_cfg.get("action_mode", "modulate") == "modulate"
+    assert cfg.bc_episodes == bc_episodes
+    assert cfg.warm_start is warm_start

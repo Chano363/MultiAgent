@@ -7,17 +7,14 @@
 
 ## 一、本项目文档架构（角色分层）
 
-### 执行轮文档白名单
-
-按 owner 2026-12-19 指示，DeepSeek 执行轮（含其代办）只可维护以下三个文档。此限制优先于下表的通用 Agent 权限及各处「同步计划、追加 ADR、按月写进度」的说明。代码、测试及机器产物仍按当轮明确授权执行。
+### 交接记录用途
 
 | 文件 | 交付方式 |
 |---|---|
 | [RESULT](../logs/RESULT.md) | 交替交接单。验收方写验收意见；执行方只填本轮回执，指向证据，保留原验收意见。下一轮由验收方接回。 |
 | [PROCESS](../logs/PROCESS.md) | 只追加已做事项、影响、阻塞及可恢复位置。 |
-| [LOG](../logs/LOG.md) | 只追加命令、环境、退出码、原始日志路径或失败摘要。 |
 
-其余文档一律只读，包括计划、决策、月度进度、规则、索引和 `AGENTS.md`。不新建、移动、删除文档，不改编号，不借脚本代写。用日期和事项名关联三份记录；不另开任务编号。执行前后按 LOG 核对文档指纹，异常只报告差异，不覆盖他人改动。计划、授权与正式归档由 owner 或指定验收方维护，执行回执不产生授权。
+用日期和事项名关联交接记录（命令与证据按日期记入对应证据目录或执行流水）。交接回执只记录执行结果，不产生授权。
 
 ### 通用角色表
 
@@ -29,7 +26,7 @@
 | `AGENTS.md`（仓库根） | **操作契约**：环境 / 硬红线 / 开工前必读 / 真源优先级 / 校验边界（详见 §六） | 覆盖式修订 | Owner |
 | `docs/rules/` | 规范 + 模板（本文档体系就是它） | 修订走 review，只更新不覆盖历史规则记录 | 项目 Owner |
 | `docs/README.md` | **导航地图**：所有文档入口，唯一索引 | 增删文档时同步 | 项目 Owner |
-| `docs/PROJECT_PIPELINE.md` | **仅 §〇 是现行状态**（在跑/序/挂起/工程债）；§一 §二 为历史与流水的索引，不放正文 | §〇 覆盖式修订；历史按月迁 `logs/progress/` | Owner + Agent |
+| `docs/PROJECT_PIPELINE.md` | **仅 §〇 是现行状态**（在跑/序/挂起/工程债）；历史计划与旧窗口归档至 `PROJECT_PIPELINE_HISTORY.md`，执行证据在 `logs/progress/` | §〇 覆盖式修订；历史归档只读 | Owner + Agent |
 | `docs/logs/progress/PROGRESS_YYYY-MM.md` | **阶段二执行流水**（自 PIPELINE 按月迁出的历史执行条目） | append-only，按月新建承接文件 | Owner + Agent |
 | `docs/VALIDATION_BASELINE.md` | 论文↔项目**验证基准**（公式/数据对照）；历史诊断已留此处 | append-only | Owner + Agent |
 | `docs/logs/diagnostics/DIAGNOSTICS_YYYY-MM.md` | **新的**实验/诊断数据记录（按月拆分，append-only） | append-only | Agent + Owner |
@@ -106,7 +103,7 @@
 
 **自查三问（每次动计划前）**：① 这条写的是"现在"还是"历史"？现在→§〇，历史→流水。② 它跟 §〇 有冲突吗？有→先改 §〇，别在别处补一句。③ 它的数字能不能追到一条带日期的决策？追不到→不许写。
 
-7. **规则必须可机器判定（R7，机制层；2026-11-25 立）**：以上 R1–R6 若只写在文档里靠执行者记得，等于没有——行业共识是"规则就像法律、必须能通过工具强制执行"（《Software Engineering at Google》ch8），文档漂移的根因是"没有任何测试会在文档变错时失败"（Datadef）。故：① **每条纪律都要问"哪条机器检查会在违反时 FAIL"**，答不出就是建议不是规则；② 现有守卫视作**收尾门禁**，不是可选建议——改完对应内容必须跑 `bash scripts/check_all.sh`，FAIL 即修正后才算完成。收尾门禁**只收无参、可无条件判定的守卫**（当前 6 个：`check_agents_links` / `check_claim_ledger` / `check_outputs_layout` / `check_pipeline_status` / `check_doc_hygiene` / `check_root_temp_scripts`）；有参或已知 WARN 的**专项检查**（`check_env_cfg_effectiveness.py` 全配置扫描有 46 项历史 WARN、`check_start_conditions.py` 必须 `--experiment`）不纳入——否则每次收尾必 FAIL，门禁会被绕过（"常被绕过的钩子不该是钩子"），需要时单独按用法跑。③ 新发现一类反复犯错的模式时，**先建守卫再写教训**——教训会忘，守卫不会；守卫本身的注册完整性/有效性由 `tests/test_gate_integrity.py` 锁死（合成违规必须被抓、合法指针不得误报、专项检查不得混入门禁）。④ **行为层执法（2026-11-25 立）**：`.git/hooks/pre-commit`（本地、不进版本库）在提交时强制跑 `bash scripts/check_all.sh`，把"收尾必跑门禁"从文档建议变成可 FAIL 的动作；实弹双向验证：违规态提交 rc=1 被拦、合规态 rc=0 放行。这是"规则→机器判定→执法点"闭环的最后一环。**局限（必须一并知道）**：本地 hook 可被 `--no-verify` 绕过、clone 后不复存在、无 CI 兜底；绕过时提交行为本身即痕迹，事后跑门禁仍会暴露。**授权闸（"owner 授权前不得 git 写操作"）目前仍无机器拦截**，只有文档规则——不要把它和已落地的 pre-commit 门禁混为一谈。⑤ 诚实边界：机器只能查"没跟着改/引用断了/体量超标/守卫漏注册/提交时门禁是否通过"，查不出"改错了/写错了/是否真读了正文/是否真获授权"；后者仍靠 ADR review + 人审，不得声称守卫覆盖。
+7. **规则必须可机器判定（R7，机制层；2026-11-25 立）**：以上 R1–R6 若只写在文档里靠执行者记得，等于没有——行业共识是"规则就像法律、必须能通过工具强制执行"（《Software Engineering at Google》ch8），文档漂移的根因是"没有任何测试会在文档变错时失败"（Datadef）。故：① **每条纪律都要问"哪条机器检查会在违反时 FAIL"**，答不出就是建议不是规则；② 现有守卫视作**收尾门禁**，不是可选建议——改完对应内容必须跑 `bash scripts/check_all.sh`，FAIL 即修正后才算完成。收尾门禁**只收无参、可无条件判定的守卫**（当前 8 个：`check_agents_links` / `check_claim_ledger` / `check_outputs_layout` / `check_pipeline_status` / `check_decisions_pages` / `check_doc_hygiene` / `check_root_temp_scripts` / `check_team_paths`）；有参或已知 WARN 的**专项检查**（`check_env_cfg_effectiveness.py` 全配置扫描有 46 项历史 WARN、`check_start_conditions.py` 必须 `--experiment`）不纳入——否则每次收尾必 FAIL，门禁会被绕过（"常被绕过的钩子不该是钩子"），需要时单独按用法跑。③ 新发现一类反复犯错的模式时，**先建守卫再写教训**——教训会忘，守卫不会；守卫本身的注册完整性/有效性由 `tests/test_gate_integrity.py` 锁死（合成违规必须被抓、合法指针不得误报、专项检查不得混入门禁）。④ **行为层执法（2026-11-25 立）**：`.git/hooks/pre-commit`（本地、不进版本库）在提交时强制跑 `bash scripts/check_all.sh`，把"收尾必跑门禁"从文档建议变成可 FAIL 的动作；实弹双向验证：违规态提交 rc=1 被拦、合规态 rc=0 放行。这是"规则→机器判定→执法点"闭环的最后一环。**局限（必须一并知道）**：本地 hook 可被 `--no-verify` 绕过、clone 后不复存在、无 CI 兜底；绕过时提交行为本身即痕迹，事后跑门禁仍会暴露。**授权闸（"owner 授权前不得 git 写操作"）目前仍无机器拦截**，只有文档规则——不要把它和已落地的 pre-commit 门禁混为一谈。⑤ 诚实边界：机器只能查"没跟着改/引用断了/体量超标/守卫漏注册/提交时门禁是否通过"，查不出"改错了/写错了/是否真读了正文/是否真获授权"；后者仍靠 ADR review + 人审，不得声称守卫覆盖。
 
 ---
 

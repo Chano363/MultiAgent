@@ -334,7 +334,18 @@ class MAPPOAgent(BaseRLAgent):
         cover_weight_max: float = 4.0,
         ab_request_mode: str = 'continuous',
         ab_prior: str = 'matched',
+        early_stop_coverage: Optional[str] = None,
+        value_target_allocation: str = 'legacy',
     ):
+        if value_target_allocation not in ('legacy', 'conserve_total'):
+            raise ValueError('value_target_allocation must be legacy or conserve_total')
+        self.value_target_allocation = value_target_allocation
+        if early_stop_coverage not in (None, 'last', 'full'):
+            raise ValueError('early_stop_coverage must be None, last, or full')
+        # A comparison run must install its fail-closed recorder before update.
+        # None keeps the existing training path and its early-stop rule intact.
+        self.early_stop_coverage = early_stop_coverage
+        self.early_stop_observer = None
         if ab_request_mode not in AB_REQUEST_MODES:
             raise ValueError(
                 f"ab_request_mode must be one of {AB_REQUEST_MODES}, "
@@ -667,13 +678,22 @@ class MAPPOAgent(BaseRLAgent):
         cum = np.array([np.sum(out[s:e]) for s, e in segs], dtype=np.float64)
         lo = float(np.quantile(cum, lo_q))
         hi = float(np.quantile(cum, hi_q))
+        # Default keeps the historical per-head repetition exactly. The candidate
+        # spreads the same aggregate correction over time AND actual value heads.
+        columns = out.shape[1] if out.ndim > 1 else 1
+        divisor = columns if self.value_target_allocation == 'conserve_total' else 1
         for (s, e), c in zip(segs, cum):
             if c < lo:  # 异常深负累计（暴力AB破线轨迹）→ 均摊抬升到 lo 分位累计，
-                out[s:e] += (lo - c) / (e - s)  # 保持段内相对形状，仅抑制整体污染
+                out[s:e] += (lo - c) / ((e - s) * divisor)
         return out
 
     def update(self) -> Dict[str, float]:
+        if (self.early_stop_coverage is not None
+                and self.early_stop_observer is None):
+            raise RuntimeError('early-stop comparison requires an observer')
         if self.buffer_states is None or len(self.buffer_states) < self.batch_size:
+            if self.early_stop_coverage is not None:
+                raise RuntimeError('early-stop comparison has insufficient samples')
             # 【2026-10-07 非静默】样本不足时原本直接 return 0 → 日志里只表现为“该集 loss=0”，
             # 无法区分“训练正常但指标接近 0”与“本集根本没更新”。改为显式记录：
             # DI×短窗导致 buffer<batch_size 时（如 DI=25×窗500×n_env4=80<128），
@@ -692,6 +712,11 @@ class MAPPOAgent(BaseRLAgent):
         rewards = np.array(self.buffer_rewards)
         dones = np.array(self.buffer_dones)
         values = np.array(self.buffer_values)
+        allocation_observer = (
+            self.early_stop_observer
+            if hasattr(self.early_stop_observer, 'begin_update') else None)
+        if allocation_observer is not None:
+            allocation_observer.begin_update(self, states, actions, old_log_probs)
 
         # 用原始奖励计算 GAE：advantages 内部已标准化（尺度无关），
         # returns = advantages + values 为真实回报尺度，供 value_norm 归一化。
@@ -699,16 +724,22 @@ class MAPPOAgent(BaseRLAgent):
         # 跳过本次 update 保留旧策略，防止策略权重被推到 NaN（观测到 Ep60 后
         # Normal 分布 loc 变 NaN 崩溃）。
         if not np.all(np.isfinite(rewards)):
+            if self.early_stop_coverage is not None:
+                raise RuntimeError('early-stop comparison has non-finite rewards')
             logging.warning("rewards 含 inf/NaN，跳过本次更新")
             self._clear_buffer()
             return self._zero_stats()
         if not np.all(np.isfinite(values)):
+            if self.early_stop_coverage is not None:
+                raise RuntimeError('early-stop comparison has non-finite values')
             logging.warning("values 含 inf/NaN，跳过本次更新")
             self._clear_buffer()
             return self._zero_stats()
         self.reward_rms.update(rewards)
         advantages, returns = self.compute_gae(rewards, values, dones)
         if not np.all(np.isfinite(advantages)) or not np.all(np.isfinite(returns)):
+            if self.early_stop_coverage is not None:
+                raise RuntimeError('early-stop comparison has non-finite targets')
             logging.warning("advantages/returns 含 inf/NaN，跳过本次更新")
             self._clear_buffer()
             return self._zero_stats()
@@ -722,6 +753,9 @@ class MAPPOAgent(BaseRLAgent):
 
         advantages = torch.FloatTensor(advantages).to(self.device)
         returns_norm = torch.FloatTensor(returns_norm).to(self.device)
+        if allocation_observer is not None:
+            allocation_observer.targets_ready(
+                self, returns, advantages, returns_norm, values, dones)
 
         total_policy_loss = 0.0
         total_value_loss = 0.0
@@ -735,6 +769,7 @@ class MAPPOAgent(BaseRLAgent):
 
         for epoch in range(self.epochs):
             indices = np.random.permutation(len(states))
+            coverage_stats = None
 
             for start in range(0, len(states), self.batch_size):
                 end = start + self.batch_size
@@ -761,6 +796,8 @@ class MAPPOAgent(BaseRLAgent):
                     if (not torch.isfinite(mean_ed).all()
                             or not torch.isfinite(log_std_ed).all()
                             or not torch.isfinite(ab_logits).all()):
+                        if self.early_stop_coverage is not None:
+                            raise RuntimeError('early-stop comparison has non-finite policy')
                         logging.warning("策略输出含 NaN，跳过本次更新")
                         self._clear_buffer()
                         return self._zero_stats()
@@ -769,6 +806,8 @@ class MAPPOAgent(BaseRLAgent):
                     # E4 稳健性防御：策略输出 NaN 时跳过（防止权重被推到 NaN 后崩溃，
                     # 观测到 Ep60 后 policy 输出全部 NaN）
                     if not torch.isfinite(mean).all() or not torch.isfinite(log_std).all():
+                        if self.early_stop_coverage is not None:
+                            raise RuntimeError('early-stop comparison has non-finite policy')
                         logging.warning("策略输出含 NaN，跳过本次更新")
                         self._clear_buffer()
                         return self._zero_stats()
@@ -842,9 +881,34 @@ class MAPPOAgent(BaseRLAgent):
                 total_loss = policy_loss + self.value_coef * value_loss - self.entropy_coef * entropy
 
                 if not torch.isfinite(total_loss):
+                    if self.early_stop_coverage is not None:
+                        raise RuntimeError('early-stop comparison has non-finite loss')
                     logging.warning(f"Loss非有限值 ({total_loss.item():.2f})，跳过本次更新")
                     self._clear_buffer()
                     return self._zero_stats()
+
+                if self.early_stop_coverage is not None and end >= len(states):
+                    from .early_stop_coverage import snapshot_statistics
+
+                    def _evaluate_log_probs(chunk):
+                        obs = states[chunk].view(-1, self.obs_per_drone)
+                        act = actions[chunk].view(-1, self.act_per_drone)
+                        if self._is_discrete_ab:
+                            logp = self._hybrid_log_prob_and_entropy(obs, act)[3]
+                        else:
+                            mean, log_std = self.policy(obs)
+                            logp = torch.distributions.Normal(
+                                mean, torch.exp(log_std)).log_prob(act).sum(dim=-1)
+                        return logp.view(len(chunk), self.num_drones)
+
+                    coverage_stats = snapshot_statistics(
+                        old_log_probs, indices, self.batch_size, new_log_probs,
+                        _evaluate_log_probs)
+                    self.early_stop_observer.before_last_step(
+                        agent=self, epoch=epoch + 1, indices=indices,
+                        states=states, actions=actions, old_log_probs=old_log_probs,
+                        last_mean=coverage_stats[0], full_mean=coverage_stats[1],
+                        optimizer_steps=num_minibatch_steps)
 
                 self.optimizer.zero_grad()
                 total_loss.backward()
@@ -857,6 +921,8 @@ class MAPPOAgent(BaseRLAgent):
                         grad_ok = False
                         break
                 if not grad_ok:
+                    if self.early_stop_coverage is not None:
+                        raise RuntimeError('early-stop comparison has non-finite gradient')
                     logging.warning("梯度含 NaN/inf，跳过本次 step")
                     self.optimizer.zero_grad()
                     self._clear_buffer()
@@ -873,7 +939,12 @@ class MAPPOAgent(BaseRLAgent):
                     self.max_grad_norm
                 )
                 total_grad_norm += grad_norm.item()
+                if allocation_observer is not None:
+                    allocation_observer.before_optimizer(
+                        self, num_minibatch_steps + 1, batch_indices, batch_returns)
                 self.optimizer.step()
+                if allocation_observer is not None:
+                    allocation_observer.after_optimizer(self)
 
                 total_policy_loss += policy_loss.item()
                 total_value_loss += value_loss.item()
@@ -888,10 +959,21 @@ class MAPPOAgent(BaseRLAgent):
             # 判定不同 → 早停触发与否与"真实分布位移"脱钩。改用标准 PPO 一阶 KL 估计
             # `mean(Δlogp)`（近似 KL(π_old‖π_new)，尺度可比），阈值语义保持 target_kl。
             approx_kl = (batch_old_log_probs - new_log_probs).mean().item()
+            if self.early_stop_coverage is not None:
+                if coverage_stats is None or approx_kl != coverage_stats[0]:
+                    raise RuntimeError('final-minibatch statistic changed')
+                approx_kl = coverage_stats[0 if self.early_stop_coverage == 'last' else 1]
+                self.early_stop_observer.after_epoch(
+                    agent=self, epoch=epoch + 1, last_mean=coverage_stats[0],
+                    full_mean=coverage_stats[1], selected_mean=approx_kl,
+                    stop=approx_kl > self.target_kl * 1.2,
+                    optimizer_steps=num_minibatch_steps)
             if approx_kl > self.target_kl * 1.2:
                 logging.info(f"KL早停: {approx_kl:.4f} > {self.target_kl * 1.2:.4f} (epoch {epoch + 1}/{self.epochs})")
                 break
 
+        if allocation_observer is not None:
+            allocation_observer.end_update(self, num_minibatch_steps)
         self.training_step += 1
         self._clear_buffer()
 

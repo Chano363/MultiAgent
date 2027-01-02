@@ -16,7 +16,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 BRIEF = ROOT / "docs" / "reports" / "briefs" / "decision_brief_20261121_p11_direction.md"
 TICKET = ROOT / "docs" / "reports" / "windows" / "adr084_window_open_checklist.md"
-DECISIONS = ROOT / "docs" / "logs" / "decisions" / "DECISIONS.md"
+DECISIONS_DIR = ROOT / "docs" / "logs" / "decisions"
 BASE_CFG = (ROOT / "configs" / "experiments"
             / "formation_ed_ab_3train_1plus108_nincrgatecaprel.yaml")
 A_CFG = (ROOT / "configs" / "experiments"
@@ -94,7 +94,9 @@ def test_runtime_verification_has_control_side():
 
 
 def test_adr084_recorded_in_decisions_and_brief():
-    d = _text(DECISIONS)
+    pages = sorted(DECISIONS_DIR.glob("DECISIONS*.md"))
+    assert pages, f"缺决策分卷：{DECISIONS_DIR}"
+    d = "\n".join(_text(p) for p in pages)
     b = _text(BRIEF)
     assert "ADR-084" in d and "ab_physical_trigger" in d
     assert "ADR-084" in b

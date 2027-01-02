@@ -22,8 +22,8 @@ from src.trainer.pilot_resume import (  # noqa: E402
     checkpoint_for_ep, eval_complete, prepare_resume,
 )
 from src.trainer.reward_pilot import (  # noqa: E402
-    HANDOFF_ARMS, design, evaluate_checkpoint, input_hashes, parse_experiment_yaml,
-    validate_config, verify_handoff_bc_group,
+    HANDOFF_ARMS, HANDOFF_WBC_PREFIX, design, evaluate_checkpoint, handoff_weight_mode,
+    input_hashes, parse_experiment_yaml, validate_config, verify_handoff_bc_group,
 )
 
 ROOT_BASE = Path('outputs/checkpoints/formation_10kt_1plus108')
@@ -67,6 +67,7 @@ def prepare(root):
         if (bool(cfg.env_cfg.get('formation_relative_speed_obs'))
                 or cfg.env_cfg.get('ab_request_mode') != 'continuous'
                 or bool(cfg.env_cfg.get('follower_traction_handoff', False)) != (arm == 'H1')
+                or getattr(cfg, 'bc_weight_mode', 'none') != handoff_weight_mode(root, arm)
                 or cfg.algo_params.get('ab_prior') is not None):
             raise RuntimeError(f'{arm}: handoff pilot configuration mismatch')
         run('scripts/check_start_conditions.py', '--experiment', path)
@@ -79,7 +80,14 @@ def prepare(root):
         'arms': list(arms),
         'arm_definition': {
             'H0': 'pre-handoff: rule-owned follower traction, zero-residual BC',
-            'H1': 'handoff: policy-owned signed-ED follower traction, rule-traction BC labels',
+            ('H1' if root.name.startswith(HANDOFF_WBC_PREFIX) else 'H1'): (
+                'handoff: policy-owned signed-ED follower traction, rule-traction BC labels '
+                'with traction_balance weighting'
+                if root.name.startswith(HANDOFF_WBC_PREFIX) else
+                'handoff: policy-owned signed-ED follower traction, rule-traction BC labels'),
+        },
+        'bc_weight_mode': {
+            arm: handoff_weight_mode(root, arm) for arm in arms
         },
         'budget_per_arm': '20 updates x 4 env x 31500 steps',
         'expected_wall_hours': '8-10',
@@ -160,6 +168,11 @@ def _verify_arm(root, arm):
     hcfg = ((meta.get('hyperparameters') or {}).get('env_cfg') or {})
     if bool(hcfg.get('follower_traction_handoff', False)) != expected_handoff:
         raise RuntimeError(f'{arm}: config handoff flag mismatch')
+    if path.parent.name.startswith(HANDOFF_WBC_PREFIX):
+        expected_w = handoff_weight_mode(path.parent, arm)
+        if ((meta.get('hyperparameters') or {}).get('bc_weight_mode', 'none')
+                != expected_w):
+            raise RuntimeError(f'{arm}: BC weight mode mismatch')
     if meta.get('ab_request_mode', 'continuous') != 'continuous':
         raise RuntimeError(f'{arm}: ab_request_mode mismatch')
     runtime = meta.get('reward_runtime') or {}
@@ -469,8 +482,8 @@ def main():
     parser.add_argument('mode', choices=['prepare', 'run', 'resume_prepare', 'resume'])
     parser.add_argument('tag')
     ns = parser.parse_args()
-    if not re.fullmatch(r'handoff_traction_s2_\d{8}_\d{6}', ns.tag):
-        parser.error('use handoff_traction_s2_YYYYMMDD_HHMMSS')
+    if not re.fullmatch(r'(?:handoff_traction_s2|handoff_wbc_s2)_\d{8}_\d{6}', ns.tag):
+        parser.error('use handoff_traction_s2_YYYYMMDD_HHMMSS or handoff_wbc_s2_YYYYMMDD_HHMMSS')
     base = ROOT_BASE / ns.tag
     if ns.mode == 'prepare':
         prepare(base)

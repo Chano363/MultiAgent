@@ -43,7 +43,9 @@ echo "[prepare] .git_commit = $HEAD_SHA"
 
 # 1b) worktree fingerprint (content-side anchor, independent of .git labels)
 TREE_SHA="$(git -C "$ROOT" rev-parse 'HEAD^{tree}' 2>/dev/null || echo unknown)"
-DIRTY="$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | wc -l | tr -d ' ')"
+# Scope status to build inputs; tracked outputs evidence can be 19 GB and hangs git status.
+DIRTY="$(git -C "$ROOT" status --porcelain -- src configs scripts tests run_training.py \
+  pyproject.toml README.md AGENTS.md 2>/dev/null | wc -l | tr -d ' ')"
 echo "[prepare] tree=$TREE_SHA tracked_dirty_files=$DIRTY"
 
 # 2) stage the reference speed table (npz + meta must travel together: the env

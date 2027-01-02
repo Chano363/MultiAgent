@@ -20,19 +20,25 @@ warnings = []
 errors = []
 
 
-def find_adr_numbers(decisions_path: Path) -> set:
-    """返回 DECISIONS.md 中真实存在的 ADR 编号集合（如 {2, 13, 16}）。"""
-    nums = set()
-    if not decisions_path.exists():
-        print(f"[错误] DECISIONS.md 路径不存在: {decisions_path}")
+def find_adr_numbers(decisions_dir: Path) -> set:
+    """返回决策分卷（DECISIONS*.md）中真实存在的 ADR 编号集合（如 {2, 13, 16}）。"""
+    if not decisions_dir.is_dir():
+        print(f"[错误] 决策目录不存在: {decisions_dir}")
         sys.exit(2)
-    for m in re.finditer(r"##\s+ADR-(\d+)(?:\.\d+)?\s", decisions_path.read_text(encoding="utf-8")):
-        # 主编号只取整数段（ADR-009.1 → 9 主编号也在集合内；009.1 需单独处理）
-        main = int(m.group(1))
-        nums.add(main)
-    # 捕获 ADR-009.1 这类子编号
-    for m in re.finditer(r"##\s+ADR-(\d+\.\d+)\s", decisions_path.read_text(encoding="utf-8")):
-        nums.add(float(m.group(1)))
+    pages = sorted(decisions_dir.glob("DECISIONS*.md"))
+    if not pages:
+        print(f"[错误] 决策目录无 DECISIONS*.md 分卷: {decisions_dir}")
+        sys.exit(2)
+    nums = set()
+    for p in pages:
+        text = p.read_text(encoding="utf-8")
+        for m in re.finditer(r"^##\s+ADR-(\d+)(?:\.\d+)?\b", text, flags=re.M):
+            # 主编号只取整数段（ADR-009.1 → 9 主编号也在集合内；009.1 需单独处理）
+            main = int(m.group(1))
+            nums.add(main)
+        # 捕获 ADR-009.1 这类子编号
+        for m in re.finditer(r"^##\s+ADR-(\d+\.\d+)\b", text, flags=re.M):
+            nums.add(float(m.group(1)))
     return nums
 
 
@@ -49,8 +55,8 @@ def resolve_doc(link: str) -> Path:
 
 def main() -> int:
     text = AGENTS.read_text(encoding="utf-8")
-    decisions_path = PROJ / "docs" / "logs" / "decisions" / "DECISIONS.md"
-    adr_nums = find_adr_numbers(decisions_path)
+    decisions_dir = PROJ / "docs" / "logs" / "decisions"
+    adr_nums = find_adr_numbers(decisions_dir)
 
     # ADR 主编号的有效集合：ADR-16、ADR-9、ADR-9.1 → 主编号 {16, 9}
     adr_main_ints = {int(str(n).split(".")[0]) for n in adr_nums}
@@ -60,7 +66,7 @@ def main() -> int:
         main = int(m.group(1).split(".")[0])
         if main not in adr_main_ints:
             errors.append(
-                f"AGENTS.md 引用 ADR-{m.group(1)}，但 DECISIONS.md 无主编号 {main}"
+                f"AGENTS.md 引用 ADR-{m.group(1)}，但决策分卷无主编号 {main}"
                 f"（现有 ADR 主编号: {sorted(adr_main_ints)}）"
             )
 

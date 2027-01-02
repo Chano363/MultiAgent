@@ -41,7 +41,7 @@ import matplotlib.pyplot as plt
 plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans"]
 plt.rcParams["axes.unicode_minus"] = False
 
-ASSETS = ROOT / "ppt_talk" / "train-marl-talk" / "assets"
+ASSETS = ROOT / "docs" / "reports" / "ppt_talk" / "train-marl-talk" / "assets"
 RESULTS = ROOT / "outputs" / "results_phys2"
 ASSETS.mkdir(parents=True, exist_ok=True)
 

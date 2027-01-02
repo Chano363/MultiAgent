@@ -20,6 +20,7 @@
 | 目录/文件 | 内容 |
 |---|---|
 | `progress/PROGRESS_YYYY-MM.md` | 阶段二**执行流水**（2026-10-12 自 `docs/PROJECT_PIPELINE.md` 按月迁出；append-only） |
+| 原 `LOG.md`（已并入） | 2026-12-19～25 命令与证据原样并入 `progress/PROGRESS_2026-12.md`「原 LOG.md 并入」节；2026-12-25 起不再维护独立 `LOG.md`，新命令/证据写任务证据目录 |
 | `diagnostics/` `decisions/` `learnings/` `verification/` | 诊断 / 决策 / 踩坑 / 验证日志（见 `docs/rules/README.md` 角色表） |
 
 ## 已有日志

@@ -1,0 +1,20 @@
+{
+  "created_at": "20261125_191448",
+  "source_npz": "outputs/sim_validation/phys_validation/fleet3_baseline_vmax75_20261113/trajectory.npz",
+  "train_index": 0,
+  "source_columns": "vehicle_positions_m[:,train,0] + head_speed[:,train]",
+  "clamp_upper_mps": 20.833333333333332,
+  "source_v_max_kmh": 75.0,
+  "train_dt_s": 0.1,
+  "n_points": 26070,
+  "s_basis": "absolute_profile_m",
+  "s_origin_m_in_source": 4301.654200902985,
+  "pos_min_m": 4301.654200902985,
+  "pos_max_m": 49601.041016955765,
+  "speed_min_kmh": 50.14875302536079,
+  "speed_max_kmh": 75.0,
+  "speed_mean_kmh": 62.545947378077834,
+  "n_clamped_above_vmax": 687,
+  "frac_below_vmin": 0.0,
+  "n_dropped_duplicate": 0
+}
